@@ -265,3 +265,19 @@ describe('远程舞台', () => {
     assert.equal(pre.rows[0]?.target, 'agent:main');
   });
 });
+
+describe('bodyDigest 固定向量 —— 与 service 侧 prompt-file.ts 的跨仓锚点', () => {
+  // 这些值是**钉死的**：算法是 sha256(trim(正文)) 取 hex 前 12 位。任何一侧改了算法
+  // （比如把 frontmatter 也算进去、或换成全文不 trim），本测试在那一侧就会红 ——
+  // 而不是等远程预检一直报「不一致」才被发现。另一侧的同名单元测试：
+  // agentia-service tests/prompt-file.test.ts。
+  it('已知输入 ⇒ 已知 digest', () => {
+    assert.equal(bodyDigest('你好'), '670d9743542c');
+    assert.equal(bodyDigest('hello world'), 'b94d27b9934d');
+    assert.equal(bodyDigest('agentia 跨仓对账'), '1ac6d1f79cf8');
+  });
+
+  it('首尾空白被 trim 掉 —— 这是算法的一部分，也钉死', () => {
+    assert.equal(bodyDigest('\n  你好 \n'), '670d9743542c');
+  });
+});
