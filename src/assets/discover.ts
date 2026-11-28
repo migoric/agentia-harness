@@ -82,6 +82,8 @@ function parse(path: string, kind: AssetKind): SkillAsset | AgentAsset {
     // 声明式策略字段的原始字符串；值校验与转译在 buildApp（policy-fields.ts），
     // 这里保持 assets 层不反向依赖 rsi。缺席的键不落进对象。
     policyFields: policyRaw(fm),
+    retired: boolField(fm, 'retired', path),
+    referencesOnDemand: boolField(fm, 'references', path, 'on-demand'),
   };
 
   if (kind === 'skill') return { ...base, kind: 'skill' };
@@ -138,6 +140,26 @@ function policyRaw(fm: Frontmatter): Record<string, string> {
     if (typeof v === 'string') out[key] = v;
   }
   return out;
+}
+
+/**
+ * 布尔型 frontmatter 字段。`retired` 只认 true/false；`references` 认 on-demand/off
+ * （写成别的值是 asset.invalid —— 静默当成关会让作者以为开了）。
+ */
+function boolField(
+  fm: Frontmatter,
+  key: 'retired' | 'references',
+  path: string,
+  truthy = 'true',
+): boolean {
+  const v = fm.data[key];
+  if (v === undefined) return false;
+  if (v === truthy) return true;
+  if (v === 'false' || (key === 'references' && v === 'off')) return false;
+  throw new HarnessError(
+    'asset.invalid',
+    `${path}: ${key} 只能是 ${truthy} / false${key === 'references' ? ' / off' : ''}，收到 "${v}"`,
+  );
 }
 
 function positiveInt(v: string | undefined, path: string, key: string): number | undefined {

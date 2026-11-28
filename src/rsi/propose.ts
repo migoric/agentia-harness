@@ -11,7 +11,7 @@ import { HarnessError } from '../errors.js';
 import { effectiveModel } from '../run/app.js';
 import { costOf } from '../run/cost.js';
 import { ensureEndpointEnv } from '../run/endpoint.js';
-import { manifestFor } from './manifest.js';
+import { type ManifestFacts, manifestFor } from './manifest.js';
 import {
   type Audience,
   type AudienceOf,
@@ -94,6 +94,12 @@ export interface ProposeContext {
    * 推理 —— 它会据此删掉自己以为没人用的要求，而那句话往往正是回归门要抓的。
    */
   readonly audience?: AudienceOf | undefined;
+  /**
+   * 验证设置的三个事实（有无留出集 / 采样次数 / 成本是否可信）—— 只有编排层知道，
+   * 提案器拿它填清单的 `unverified`（「这次绿灯证明不了什么」，见 `manifest.ts`）。
+   * 缺席 = 调用方没给（老调用方 / 测试），清单里就不写这一节 —— 不猜。
+   */
+  readonly manifestFacts?: ManifestFacts | undefined;
 }
 
 /** 提案这一步的产出与它自己的花费（两个都要，缺一个就得靠「先调再读属性」的时序约定） */
@@ -180,7 +186,7 @@ export class LlmProposer implements Proposer {
           kind: mode.kind,
           rationale: `${mode.signature}（${mode.count} 例：${mode.cases.join(', ')}）；目标 ${target.key}（${target.why}）`,
           // 清单在调模型之后、跑验证之前生成 —— 假设不能由验证结果倒推
-          manifest: manifestFor(mode, target.key),
+          manifest: manifestFor(mode, target.key, ctx.manifestFacts),
           patch: {
             target: target.key,
             before: target.body,

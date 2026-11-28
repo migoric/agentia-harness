@@ -8,10 +8,11 @@
  * - 结果：`contains` / `notContains` / `matches` —— 最终文本
  * - 过程：`tools`（顺序）、`toolCounts`（次数）、`toolArgs`（入参）、`skills`（命中能力）
  * - 边界：`ok`（收尾状态）、`maxTokens`、`maxIterations`
- *
  * 全部是规则式判定，没有一条依赖模型 —— 裁判不确定，RSI 就会把随机波动当进步。
  */
+
 import { fingerprint } from '../util/hash.js';
+import type { StruggleSummary } from './struggle.js';
 
 export interface ToolArgExpect {
   readonly tool: string;
@@ -144,6 +145,8 @@ export interface CaseResult {
   readonly peakContextTokens?: number | undefined;
   readonly compactions?: number | undefined;
   readonly toolCalls?: number | undefined;
+  /** 挣扎信号（agentia `struggleSignals`）：断言过了但过程费劲。缺席 = 无 trace / 老报告 */
+  readonly struggle?: StruggleSummary | undefined;
   readonly durationMs: number;
   readonly stopReason: string;
   /** 断言失败时给出最终文本，便于人眼看（裁剪到 400 字） */

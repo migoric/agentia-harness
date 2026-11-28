@@ -8,7 +8,7 @@ import { HarnessError } from '../errors.js';
 import { parseFrontmatter } from '../util/frontmatter.js';
 import { appendJournal, atomicWrite, readJournal } from './journal.js';
 import type { ChangeManifest, JournalEntry, Proposal } from './types.js';
-import { renderFile } from './verify.js';
+import { patchedHead, renderFile } from './verify.js';
 
 /**
  * 采纳的**两阶段提交** —— 让「资产已改、账本没记」变成一个可自动修复的中间态。
@@ -45,6 +45,8 @@ export interface AcceptIntent {
   readonly settings?: Readonly<Record<string, string>> | undefined;
   /** 采纳前这些字段的原值（回滚据此恢复，只记 settings 涉及的键） */
   readonly settingsBefore?: Readonly<Record<string, string>> | undefined;
+  /** 消融采纳：落盘写了 `retired: true`（恢复判据与回滚都据此） */
+  readonly ablated?: true | undefined;
   readonly reason: string;
   readonly manifest?: ChangeManifest | undefined;
   readonly assetsBefore: string;
@@ -100,6 +102,7 @@ export function commitAccept(
     after: proposal.patch.after,
     ...(settings !== undefined ? { settings } : {}),
     ...(settingsBefore !== undefined ? { settingsBefore } : {}),
+    ...(proposal.patch.ablate === true ? { ablated: true } : {}),
     reason,
     ...(proposal.manifest !== undefined ? { manifest: proposal.manifest } : {}),
     assetsBefore: assets.fingerprint,
@@ -110,7 +113,10 @@ export function commitAccept(
   mkdirSync(dirname(intentPath), { recursive: true });
   atomicWrite(intentPath, `${JSON.stringify(intent, null, 2)}\n`);
   // ② 资产（正文 + 白名单 frontmatter 覆盖一起落盘）
-  atomicWrite(asset.path, renderFile(asset.path, proposal.patch.after, proposal.patch.settings));
+  atomicWrite(
+    asset.path,
+    renderFile(asset.path, proposal.patch.after, patchedHead(proposal.patch)),
+  );
   // ③ lock 与 journal：lock 是「磁盘现状」的派生数据，journal 才是审计依据
   const after = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir });
   writeLock(join(p.root, 'harness.lock.json'), buildLock(after));
@@ -122,6 +128,14 @@ export function commitAccept(
 }
 
 /** 从意图还原一条 journal 条目（恢复路径也用它，保证两条路写出的记录逐字段一致） */
+/**
+ * 意图要写进 frontmatter 头的字段。与采纳时写资产、回滚时删行用的是同一张表：
+ * `ablated` → `retired: true`，否则是白名单 settings。
+ */
+function intentHead(intent: AcceptIntent): Readonly<Record<string, string>> | undefined {
+  return intent.ablated === true ? { retired: 'true' } : intent.settings;
+}
+
 function entryOf(intent: AcceptIntent, assetsAfter: string): JournalEntry {
   return {
     at: intent.at,
@@ -132,6 +146,7 @@ function entryOf(intent: AcceptIntent, assetsAfter: string): JournalEntry {
     after: intent.after,
     ...(intent.settings !== undefined ? { settings: intent.settings } : {}),
     ...(intent.settingsBefore !== undefined ? { settingsBefore: intent.settingsBefore } : {}),
+    ...(intent.ablated === true ? { ablated: true } : {}),
     reason: intent.reason,
     ...(intent.manifest !== undefined ? { manifest: intent.manifest } : {}),
     assetsBefore: intent.assetsBefore,
@@ -246,7 +261,7 @@ export function classifyAcceptRecovery(p: WorkspacePaths): AcceptRecoveryState {
     };
   }
   const text = readFileSync(asset.path, 'utf8');
-  if (text === renderFile(asset.path, intent.after, intent.settings))
+  if (text === renderFile(asset.path, intent.after, intentHead(intent)))
     return { kind: 'after', intent };
   if (text === renderFile(asset.path, intent.before)) return { kind: 'before', intent };
   return {

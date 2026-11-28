@@ -63,6 +63,10 @@ export interface RunRoundsOptions {
   readonly repeat?: number | undefined;
   /** 净简化配额的阈值（每轮现算状态，不跨轮维护游标） */
   readonly shrinkPolicy?: ShrinkPolicy | undefined;
+  /** 消融对照开关与旋钮（见 `CycleOptions.ablate` / `maxAblate` / `ablateMinGain`） */
+  readonly ablate?: boolean | undefined;
+  readonly maxAblate?: number | undefined;
+  readonly ablateMinGain?: number | undefined;
   /** 每轮结束后的回调（CLI 用它打印） */
   readonly onRound?: ((report: CycleReport, index: number) => void) | undefined;
   /** 远程 stage 钩子（本地不传），见 `CycleOptions.stage` */
@@ -151,6 +155,9 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
       ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
       ...(opts.shrinkPolicy !== undefined ? { shrinkPolicy: opts.shrinkPolicy } : {}),
+      ...(opts.ablate !== undefined ? { ablate: opts.ablate } : {}),
+      ...(opts.maxAblate !== undefined ? { maxAblate: opts.maxAblate } : {}),
+      ...(opts.ablateMinGain !== undefined ? { ablateMinGain: opts.ablateMinGain } : {}),
       ...(opts.stage !== undefined ? { stage: opts.stage } : {}),
       ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
       ...(opts.allowedTargets !== undefined ? { allowedTargets: opts.allowedTargets } : {}),

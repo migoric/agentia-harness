@@ -11,10 +11,12 @@ import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { parseFrontmatter } from '../util/frontmatter.js';
 import { fingerprint } from '../util/hash.js';
+import { ablateVerdict, isAblatePatch } from './ablate.js';
 import { allowedSettings, applySettings } from './settings.js';
 import { isShrinkPatch } from './shrink.js';
 import { withStage } from './stage.js';
-import type { AssetPatch, Proposal, StageHook, VerifyOutcome } from './types.js';
+import { struggleImproved } from './struggle.js';
+import type { AssetPatch, FailureMode, Proposal, StageHook, VerifyOutcome } from './types.js';
 
 /**
  * 验证 —— RSI 里唯一有否决权的一步。
@@ -67,6 +69,10 @@ export interface WorthAcceptingOptions {
   readonly shrink?: boolean | undefined;
   /** 净减少下限（与 `shrinkState` 的 policy 同一个数，别两处各写一份） */
   readonly minReduction?: number | undefined;
+  /** 这条提案针对的失败模式 —— 挣扎类提案的采纳判据要读它的用例（其它类型不看） */
+  readonly mode?: FailureMode | undefined;
+  /** 消融：成本至少要降多少（缺省 `DEFAULT_ABLATE_GAIN`） */
+  readonly ablateMinGain?: number | undefined;
 }
 
 /**
@@ -84,19 +90,51 @@ export function isWorthAccepting(
   outcome: VerifyOutcome,
   opts: WorthAcceptingOptions = {},
 ): boolean {
-  if (!outcome.gate.ok) return false;
+  return whyNotWorthAccepting(outcome, opts) === undefined;
+}
+
+/**
+ * `isWorthAccepting` 的**带理由**版本 —— 拒绝时说清是哪一条没兑现。
+ * 返回 `undefined` = 值得采纳。编排层用它写 `rejected[].reason`，否则挣扎/消融提案
+ * 被拒时只会看到「没有任何用例变好」，而那恰恰不是它们被拒的原因。
+ *
+ * 四条可机械核对的「收益」，命中任一即可（顺序 = 优先级）：
+ * 1. 有用例由挂变过 / 通过率涨（常规）；
+ * 2. 挣扎类：模式里每条用例的挣扎分不变差、总分严格下降；
+ * 3. 消融：无回归且成本（或 token 代理）至少降 `ablateMinGain`；
+ * 4. 简化轮：补丁确实变小。
+ */
+export function whyNotWorthAccepting(
+  outcome: VerifyOutcome,
+  opts: WorthAcceptingOptions = {},
+): string | undefined {
+  if (!outcome.gate.ok) return outcome.gate.reason;
   // 留出集用默认门：train 涨分但留出集退步，是过拟合最典型的形状，必须拒
-  if (outcome.holdout !== undefined && !outcome.holdout.gate.ok) return false;
+  if (outcome.holdout !== undefined && !outcome.holdout.gate.ok) {
+    return `留出集未通过：${outcome.holdout.gate.reason}`;
+  }
   // 路由不塌缩（判据 27）：通过率涨了、但路由准确率掉了同样不采纳。
   // 典型形状是「所有请求都被派给同一个 agent」—— 通过率可能微涨（那个 agent 确实
   // 也能答），而意图层与成本模型同时失效，单一 passRate 看不出来。
   const rb = outcome.baseline.routeAccuracy;
   const rc = outcome.candidate.routeAccuracy;
-  if (rb !== undefined && rc !== undefined && rc < rb) return false;
-  if (outcome.gate.fixedCases.length > 0 || outcome.gate.passRateDelta > 0) return true;
+  if (rb !== undefined && rc !== undefined && rc < rb) return '路由准确率下降';
+  if (outcome.gate.fixedCases.length > 0 || outcome.gate.passRateDelta > 0) return undefined;
+  if (isAblatePatch(outcome.proposal.patch)) {
+    const v = ablateVerdict(outcome, opts.ablateMinGain);
+    return v.ok ? undefined : v.reason;
+  }
+  if (opts.mode?.kind === 'struggle') {
+    return struggleImproved(outcome, opts.mode)
+      ? undefined
+      : '挣扎读数没有下降（每条用例都不变差、且总分严格下降才算收益）';
+  }
   // 平时「只变小、没变好」不值得落盘（会污染 git 历史）；简化轮例外 ——
   // 那一轮的目标就是变小，而变小本身是**可机械核对**的收益
-  return opts.shrink === true && isShrinkPatch(outcome.proposal.patch, opts.minReduction);
+  if (opts.shrink === true && isShrinkPatch(outcome.proposal.patch, opts.minReduction)) {
+    return undefined;
+  }
+  return '没有任何用例变好（仅"没变差"，不值得改动资产）';
 }
 
 export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome> {
@@ -154,6 +192,29 @@ export function applyPatch(assets: AssetSet, patch: AssetPatch): AssetSet {
   if (patch.after.trim() === '') {
     throw new HarnessError('asset.invalid', `补丁把 ${patch.target} 改成了空正文`);
   }
+  if (patch.ablate === true) {
+    if (asset.kind !== 'skill') {
+      throw new HarnessError(
+        'asset.invalid',
+        `消融只对 skill 合法：${patch.target} 是 ${asset.kind}`,
+      );
+    }
+    if (asset.retired) {
+      throw new HarnessError('asset.invalid', `${patch.target} 已经退役，不能再消融`);
+    }
+    if (patch.after !== patch.before) {
+      throw new HarnessError(
+        'asset.invalid',
+        `消融不改正文：${patch.target} 的 patch.after 必须等于 before`,
+      );
+    }
+    if (patch.settings !== undefined) {
+      throw new HarnessError(
+        'asset.invalid',
+        `消融不改正文也不改策略字段：${patch.target} 的 patch 带了 settings`,
+      );
+    }
+  }
 
   // 白名单守卫：settings 里的键必须都属于这个资产、值必须合法。任何非法字段 ⇒ 整份拒。
   // 外部提案（手写 JSON）也走这里，没有绕过口。
@@ -167,8 +228,9 @@ export function applyPatch(assets: AssetSet, patch: AssetPatch): AssetSet {
     }
   }
 
-  const nextFingerprint = fingerprint(renderFile(asset.path, patch.after, settings));
-  const replaced = applySettings(asset, settings);
+  const nextFingerprint = fingerprint(renderFile(asset.path, patch.after, patchedHead(patch)));
+  const withPolicy = applySettings(asset, settings);
+  const replaced = patch.ablate === true ? { ...withPolicy, retired: true } : withPolicy;
   const replace = <T extends { name: string; kind: string }>(list: readonly T[]): T[] =>
     list.map((a) =>
       assetKey({ kind: a.kind as 'skill' | 'agent', name: a.name }) === patch.target
@@ -186,6 +248,15 @@ export function applyPatch(assets: AssetSet, patch: AssetPatch): AssetSet {
       agents as readonly { name: string; fingerprint: string }[],
     ),
   };
+}
+
+/**
+ * 补丁要写进 frontmatter 头的字段：消融写 `retired: true`，其余走白名单 settings。
+ * 验证 / 采纳 / 崩溃恢复三处必须用**同一个**渲染，否则恢复判据会把自己渲染的差异
+ * 当成「有人手改」。
+ */
+export function patchedHead(patch: AssetPatch): Readonly<Record<string, string>> | undefined {
+  return patch.ablate === true ? { retired: 'true' } : patch.settings;
 }
 
 /**

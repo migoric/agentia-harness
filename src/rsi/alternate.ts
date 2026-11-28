@@ -1,6 +1,7 @@
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
+import type { ManifestFacts } from './manifest.js';
 import type { Proposer } from './propose.js';
 import type { AudienceOf } from './propose-prompt.js';
 import { targetCandidates } from './targets.js';
@@ -40,6 +41,8 @@ export interface AlternateOptions {
   readonly signal?: AbortSignal | undefined;
   /** 远端只能改有文件映射的目标：不可写的候选不算「还能换」 */
   readonly allowedTargets?: ((target: string) => boolean) | undefined;
+  /** 见 `ProposeContext.manifestFacts`（清单的 unverified 一节，备用提案同样需要） */
+  readonly manifestFacts?: ManifestFacts | undefined;
 }
 
 export interface AlternateResult {
@@ -73,6 +76,7 @@ export async function proposeAlternate(
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     history: opts.history,
     ...(opts.audience !== undefined ? { audience: opts.audience } : {}),
+    ...(opts.manifestFacts !== undefined ? { manifestFacts: opts.manifestFacts } : {}),
     avoidTargets: avoided,
   });
   return {

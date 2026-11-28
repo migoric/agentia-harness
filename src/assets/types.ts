@@ -43,6 +43,18 @@ export interface AssetBase {
    * 由 buildApp 转成 agentia 策略对象；缺席 = 没写（用 agentia 缺省）。
    */
   readonly policyFields: Readonly<Record<string, string>>;
+  /**
+   * 已退役（frontmatter `retired: true`）：文件还在、正文原样，但**不进任何工具表**。
+   * 消融提案采纳后由 harness 写入（见 rsi/ablate.ts），回滚删掉这一行。
+   * 与「删文件」的差别：git diff 里一眼可见退役了什么，回滚零风险。
+   */
+  readonly retired: boolean;
+  /**
+   * 正文里「参考」段按需加载（frontmatter `references: on-demand`）—— 三阶段加载的第三层。
+   * 开启后 `## 参考：xxx` 段不进子循环 system，只留一行索引，由 `load_reference` 工具按需取回
+   * （见 run/references.ts）。缺省关：不改任何既有资产的行为。
+   */
+  readonly referencesOnDemand: boolean;
 }
 
 export interface SkillAsset extends AssetBase {
