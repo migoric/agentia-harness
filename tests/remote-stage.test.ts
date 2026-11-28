@@ -16,11 +16,20 @@ import { loadConfig, type RemoteConfig } from '../src/config.js';
 import { readPending } from '../src/rsi/pending.js';
 import { bodyDigest, RemoteStager } from '../src/rsi/remote.js';
 import type { Proposal } from '../src/rsi/types.js';
+import { fingerprint } from '../src/util/hash.js';
 
-function project(): { dir: string; file: string } {
+function project(opts: { harness?: boolean } = {}): { dir: string; file: string } {
   const dir = mkdtempSync(join(tmpdir(), 'remote-stage-'));
   mkdirSync(join(dir, 'agents'), { recursive: true });
   mkdirSync(join(dir, 'workspace'), { recursive: true });
+  // harness 侧的那一份：预检的第三段对账要读它。少了它会被判成「映射指向仓库外的
+  // 提示词」—— 「RSI 改的那份」与「服务读的那份」都说不清
+  if (opts.harness ?? true) {
+    writeFileSync(
+      join(dir, 'agents', 'main.md'),
+      '---\nname: main\ndescription: harness 侧那份\n---\n旧正文。\n',
+    );
+  }
   const file = join(dir, 'svc-prompts', 'main.md');
   mkdirSync(join(dir, 'svc-prompts'), { recursive: true });
   writeFileSync(file, '---\nname: main\ndescription: 远端那份\n---\n旧正文。\n');
@@ -244,7 +253,11 @@ describe('远程舞台', () => {
       fetchImpl: fake.impl,
       env: { HARNESS_REMOTE_TOKEN: 'k' },
     });
-    assert.equal((await stager.preflight()).ok, true, '假服务的 digest 取自同一份文件，应当一致');
+    assert.equal(
+      (await stager.preflight()).ok,
+      true,
+      '假服务的 digest 取自同一份文件，harness 兜底读到的 agents/main.md 也一致，应当过',
+    );
 
     // 远端说的 digest 与本地文件对不上 ⇒ 基线不是当前资产跑出来的
     const drift = new RemoteStager({
@@ -263,6 +276,71 @@ describe('远程舞台', () => {
     assert.equal(pre.ok, false);
     assert.equal(pre.rows[0]?.remote, 'deadbeef0000');
     assert.equal(pre.rows[0]?.target, 'agent:main');
+  });
+});
+
+describe('预检的三方对账 —— harness 资产 vs 映射文件 vs 服务', () => {
+  // 只比「映射文件 = 服务」会漏掉最要命的一种配置错：映射指向仓库外的另一份提示词。
+  // 那时服务与映射文件一致，但被评测的正文根本不是 agents/<id>.md 里那份 ——
+  // RSI 改 A、评 B，通过率变化与提案无关，而报告里一点异常都看不出来。
+
+  it('harness 资产与映射文件不是同一份 ⇒ ok=false，且 asset / local 分开报', async () => {
+    const { dir, file } = project();
+    const stager = new RemoteStager({
+      config: loadConfig(dir),
+      remote: remoteOf(file),
+      fetchImpl: fakeRemote(file).impl,
+      env: { HARNESS_REMOTE_TOKEN: 'k' },
+    });
+
+    const pre = await stager.preflight(assetsWith('改过但没推的正文。'));
+    assert.equal(pre.ok, false, '服务 = 映射文件，但映射文件 ≠ harness 资产 —— 这就是漂移');
+    assert.equal(pre.rows[0]?.asset, bodyDigest('改过但没推的正文。'));
+    assert.equal(pre.rows[0]?.local, bodyDigest('旧正文。'), '映射文件仍是被评测的那份');
+    assert.notEqual(pre.rows[0]?.asset, pre.rows[0]?.local);
+  });
+
+  it('harness 里没有这个 agent ⇒ asset=undefined 且 ok=false（sync-remote 补不上）', async () => {
+    const { dir, file } = project({ harness: false });
+    const stager = new RemoteStager({
+      config: loadConfig(dir),
+      remote: remoteOf(file),
+      fetchImpl: fakeRemote(file).impl,
+      env: { HARNESS_REMOTE_TOKEN: 'k' },
+    });
+    const empty = { skills: [], agents: [], fingerprint: 'set' } as unknown as AssetSet;
+    const pre = await stager.preflight(empty);
+    assert.equal(pre.ok, false, '映射指向一个 harness 里不存在的 agent，不该静默放过');
+    assert.equal(pre.rows[0]?.asset, undefined);
+  });
+
+  it('对账用**正文**口径（固定向量）：frontmatter 不同但正文相同 ⇒ 同一份', async () => {
+    // 跨仓锚点：与服务侧 `prompt-file.ts` 的 digest 同算法（sha256(trim(正文)) 前 12 位）。
+    // 若这里改用 util/hash.ts 的整文件指纹，下面这条会红 —— 症状是预检永远报漂移，
+    // 于是这个功能看起来永远没配好。
+    const remoteText = '---\nname: main\ndescription: 远端那份\n---\n\n你是报告助手。\n';
+    const harnessText = '---\nname: main\ndescription: harness 侧\nversion: 2\n---\n你是报告助手。';
+    const dir = mkdtempSync(join(tmpdir(), 'remote-stage-'));
+    mkdirSync(join(dir, 'agents'), { recursive: true });
+    mkdirSync(join(dir, 'workspace'), { recursive: true });
+    mkdirSync(join(dir, 'svc-prompts'), { recursive: true });
+    const file = join(dir, 'svc-prompts', 'main.md');
+    writeFileSync(file, remoteText);
+    writeFileSync(join(dir, 'agents', 'main.md'), harnessText);
+
+    const stager = new RemoteStager({
+      config: loadConfig(dir),
+      remote: remoteOf(file),
+      fetchImpl: fakeRemote(file).impl,
+      env: { HARNESS_REMOTE_TOKEN: 'k' },
+    });
+    const pre = await stager.preflight();
+    assert.equal(pre.ok, true, '正文相同 ⇒ 同一份；frontmatter 差异不算漂移');
+    assert.equal(pre.rows[0]?.asset, 'd9d5400c2b9f');
+    assert.equal(pre.rows[0]?.local, 'd9d5400c2b9f');
+    // 对照：整文件指纹两边都不同 —— 证明这条断言真的能区分两种口径
+    assert.notEqual(fingerprint(remoteText), 'd9d5400c2b9f');
+    assert.notEqual(fingerprint(harnessText), 'd9d5400c2b9f');
   });
 });
 

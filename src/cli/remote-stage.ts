@@ -14,7 +14,7 @@
 
 import type { AssetSet } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
-import { RemoteStager, remoteToken } from '../rsi/remote.js';
+import { type PreflightRow, RemoteStager, remoteToken } from '../rsi/remote.js';
 import type { StageHook } from '../rsi/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { createRemoteRunner } from '../run/remote.js';
@@ -75,30 +75,31 @@ export async function maybeRemoteStage(
     );
   }
 
-  const pre = await stager.preflight();
+  const localAssets = assetsOf(ctx);
+  // 三方对账：服务读的那份 = 映射文件 = harness 资产。少比最后一段，就可能出现
+  // 「RSI 改的是 agents/x.md，评测跑的是映射指向的另一份」—— 那种状态下通过率变化
+  // 与提案无关，而报告里一点异常都看不出来
+  const pre = await stager.preflight(localAssets);
   if (!pre.ok) {
-    const lines = pre.rows.map(
-      (r) =>
-        `  ${r.target}: 本地 ${r.local} / 远端 ${r.remote ?? '（该 agent 没有文件提示词）'}` +
-        `\n    文件 ${r.file}`,
-    );
-    if (!boolFlag(ctx.flags, 'sync-remote')) {
+    const refusal = preflightRefusal(pre.rows);
+    // 「harness 里没有这个 agent」sync-remote 也补不上（没有正文可推），必须修映射
+    if (refusal.unfixable || !boolFlag(ctx.flags, 'sync-remote')) {
+      throw new HarnessError('config.invalid', refusal.message);
+    }
+    await stager.push(localAssets);
+    // 推完必须**复核**：push 只写有差异的文件，若映射文件本来就等于资产（差异在服务侧），
+    // 它会一个文件都不写、也不重载 —— 不重新对账就会报「已覆盖」而服务还是旧的
+    const after = await stager.preflight(localAssets);
+    if (!after.ok) {
       throw new HarnessError(
         'config.invalid',
-        [
-          '本地资产与远端不一致 —— 在这种状态下跑 RSI，基线不是当前资产跑出来的，',
-          '于是「通过率涨了」可能只是远端本来就不一样：',
-          ...lines,
-          '确认要用本地这份覆盖远端，就加 --sync-remote（会写文件 + 重载）。',
-        ].join('\n'),
+        preflightRefusal(after.rows, { afterPush: true }).message,
       );
     }
-    await stager.push(assetsOf(ctx));
     warn('已用本地资产覆盖远端（--sync-remote），并重载');
   }
 
   const token = remoteToken(remote);
-  const localAssets = assetsOf(ctx);
   const runner = createRemoteRunner({
     baseUrl: remote.url,
     token,
@@ -114,4 +115,79 @@ export async function maybeRemoteStage(
     push: (assets) => stager.push(assets),
     canStage: (target) => remote.prompts[target] !== undefined,
   };
+}
+
+/**
+ * 预检不通过时的**拒绝文案** —— 纯函数，因为这段字是使用者唯一能看到的诊断。
+ *
+ * 三个要点都只能靠措辞传达，所以它有独立的断言（`tests/cli.test.ts`）：
+ * 1. 说清是「哪两段不一致」（服务 vs 映射文件、harness 资产 vs 映射文件），否则人会去
+ *    sync 一段本来已经一致的文件；
+ * 2. 明确给出下一步（`--sync-remote` / 修映射）；
+ * 3. harness 里缺资产时指出 sync-remote 补不上 —— 那种情况必须修映射，推到一半才发现
+ *    会更糟。
+ */
+export interface PreflightRefusal {
+  readonly message: string;
+  /** harness 里缺资产：没有正文可推，`--sync-remote` 解决不了 */
+  readonly unfixable: boolean;
+}
+
+export function preflightRefusal(
+  rows: readonly PreflightRow[],
+  opts: { readonly afterPush?: boolean } = {},
+): PreflightRefusal {
+  const unfixable = rows.some((r) => r.asset === undefined);
+  const header = '本地资产与将要评测的远端文件不是同一份，先 sync-remote 或修映射 ——';
+  if (opts.afterPush === true) {
+    return {
+      unfixable,
+      message: [
+        '已把本地资产推到映射文件并重载，但服务报的 digest 仍不一致：',
+        ...describeRows(rows),
+        '服务可能没有真的重载，或者它读的不是这些映射文件 —— 先用 /admin/reload 与',
+        '/admin/prompts 确认，再开始一轮 RSI。',
+      ].join('\n'),
+    };
+  }
+  if (unfixable) {
+    return {
+      unfixable,
+      message: [
+        header,
+        '其中有些 agent 在 harness 里没有资产文件（映射指向了仓库外的提示词，改哪份都说不清）：',
+        ...describeRows(rows),
+        'sync-remote 补不上这一类：先修 remote.prompts 映射，或补上 agents/<id>.md。',
+      ].join('\n'),
+    };
+  }
+  return {
+    unfixable,
+    message: [
+      header,
+      '在这种状态下跑 RSI，基线不是当前资产跑出来的，于是「通过率涨了」可能只是两边本来就不一样：',
+      ...describeRows(rows),
+      '确认要用本地这份覆盖远端，就加 --sync-remote（会写文件 + 重载）。',
+    ].join('\n'),
+  };
+}
+
+/** 预检的差异行：把「哪一段对不上」分开写，否则人会去 sync 一段本来已经一致的 */
+function describeRows(rows: readonly PreflightRow[]): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    if (r.remote !== r.local) {
+      out.push(
+        `  ${r.target}: 映射文件 ${r.local} / 服务 ${r.remote ?? '（该 agent 没有文件提示词）'}` +
+          `\n    文件 ${r.file}`,
+      );
+    }
+    if (r.asset !== r.local) {
+      out.push(
+        `  ${r.target}: harness 资产 ${r.asset ?? '（agents/ 里没有这个 agent）'} / ` +
+          `映射文件 ${r.local}\n    文件 ${r.file}`,
+      );
+    }
+  }
+  return out;
 }

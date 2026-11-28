@@ -19,6 +19,12 @@ export interface A2AMetadata {
   };
   readonly iterations?: number;
   /**
+   * 意图入口把「这次派给了哪个任务」放在**顶层**（`Message` 没有 A2A `Task` 的 `id`），
+   * `dispatch.taskId` 是同一件事的嵌套写法。两者都要认：只认一个的话，另一边缺了就会
+   * 把「读数缺失」当成「任务没有 id」，于是永远补不上 usage / toolCalls。
+   */
+  readonly taskId?: string;
+  /**
    * 意图层的派单三态。**这是判成败的权威来源**：
    * `done` = 子任务跑完了、`needs_input` = 等人补信息、`accepted` = 还在跑、`failed` = 失败。
    * 没有它时只能靠正文猜（那是模型措辞），或者把「意图层正常收尾」误当成「任务成功」。
@@ -80,4 +86,44 @@ export function capabilitiesOf(
   }
   // 去重、保持首次出现序：报告里要的是「用过哪些」，不是「用了几次」
   return { skills: [...new Set(skills)], subagents: [...new Set(subagents)] };
+}
+
+/**
+ * 「这一次评测的读数」的**唯一**取法。
+ *
+ * `supplied` 是补查 / 轮询拿回来的 **task** metadata，`md` 是 `message/send` 的响应。
+ * 有 task 时以 task 为准：
+ *
+ * - `usage` 不能拿意图入口的那份：它是 router 自己那次 run（派单的判断成本），把它当成
+ *   这条用例的成本会**系统性低估**，而低估会让成本门静默放过「贵了一倍」。任务没报就是
+ *   `undefined`（未知），不拿 router 的数字顶上 —— 未知比一个看起来合法的错数安全。
+ * - `toolCalls` 同理：router 根本不报它，只有 task 有。
+ *
+ * 直连模式（没有 dispatch / routedTo）下消息里的 usage 就是任务本体的，保留。
+ */
+export interface Readings {
+  readonly usage: A2AMetadata['usage'];
+  readonly toolCalls: A2AMetadata['toolCalls'];
+  readonly iterations: number | undefined;
+  readonly model: string | undefined;
+}
+
+export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): Readings {
+  if (supplied === undefined) {
+    return { usage: md.usage, toolCalls: md.toolCalls, iterations: md.iterations, model: md.model };
+  }
+  const intent = md.routedTo !== undefined || md.dispatch !== undefined || md.taskId !== undefined;
+  return {
+    usage: supplied.usage ?? (intent ? undefined : md.usage),
+    toolCalls: supplied.toolCalls ?? md.toolCalls,
+    iterations: supplied.iterations ?? md.iterations,
+    model: supplied.model ?? md.model,
+  };
+}
+
+/** 轮询用哪个 id：意图入口在 `taskId`（顶层或 dispatch 里），直连模式就是 task 的 `id` */
+export function pollTaskIdOf(r: A2AResult): string | undefined {
+  return (
+    r.metadata?.taskId ?? r.metadata?.dispatch?.taskId ?? (r.kind === 'task' ? r.id : undefined)
+  );
 }

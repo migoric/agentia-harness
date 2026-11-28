@@ -13,7 +13,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../src/assets/discover.ts';
+import { preflightRefusal } from '../src/cli/remote-stage.ts';
 import { loadConfig } from '../src/config.ts';
+import type { PreflightRow } from '../src/rsi/remote.ts';
 import { listReports } from '../src/server/read/reports.ts';
 import { runCli as run } from './support/cli.ts';
 import { startFakeEndpoint } from './support/fake-endpoint.ts';
@@ -639,5 +641,53 @@ describe('--help', () => {
     const r = run(['rsi', '--help', 'revert'], tmp());
     assert.equal(r.code, 0);
     assert.match(r.out, /用法：harness/);
+  });
+});
+
+describe('远程预检的拒绝文案（纯函数，单独断言）', () => {
+  // 这段字是使用者唯一能看到的诊断：说错「哪两段不一致」会让人去 sync 一个本来已经
+  // 一致的文件，漏掉「sync-remote 补不上」会让人把 --sync-remote 反复试到放弃。
+  const row = (over: Partial<PreflightRow> = {}): PreflightRow => ({
+    target: 'agent:report',
+    agent: 'report',
+    file: '/svc/prompts/report.md',
+    local: 'aaaaaaaaaaaa',
+    remote: 'bbbbbbbbbbbb',
+    asset: 'aaaaaaaaaaaa',
+    ok: false,
+    ...over,
+  });
+
+  it('服务与映射文件不一致 ⇒ 点名两段 + 给出 sync-remote 这条路', () => {
+    const { message, unfixable } = preflightRefusal([row()]);
+    assert.equal(unfixable, false);
+    assert.match(message, /本地资产与将要评测的远端文件不是同一份，先 sync-remote 或修映射/);
+    assert.match(message, /映射文件 aaaaaaaaaaaa \/ 服务 bbbbbbbbbbbb/);
+    assert.match(message, /--sync-remote/);
+    assert.doesNotMatch(message, /harness 资产/, '资产这一段是一致的，不该混进来');
+  });
+
+  it('harness 资产与映射文件不一致 ⇒ 单列这一段', () => {
+    // 服务 = 映射文件，只有 harness 资产不同（「改了但没 --sync-remote」的典型形态）
+    const { message, unfixable } = preflightRefusal([
+      row({ remote: 'aaaaaaaaaaaa', asset: 'cccccccccccc' }),
+    ]);
+    assert.equal(unfixable, false);
+    assert.match(message, /harness 资产 cccccccccccc \/ 映射文件 aaaaaaaaaaaa/);
+    assert.doesNotMatch(message, /映射文件 aaaaaaaaaaaa \/ 服务/);
+  });
+
+  it('harness 里缺资产 ⇒ unfixable：sync-remote 补不上，先修映射', () => {
+    const { message, unfixable } = preflightRefusal([row({ asset: undefined })]);
+    assert.equal(unfixable, true);
+    assert.match(message, /agents\/ 里没有这个 agent/);
+    assert.match(message, /sync-remote 补不上这一类/);
+  });
+
+  it('--sync-remote 推完复核仍不一致 ⇒ 报「服务可能没重载」，不再重复 sync-remote', () => {
+    const { message } = preflightRefusal([row()], { afterPush: true });
+    assert.match(message, /仍不一致/);
+    assert.match(message, /\/admin\/reload/);
+    assert.doesNotMatch(message, /加 --sync-remote/);
   });
 });

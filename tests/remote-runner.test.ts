@@ -367,3 +367,370 @@ test('多轮的 skills 合并去重（同一技能调 5 次不该出现 5 个名
   const out = await turns(['第一句', '第二句', '第三句']);
   assert.deepEqual(out.skills, ['draft_report']);
 });
+
+/* ------------------------------------------------------------------ *
+ * 幂等 / 重试 / 非终态轮询 / 读数补查
+ *
+ * 这一段是「远程链路健壮性」的四条承诺，每条都对应一次真实可能发生的事故：
+ * 重试把一轮跑成两个任务、服务重启回 503 就整轮失败、任务还在跑被判退化、
+ * 意图入口只报 router 的 usage 于是成本被系统性低估。
+ * ------------------------------------------------------------------ */
+
+interface RpcRequest {
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+}
+
+interface FakeRpc {
+  readonly impl: typeof fetch;
+  readonly calls: RpcRequest[];
+  /** 退避/轮询请求的时长（被注入的 sleep 记下来，测试不必真的等） */
+  readonly sleeps: number[];
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+/** 按 RPC 方法分派的假服务：`body` 是完整的 JSON-RPC 响应体 */
+function fakeRpc(route: (req: RpcRequest) => { status?: number; body: unknown }): FakeRpc {
+  const calls: RpcRequest[] = [];
+  const sleeps: number[] = [];
+  const impl = (async (_url: string, init: RequestInit) => {
+    const req = JSON.parse(String(init.body)) as RpcRequest;
+    calls.push(req);
+    const out = route(req);
+    const status = out.status ?? 200;
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      text: async () => JSON.stringify(out.body),
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+  return {
+    impl,
+    calls,
+    sleeps,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+  };
+}
+
+function okMessage(metadata: Record<string, unknown> = {}): { body: unknown } {
+  return {
+    body: {
+      result: { kind: 'message', parts: [{ text: '好' }], metadata },
+    },
+  };
+}
+
+test('message/send 带 messageId，且重试复用同一个（服务端幂等只认它）', async () => {
+  let attempt = 0;
+  const fake = fakeRpc(() => {
+    attempt += 1;
+    return attempt === 1
+      ? { status: 503, body: { error: 'restarting' } }
+      : okMessage({ dispatch: { status: 'done', agentId: 'report' }, usage: { totalTokens: 4 } });
+  });
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+  });
+
+  const out = await runner.run('任务甲');
+  assert.equal(out.ok, true, '503 之后重试成功，不该整轮失败');
+  assert.equal(fake.calls.length, 2, '第一次 503 + 一次重试');
+  const ids = fake.calls.map((c) => (c.params.message as { messageId?: string }).messageId);
+  assert.ok(ids[0] !== undefined, 'message/send 必须带 messageId');
+  assert.equal(ids[0], ids[1], '重试换 id 会让服务开第二个任务 —— 重试必须复用同一个 id');
+  assert.match(ids[0] ?? '', /^eval-[^:]+:1:[0-9a-f]{12}$/, '稳定值 = contextId:turn:正文指纹');
+});
+
+test('多轮：同为一条逻辑请求 id 稳定，不同轮次 id 不同', async () => {
+  const fake = fakeRpc((req) => {
+    if (req.method === 'tasks/get') throw new Error('不该轮询：每轮都是终态');
+    return okMessage({
+      dispatch: { status: 'done', agentId: 'report' },
+      usage: { totalTokens: 1 },
+    });
+  });
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+  });
+  await runner.runTurns?.(['先看 A', '那 B 呢']);
+  const ids = fake.calls.map((c) => (c.params.message as { messageId?: string }).messageId);
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1], '轮次不同 ⇒ 不同的逻辑请求');
+  assert.match(ids[1] ?? '', /:2:/, '第二轮要带 turn=2');
+});
+
+test('429/502/503/504 退避重试（3 次，200/600/1500ms±抖动）；4xx 与 500 不重试', async () => {
+  for (const status of [429, 502, 503, 504]) {
+    let n = 0;
+    const fake = fakeRpc(() => {
+      n += 1;
+      return n <= 3
+        ? { status, body: { error: 'busy' } }
+        : okMessage({ dispatch: { status: 'done' }, usage: { totalTokens: 2 } });
+    });
+    const runner = createRemoteRunner({
+      baseUrl: 'http://svc',
+      token: 'k',
+      fetchImpl: fake.impl,
+      sleepImpl: fake.sleep,
+    });
+    const out = await runner.run('t');
+    assert.equal(out.ok, true, `${status} 重试 3 次后应当成功`);
+    assert.equal(fake.calls.length, 4, `${status} 应是 1 次 + 3 次重试`);
+    assert.equal(fake.sleeps.length, 3);
+    for (const [i, base] of [200, 600, 1500].entries()) {
+      const delay = fake.sleeps[i] ?? 0;
+      assert.ok(
+        delay >= base * 0.8 && delay <= base * 1.2,
+        `第 ${i + 1} 次退避应在 ${base}ms±20%，实际 ${delay}ms`,
+      );
+    }
+  }
+
+  for (const status of [400, 404, 500]) {
+    let n = 0;
+    const fake = fakeRpc(() => {
+      n += 1;
+      return { status, body: { error: 'boom' } };
+    });
+    const runner = createRemoteRunner({
+      baseUrl: 'http://svc',
+      token: 'k',
+      fetchImpl: fake.impl,
+      sleepImpl: fake.sleep,
+    });
+    await assert.rejects(() => runner.run('t'), new RegExp(`HTTP ${status}`));
+    assert.equal(n, 1, `${status} 重试无意义 —— 重发只会更慢地失败`);
+  }
+});
+
+test('退避重试用尽 ⇒ 抛清晰错误，且说明已经试过几次', async () => {
+  const fake = fakeRpc(() => ({ status: 503, body: { error: 'down' } }));
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+  });
+  await assert.rejects(
+    () => runner.run('t'),
+    (e: unknown) =>
+      e instanceof Error && /HTTP 503/.test(e.message) && /重试 3 次后仍失败/.test(e.message),
+  );
+  assert.equal(fake.calls.length, 4, '最后一次失败也要让人看见是第几次');
+});
+
+test('blocking 回 working / submitted ⇒ 用 tasks/get 轮询到终态（不是判失败）', async () => {
+  for (const pending of ['working', 'submitted']) {
+    let polls = 0;
+    const fake = fakeRpc((req) => {
+      if (req.method === 'tasks/get') {
+        polls += 1;
+        if (polls < 2)
+          return { body: { result: { kind: 'task', id: 'task-9', status: { state: pending } } } };
+        return {
+          body: {
+            result: {
+              kind: 'task',
+              id: 'task-9',
+              status: { state: 'completed' },
+              artifacts: [{ parts: [{ text: '轮询后的答案' }] }],
+              metadata: { usage: { totalTokens: 12 }, toolCalls: [{ name: 'draft_report' }] },
+            },
+          },
+        };
+      }
+      return { body: { result: { kind: 'task', id: 'task-9', status: { state: pending } } } };
+    });
+    const runner = createRemoteRunner({
+      baseUrl: 'http://svc',
+      token: 'k',
+      fetchImpl: fake.impl,
+      sleepImpl: fake.sleep,
+      skillNames: new Set(['draft_report']),
+    });
+
+    const out = await runner.run('长任务');
+    assert.equal(out.ok, true, `${pending} 是「还在跑」，不是失败`);
+    assert.equal(out.text, '轮询后的答案', '终态 task 的正文才是这一轮的答案');
+    assert.equal(out.tokens, 12);
+    assert.deepEqual(out.skills, ['draft_report']);
+    const gets = fake.calls.filter((c) => c.method === 'tasks/get');
+    assert.equal(gets.length, 2);
+    assert.equal(gets[0]?.params.id, 'task-9', '轮询要用 blocking 返回的 taskId');
+  }
+});
+
+test('意图层回 accepted + taskId ⇒ 也走 tasks/get 等到终态', async () => {
+  const fake = fakeRpc((req) => {
+    if (req.method === 'tasks/get') {
+      return {
+        body: {
+          result: {
+            kind: 'task',
+            id: 't-7',
+            status: { state: 'completed' },
+            artifacts: [{ parts: [{ text: '账单已查' }] }],
+            metadata: { usage: { totalTokens: 9 } },
+          },
+        },
+      };
+    }
+    return {
+      body: {
+        result: {
+          kind: 'message',
+          parts: [{ text: '已派给账单助手' }],
+          metadata: {
+            routedTo: 'billing',
+            dispatch: { status: 'accepted', agentId: 'billing', taskId: 't-7' },
+            usage: { totalTokens: 3 },
+          },
+        },
+      },
+    };
+  });
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+  });
+  const out = await runner.run('查票');
+  assert.equal(out.ok, true, 'accepted 是「意图层等超时了」，任务本身可能已经完成');
+  assert.equal(out.stopReason, 'end_turn');
+  assert.equal(out.text, '账单已查');
+  assert.equal(out.tokens, 9, '派单结果按任务的读数记，不是 router 那次的');
+});
+
+test('有 taskId 但没 usage ⇒ 用 tasks/get 补一次（router 的用量不算这条用例的）', async () => {
+  const fake = fakeRpc((req) => {
+    if (req.method === 'tasks/get') {
+      return {
+        body: {
+          result: {
+            kind: 'task',
+            id: 't1',
+            status: { state: 'completed' },
+            metadata: {
+              usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costUsd: 0.0012 },
+              toolCalls: [{ name: 'billing_lookup' }],
+              iterations: 3,
+            },
+          },
+        },
+      };
+    }
+    return {
+      body: {
+        result: {
+          kind: 'message',
+          parts: [{ text: '已派给账单助手' }],
+          metadata: {
+            routedTo: 'billing',
+            taskId: 't1',
+            dispatch: { status: 'done', agentId: 'billing', taskId: 't1' },
+            model: 'router-model',
+            usage: { totalTokens: 5 },
+          },
+        },
+      },
+    };
+  });
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+    skillNames: new Set(['billing_lookup']),
+  });
+
+  const out = await runner.run('查票');
+  assert.equal(out.tokens, 150, 'router 自己那 5 个 token 不是这条用例的钱');
+  assert.equal(out.costUsd, 0.0012);
+  assert.equal(out.costNote, undefined, '补到的是真读数，不该再标「未报」');
+  assert.equal(out.iterations, 3);
+  assert.deepEqual(out.skills, ['billing_lookup'], 'toolCalls 也要靠这次补查才有');
+  assert.equal(fake.calls.filter((c) => c.method === 'tasks/get').length, 1);
+});
+
+test('任务已终态但读数缺失 ⇒ 仍补一次（终态不等于读数齐全）', async () => {
+  const fake = fakeRpc((req) => {
+    if (req.method === 'tasks/get') {
+      return {
+        body: {
+          result: {
+            kind: 'task',
+            id: 't-2',
+            status: { state: 'completed' },
+            metadata: { usage: { totalTokens: 21 } },
+          },
+        },
+      };
+    }
+    // 意图层已经等到 done（任务终态），但响应的 usage 只有 router 那次 run、也没有 toolCalls
+    return {
+      body: {
+        result: {
+          kind: 'message',
+          parts: [{ text: '账单已查' }],
+          metadata: {
+            routedTo: 'billing',
+            taskId: 't-2',
+            dispatch: { status: 'done', agentId: 'billing', taskId: 't-2' },
+          },
+        },
+      },
+    };
+  });
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+  });
+  const out = await runner.run('任务丁');
+  assert.equal(out.ok, true);
+  assert.equal(out.tokens, 21, '终态只说明任务结束，不代表 usage 一起报了');
+  assert.equal(out.costNote, 'unpriced', '有计量无成本 ⇒ 未定价，不是「未报」');
+});
+
+test('补查失败 ⇒ 显式未知（costUsd undefined / costNote unreported），绝不填 0', async () => {
+  const fake = fakeRpc((req) => {
+    if (req.method === 'tasks/get') return { status: 503, body: { error: 'store down' } };
+    return {
+      body: {
+        result: {
+          kind: 'message',
+          parts: [{ text: '已派给账单助手' }],
+          metadata: {
+            routedTo: 'billing',
+            taskId: 't1',
+            dispatch: { status: 'done', agentId: 'billing', taskId: 't1' },
+          },
+        },
+      },
+    };
+  });
+  const runner = createRemoteRunner({
+    baseUrl: 'http://svc',
+    token: 'k',
+    fetchImpl: fake.impl,
+    sleepImpl: fake.sleep,
+  });
+  const out = await runner.run('查票');
+  assert.equal(out.ok, true, '补查失败不该把一条跑完的用例判成失败');
+  assert.equal(out.costUsd, undefined, '拿不到就是 undefined —— 0 会让成本门静默失效');
+  assert.equal(out.costNote, 'unreported');
+  assert.equal(out.tokens, 0);
+  assert.deepEqual(out.skills, [], '没读数就是空，不编');
+});
