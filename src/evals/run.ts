@@ -9,7 +9,7 @@ import { harnessVersion } from '../version.js';
 import { loadEvalCases } from './load.js';
 import { summarize } from './report.js';
 import { runSampled } from './sample.js';
-import { caseSetFingerprint, type EvalReport } from './types.js';
+import { caseSetFingerprint, type EvalCase, type EvalReport } from './types.js';
 
 // 工具事件提取的唯一实现搬到了 tool-events.ts（序列 / 次数 / 参数共用一份扫描）。
 // 保留从本模块再导出：index.ts 与既有测试一直从这里取 toolSequence。
@@ -132,7 +132,8 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
   // `as CaseRunner` 不是偷懒：本地 `Runner` 的 `model` 是非可选 `string`，而接口里
   // 是可选的（远程可能报不出来）。exactOptionalPropertyTypes 下这个方向需要显式窄化，
   // 反方向才是危险的那个（可选 → 必填），而这里恰好是安全方向。
-  const runner: CaseRunner =
+  const local = opts.runner === undefined;
+  const make = (): CaseRunner =>
     opts.runner ??
     (createRunner(
       opts.config,
@@ -140,13 +141,20 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
       opts.agent,
       opts.keepTraces === true,
     ) as unknown as CaseRunner);
+  const runner = make();
+  assertEffectsVerifiable(cases, opts.assets.stubs?.length ?? 0, local);
   const limit = Math.max(1, opts.concurrency ?? 1);
   const repeat = Math.max(1, opts.repeat ?? 1);
   // 并发粒度是**用例**，不是单次采样：`--concurrency 4 --repeat 3` 同时飞 4 条用例、
   // 每条内部串行跑 3 次，而不是同时飞 12 个请求。后者会让「一轮花了多少钱」
   // 与「哪条用例贵」互相污染，而 RSI 的成本归因全靠这个
+  //
+  // 本地 runner 每条用例各建一个：工具桩的世界状态挂在 Runner 上（桩工具的闭包在
+  // 装配期就绑定了它），共享一个实例时两条并发的用例会互相 reset 对方的世界 ——
+  // 症状是「加 --concurrency 之后通过率莫名其妙掉了一截」，而 trace 里看不出任何异常。
+  // 装配是纯内存操作（资产已加载），这个代价可以忽略
   const results = await mapWithConcurrency(cases, limit, (c) =>
-    runSampled(runner, c, opts, repeat),
+    runSampled(local ? make() : runner, c, opts, repeat),
   );
   return summarize(
     results,
@@ -166,6 +174,37 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
       caseFingerprint: caseSetFingerprint(cases),
     },
   );
+}
+
+/**
+ * 声明了 `expect_effects` 的用例，能不能真的被验证。
+ *
+ * 在**跑之前**炸，而不是让它跑成一片红：两种失败有完全不同的下一步 ——
+ * 「远程模式验不了副作用」该做的是改用本地跑或去掉这条断言；「没配工具桩」
+ * 该做的是写 `tools/*.json`。让它们长成「12 条用例全挂」，人只会去改提示词。
+ */
+function assertEffectsVerifiable(
+  cases: readonly EvalCase[],
+  stubCount: number,
+  local: boolean,
+): void {
+  const wants = cases.filter((c) => (c.expect.effects?.length ?? 0) > 0);
+  if (wants.length === 0) return;
+  const names = wants.map((c) => c.name).join(', ');
+  if (!local) {
+    throw new HarnessError(
+      'eval.invalid',
+      `${names} 声明了 expect_effects，但这一轮跑在远程服务上 —— ` +
+        '远程不报工具桩的世界状态，副作用无法验证。改用本地评测，或去掉这几条断言',
+    );
+  }
+  if (stubCount === 0) {
+    throw new HarnessError(
+      'eval.invalid',
+      `${names} 声明了 expect_effects，但工程里没有工具桩（tools/*.json）—— ` +
+        '没有桩就没有外部状态可断言。先写一个桩，或把断言改成 expect_tool_args',
+    );
+  }
 }
 
 /**

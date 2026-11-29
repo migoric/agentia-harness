@@ -6,7 +6,7 @@ import { modelUsage } from '../run/model-read.js';
 import type { RunOutcome } from '../run/runner.js';
 import { mergeTraces } from '../run/trace-merge.js';
 import { combineAbort } from '../util/abort.js';
-import { check } from './check.js';
+import { check, effectReadings } from './check.js';
 import { struggleField } from './struggle.js';
 import type { CaseResult, EvalCase } from './types.js';
 
@@ -78,6 +78,9 @@ export async function runOne(
         ...(opts.client !== undefined ? { client: opts.client } : {}),
         ...(gate.signal !== undefined ? { signal: gate.signal } : {}),
         ...(memory !== undefined ? { memory } : {}),
+        // 桩世界的初始状态也是「这条用例的条件」：每次尝试都从同一个起点开始，
+        // 与记忆键的分发同一个理由（见上面那段注释）
+        ...(c.seed === undefined ? {} : { worldSeed: c.seed }),
         onTurn: (o: RunOutcome) => collected.push(o),
       };
       // 单轮走 `run`（与线上同一条路），多轮才接会话。分支放在这里而不是 Runner 内部：
@@ -141,11 +144,14 @@ export async function runOne(
     const mf = spent === undefined ? {} : menuFacts(spent);
     // 行为摘要同理：前几轮的 trace 里压缩/工具/上下文读数仍是真账，崩了不等于没发生
     const bs = spent === undefined ? undefined : runSummary(spent);
+    // 崩了也要记读数：世界在那之前可能已经被改过一半，而「改到哪一步」正是排障要看的东西
+    const world = runner.snapshotWorld?.();
     return {
       name: c.name,
       task: c.task,
       split: c.split,
       ...(c.phase === undefined ? {} : { phase: c.phase }),
+      ...(c.tags === undefined ? {} : { tags: c.tags }),
       passed: false,
       failures: [
         `${timedOut ? '用例超时' : 'run 抛出'}${failedTurn === undefined ? '' : `（第 ${failedTurn} 轮）`}${done}: ${
@@ -158,6 +164,7 @@ export async function runOne(
       durationMs: partial.reduce((sum, p) => sum + p.durationMs, 0),
       stopReason: timedOut ? 'timeout' : 'threw',
       excerpt: '',
+      ...(c.expect.effects === undefined ? {} : { effects: effectReadings(c, world) }),
       skills: [],
       subagents: [],
       ...(mu === undefined ? {} : { models: mu.models, fallbackUsed: mu.fallbacks }),
@@ -182,7 +189,10 @@ export async function runOne(
     };
   }
 
-  const failures = check(c, out);
+  // 世界快照必须在**这条用例刚跑完时**取：runner 是复用的，下一次 run 会重置它。
+  // 远程 runner 没这个能力 → `undefined`，由 check 把「验不了」报成失败
+  const world = runner.snapshotWorld?.();
+  const failures = check(c, out, world);
   if (timedOut) failures.unshift(`用例超时（${opts.timeoutMs}ms）`);
   const bs = runSummary(out.trace);
   return {
@@ -190,6 +200,7 @@ export async function runOne(
     task: c.task,
     split: c.split,
     ...(c.phase === undefined ? {} : { phase: c.phase }),
+    ...(c.tags === undefined ? {} : { tags: c.tags }),
     passed: failures.length === 0,
     failures,
     tokens: out.tokens,
@@ -204,6 +215,7 @@ export async function runOne(
     durationMs: out.durationMs,
     stopReason: out.stopReason,
     excerpt: out.text.slice(0, 400),
+    ...(c.expect.effects === undefined ? {} : { effects: effectReadings(c, world) }),
     traceId: out.trace.traceId,
     skills: out.skills,
     subagents: out.subagents,

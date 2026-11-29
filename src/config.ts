@@ -42,6 +42,7 @@ export interface WorkspacePaths {
   readonly skillsDir: string;
   readonly agentsDir: string;
   readonly evalsDir: string;
+  readonly toolsDir: string;
   readonly lockPath: string;
   /** 运行时产物根（trace / 跑分 / 提案），默认 `.workspace/` */
   readonly workspaceDir: string;
@@ -149,6 +150,7 @@ interface RawConfig {
   skills?: unknown;
   agents?: unknown;
   evals?: unknown;
+  tools?: unknown;
   workspace?: unknown;
   appName?: unknown;
   model?: unknown;
@@ -168,6 +170,7 @@ const CONFIG_KEYS: readonly string[] = [
   'skills',
   'agents',
   'evals',
+  'tools',
   'workspace',
   'appName',
   'model',
@@ -198,6 +201,7 @@ export function loadConfig(root: string): HarnessConfig {
     skillsDir: joinPath(absRoot, readDir(raw.skills, 'skills', DEFAULTS.skillsDir)),
     agentsDir: joinPath(absRoot, readDir(raw.agents, 'agents', DEFAULTS.agentsDir)),
     evalsDir: joinPath(absRoot, readDir(raw.evals, 'evals', DEFAULTS.evalsDir)),
+    toolsDir: joinPath(absRoot, readDir(raw.tools, 'tools', 'tools')),
     lockPath: join(absRoot, 'harness.lock.json'),
     workspaceDir,
     tracesPath: join(workspaceDir, 'traces.jsonl'),

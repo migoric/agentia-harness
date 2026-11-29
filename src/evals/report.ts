@@ -10,7 +10,7 @@
  * 而 `[]` 是「确认一条都没挂工具」。把两者压成一个数，回归门就会开始对噪声下结论。
  */
 import { aggregateHits, aggregateModels, unionOrUnknown } from './aggregate.js';
-import type { CaseResult, EvalReport, ReportEnv } from './types.js';
+import type { CaseResult, EvalReport, ReportEnv, SliceResult } from './types.js';
 
 /**
  * 全部用例采了同样多次才有共同的区间分母；任何一条缺席或数值不同 ⇒ `undefined`。
@@ -143,5 +143,36 @@ export function summarize(
     ...(promptVersions !== undefined ? { promptVersions } : {}),
     ...route,
     skillHits: aggregateHits(cases),
+    ...sliceField(cases),
   };
+}
+
+/**
+ * 业务域分片 —— 把「一个总通过率」拆成「每个域一个」。
+ *
+ * 一个用例可以带多个标签，**每个标签都计入**（不是互斥分组）：一条「退款失败
+ * 且需要道歉」的用例同时属于 `after-sales` 与 `tone`，把它强行归到某一个域会让
+ * 另一个域看起来没有这条用例 —— 而它明明在测那个域。
+ *
+ * 分母是**用例数**而不是采样数：分片回答的是「这个域有几条用例不行」，用采样数
+ * 加权会让「跑得多」变成「更重要」。整体 passRate 用样本级微平均是另一件事
+ * （区间需要共同的伯努利分母），两者刻意不复用同一个口径。
+ *
+ * 排序：用例多的域在前（那是主要业务），同数按标签字典序 —— 不按通过率排，
+ * 否则每次跑完顺序都在变，看板上的「物流又垫底了」这种记忆会失效。
+ */
+function sliceField(cases: readonly CaseResult[]): { slices?: readonly SliceResult[] } {
+  const byTag = new Map<string, { total: number; passed: number }>();
+  for (const c of cases) {
+    for (const tag of c.tags ?? []) {
+      const cur = byTag.get(tag) ?? { total: 0, passed: 0 };
+      byTag.set(tag, { total: cur.total + 1, passed: cur.passed + (c.passed ? 1 : 0) });
+    }
+  }
+  // 没有任何标签 ⇒ 字段缺席（「不知道」），不写 `[]`（那会被读成「分了组但都是空」）
+  if (byTag.size === 0) return {};
+  const slices = [...byTag.entries()]
+    .map(([tag, v]) => ({ tag, total: v.total, passed: v.passed, passRate: v.passed / v.total }))
+    .sort((a, b) => b.total - a.total || a.tag.localeCompare(b.tag));
+  return { slices };
 }

@@ -3,6 +3,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import { HarnessError } from '../errors.js';
 import { type Frontmatter, list, parseFrontmatter, scalar } from '../util/frontmatter.js';
 import { fingerprint } from '../util/hash.js';
+import { discoverStubs } from './tool-stub.js';
 import type { AgentAsset, AssetKind, AssetSet, SkillAsset } from './types.js';
 
 /**
@@ -22,11 +23,22 @@ import type { AgentAsset, AssetKind, AssetSet, SkillAsset } from './types.js';
  */
 const ENTRY_FILES: Record<AssetKind, string> = { skill: 'SKILL.md', agent: 'AGENT.md' };
 
-export function discoverAssets(dirs: { skills: string; agents: string }): AssetSet {
+export function discoverAssets(dirs: {
+  skills: string;
+  agents: string;
+  /** 工具桩目录；缺席 = 这个工程没有桩（不是错误） */
+  tools?: string | undefined;
+}): AssetSet {
   const skills = scan(dirs.skills, 'skill') as SkillAsset[];
   const agents = scan(dirs.agents, 'agent') as AgentAsset[];
-  assertToolNames(skills, agents);
-  return { skills, agents, fingerprint: setFingerprint(skills, agents) };
+  const stubs = dirs.tools === undefined ? [] : discoverStubs(dirs.tools);
+  assertToolNames(skills, agents, stubs);
+  return {
+    skills,
+    agents,
+    ...(stubs.length > 0 ? { stubs } : {}),
+    fingerprint: setFingerprint(skills, agents, stubs),
+  };
 }
 
 function scan(dir: string, kind: AssetKind): Array<SkillAsset | AgentAsset> {
@@ -105,15 +117,16 @@ function parse(path: string, kind: AssetKind): SkillAsset | AgentAsset {
 function assertToolNames(
   skills: readonly { name: string; path: string }[],
   agents: readonly { name: string; path: string }[],
+  stubs: readonly { name: string; path: string }[],
 ): void {
   const seen = new Map<string, string>();
-  for (const a of [...skills, ...agents]) {
+  for (const a of [...skills, ...agents, ...stubs]) {
     const prev = seen.get(a.name);
     if (prev !== undefined) {
       throw new HarnessError(
         'asset.invalid',
-        `工具名重名 "${a.name}"：${prev} 与 ${a.path}（技能与 agent 共用模型侧的工具名空间，` +
-          '重名会让模型在两个同名工具间随机选）',
+        `工具名重名 "${a.name}"：${prev} 与 ${a.path}（技能、agent 与工具桩共用模型侧的` +
+          '工具名空间，重名会让模型在两个同名工具间随机选）',
       );
     }
     seen.set(a.name, a.path);
@@ -124,10 +137,14 @@ function assertToolNames(
 export function setFingerprint(
   skills: readonly { name: string; fingerprint: string }[],
   agents: readonly { name: string; fingerprint: string }[],
+  stubs: readonly { name: string; fingerprint: string }[] = [],
 ): string {
   const parts = [
     ...skills.map((s) => `skill:${s.name}=${s.fingerprint}`),
     ...agents.map((a) => `agent:${a.name}=${a.fingerprint}`),
+    // 桩也进指纹：返回值与副作用是被测对象的一部分。少了它，「改了退回码」与
+    // 「模型退步」在报告里长得一样，而前者是我们自己改的、后者才是要修的
+    ...stubs.map((s) => `tool:${s.name}=${s.fingerprint}`),
   ].sort();
   return fingerprint(parts.join('\n'));
 }

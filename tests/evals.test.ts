@@ -136,6 +136,22 @@ describe('check —— 断言', () => {
     );
   });
 
+  it('耗时超 SLA 算失败（业务 SLA 是硬指标，不该只是一个更大的数字）', () => {
+    assert.deepEqual(
+      check(evalCase({ maxDurationMs: 500 }), outcome('x', { durationMs: 400 })),
+      [],
+    );
+    assert.match(
+      check(evalCase({ maxDurationMs: 500 }), outcome('x', { durationMs: 900 }))[0] ?? '',
+      /耗时超预算：900ms > 500ms/,
+    );
+  });
+
+  it('有 expect_effects 但 runner 不报世界 ⇒ 失败（「验不了」不是「验过了」）', () => {
+    const c = evalCase({ effects: [{ path: 'a.b', value: 1 }] });
+    assert.match(check(c, outcome('x'))[0] ?? '', /无法验证/);
+  });
+
   it('工具序列用子序列匹配（允许中间夹无关调用）', () => {
     const trace: Trace = {
       ...emptyTrace(),

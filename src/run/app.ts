@@ -9,6 +9,7 @@ import type { AgentAsset, AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { buildPolicyFields } from './policy-fields.js';
+import type { StubWorld } from './stub-world.js';
 import { buildTools } from './tools.js';
 
 /**
@@ -37,6 +38,16 @@ export interface BuildAppOptions {
   readonly extraSinks?: readonly TraceSink[] | undefined;
   /** 是否落 JSONL（评测反复跑时关掉，避免把 traces 撑爆） */
   readonly persistTraces?: boolean | undefined;
+  /**
+   * 工具桩要读写的那份世界状态。
+   *
+   * 由**调用方**持有而不是装配期新建：装配是纯的（同样的资产集装配出同样的 app），
+   * 而世界是运行期状态 —— 它必须能在两次 run 之间被重置，否则前一条用例退过的款
+   * 会留在后一条的库存里，而那种耦合只会表现成「结果不稳定」。
+   *
+   * 有桩却传 `undefined` 会在 `buildTools` 里抛（见那里的注释）。
+   */
+  readonly world?: StubWorld | undefined;
 }
 
 export function buildApp(opts: BuildAppOptions): BuiltApp {
@@ -64,7 +75,7 @@ export function buildApp(opts: BuildAppOptions): BuiltApp {
     // 生效模型必须一路传到技能 / 子 agent 的子循环：上游的 capability loop 只继承
     // client（端点），刻意不继承 model —— 不在这里补上就会拿 opus 的名字打 DeepSeek，
     // 成本也按 opus 单价记（见 tools.ts 的 SubloopDefaults）
-    tools: buildTools(agent, opts.assets, { model, maxIterations }),
+    tools: buildTools(agent, opts.assets, { model, maxIterations }, opts.world),
     labels: {
       'harness.assets': opts.assets.fingerprint,
       'harness.agent': `${agent.name}@${agent.version}`,

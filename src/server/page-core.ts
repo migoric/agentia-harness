@@ -189,7 +189,9 @@ ${BOARD_WIDGETS}
       // 占位提示以前写的是「authorization: Bearer …」，于是有人照着把整条 header
       // 粘进来，请求头变成「Bearer Bearer xxx」，一律 401 —— 而这是唯一一种会失败的
       // 填法。现在提示改了，同时把可能带进来的前缀剥掉：容忍两种粘法，别让人靠猜。
-      var v = input.value.trim().replace(/^Bearer\s+/i, '');
+      // 反斜杠要写两条：这一段在模板字面量里，单个反斜杠 + s 是无效转义，会被吃成 s
+      // （于是正则变成「Bearers 一个加号」，谁也匹配不到）。这里曾经就这么错过一次。
+      var v = input.value.trim().replace(/^Bearer\\s+/i, '');
       sessionStorage.setItem('harness-key', v);
       route();
     };

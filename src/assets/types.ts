@@ -14,6 +14,8 @@
  * 两类之间也唯一。分别唯一是不够的 —— 两个同名工具会让模型随机选，而这类错最难查
  * （评测结果会随采样抖动，看起来像「提示词不稳定」）。
  */
+import type { ToolStubAsset } from './tool-stub.js';
+
 export type AssetKind = 'skill' | 'agent';
 
 export interface AssetBase {
@@ -78,6 +80,17 @@ export type Asset = SkillAsset | AgentAsset;
 export interface AssetSet {
   readonly skills: readonly SkillAsset[];
   readonly agents: readonly AgentAsset[];
+  /**
+   * 工具桩（`tools/*.json`）。缺席 = 这个工程没有桩。
+   *
+   * 可选而不是必填：`AssetSet` 在几十处测试夹具里是手写的，把一个「绝大多数工程
+   * 都没有」的集合加成必填，只会让每份夹具多一行噪音 —— 而漏写的后果（少挂几个
+   * 工具）在有空桩时立刻表现为「agent 说它没有这个工具」，不会静默。
+   *
+   * 但它**进** `fingerprint`：桩的返回值与副作用就是被测对象的一部分，
+   * 改一个退回码却保持报告可比，会让「同一个 agent 忽然退步」变成一个无从解释的现象。
+   */
+  readonly stubs?: readonly ToolStubAsset[] | undefined;
   /** 全体资产指纹（按 `kind:name` 排序后拼接再 hash）—— 一次 run 挂这一个就够归因 */
   readonly fingerprint: string;
 }

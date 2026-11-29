@@ -9,10 +9,12 @@ import {
 } from '@migor/agentia';
 import type { AgentAsset, AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
+import type { Assignment } from '../util/kv.js';
 import { buildApp } from './app.js';
 import { costOf, usageReported } from './cost.js';
 import { ensureEndpointEnv } from './endpoint.js';
 import { modelUsage } from './model-read.js';
+import { StubWorld } from './stub-world.js';
 import { mergeTraces } from './trace-merge.js';
 import { capabilityHits } from './trace-read.js';
 
@@ -124,12 +126,30 @@ export interface RunOptions {
    * 前两轮花了多少」—— 而不是把多轮用例的成本一律记成 0。
    */
   readonly onTurn?: ((outcome: RunOutcome) => void) | undefined;
+  /**
+   * 这条用例的工具桩初始世界（用例 frontmatter 的 `seed`）。缺席 = 空世界。
+   *
+   * 每次 `run` 开头都会重置成它 —— 包括 `--repeat` 的每一次采样：「同样条件再来
+   * 一次」里的「条件」包含世界，否则第 2 次采样是在第 1 次留下的残局上跑的，
+   * 而报告会把那个差异读成模型抖动。
+   */
+  readonly worldSeed?: readonly Assignment[] | undefined;
 }
 
 export class Runner {
   readonly agent: AgentAsset;
   /** 生效的模型名 —— `harness run` 用它判断「这个模型有没有定价」 */
   readonly model: string;
+  /**
+   * 工具桩的世界状态；没有桩时 `undefined`。
+   *
+   * 挂在 Runner 上（而不是 per-run 局部变量）是因为桩工具的闭包在**装配期**就绑定了
+   * 它 —— agentia 的 `AgentTool.run` 拿不到「这次 run 的私有容器」。由此带来的约束
+   * 必须写在使用者看得见的地方：**一个 Runner 不能并发跑两条用例**（它们会互相
+   * reset 对方的世界）。`runSuite` 因此在 `--concurrency > 1` 时给每条用例各建一个
+   * Runner（装配是纯内存操作，代价可以忽略）。
+   */
+  readonly world: StubWorld | undefined;
   private readonly built: ReturnType<typeof buildApp>;
   private readonly skillNames: ReadonlySet<string>;
 
@@ -140,14 +160,35 @@ export class Runner {
     /** 是否把 trace 落到 `traces.jsonl`（评测反复跑时关掉） */
     persistTraces = true,
   ) {
-    this.built = buildApp({ config, assets, agent: agentName, persistTraces });
+    // 有桩才建世界：没有桩时 `undefined` 是一个**可用读数**（「这个工程不依赖外部状态」），
+    // 而一个永远空着的世界会让 `expect_effects` 看起来「验证过了、通过」
+    const world = (assets.stubs?.length ?? 0) > 0 ? new StubWorld() : undefined;
+    this.built = buildApp({
+      config,
+      assets,
+      agent: agentName,
+      persistTraces,
+      ...(world === undefined ? {} : { world }),
+    });
     this.agent = this.built.agent;
     this.model = this.built.model;
+    this.world = world;
     this.skillNames = new Set(assets.skills.map((s) => s.name));
+  }
+
+  /**
+   * 世界的最终快照（`expect_effects` 读它）。没有桩时 `undefined` —— 断言据此
+   * 区分「没有外部状态可验」与「验过了、是空的」。
+   */
+  snapshotWorld(): Record<string, unknown> | undefined {
+    return this.world?.snapshot();
   }
 
   async run(task: string, opts: RunOptions = {}): Promise<RunOutcome> {
     const started = Date.now();
+    // 每次 run 都重置世界：跨用例/跨采样的残留会让「换个顺序跑」得出不同结果，
+    // 而那种不确定性在报告里长得和模型抖动一模一样
+    this.world?.reset(opts.worldSeed ?? []);
     const { result } = await this.built.app.run([{ role: 'user', content: task }], {
       ...(opts.client !== undefined ? { client: opts.client } : {}),
       ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
@@ -200,6 +241,10 @@ export class Runner {
   async runTurns(turns: readonly string[], opts: RunOptions = {}): Promise<RunOutcome> {
     const started = Date.now();
     if (turns.length === 0) throw new Error('runTurns 至少需要一轮');
+    // 整段会话共用一份世界（多轮意味着同一个「账户」在往下走），只在开头重置一次。
+    // 每轮重置的话，第 2 轮的「我刚退的款呢」就永远对不上 —— 那会让所有多轮用例
+    // 在多步流程上系统性失败，而失败原因看起来像「模型记不住上下文」
+    this.world?.reset(opts.worldSeed ?? []);
     // 加载期已经拦过空轮次，但这是**库 API**：绕过 eval 直接调它时也得拦。
     // 发一条空消息在真实会话里不存在，测出来的结论也就无从修起。
     const blank = turns.findIndex((t) => t.trim() === '');

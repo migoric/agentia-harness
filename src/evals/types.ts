@@ -4,14 +4,19 @@
  * 一个 eval case = 一段任务 + 一组**从 trace 就能断言**的期望。刻意不用 LLM 当裁判：
  * 裁判本身不确定，RSI 就没法判断自己的改动是不是真的变好了（会把随机波动当成进步）。
  *
- * 断言覆盖「结果对不对」「过程对不对」：
+ * 断言覆盖「结果对不对」「过程对不对」「世界变了没有」：
  * - 结果：`contains` / `notContains` / `matches` —— 最终文本
  * - 过程：`tools`（顺序）、`toolCounts`（次数）、`toolArgs`（入参）、`skills`（命中能力）
- * - 边界：`ok`（收尾状态）、`maxTokens`、`maxIterations`
+ * - 世界：`effects` —— 工具桩维护的外部状态（订单、库存）最终是什么样
+ * - 边界：`ok`（收尾状态）、`maxTokens`、`maxIterations`、`maxDurationMs`
  * 全部是规则式判定，没有一条依赖模型 —— 裁判不确定，RSI 就会把随机波动当进步。
+ *
+ * `effects` 是这里面唯一**不看被测对象自己说了什么**的判据：文本可以编，调用序列
+ * 可以凑，但订单状态是不是 refunded 只有世界知道。
  */
 
 import { fingerprint } from '../util/hash.js';
+import type { Assignment as KvAssignment } from '../util/kv.js';
 import type { StruggleSummary } from './struggle.js';
 
 export interface ToolArgExpect {
@@ -36,6 +41,36 @@ export interface EvalExpect {
   /** 最多允许多少 token（超了算失败）—— 用它把「靠堆循环混过去」挡在门外 */
   readonly maxTokens?: number;
   readonly maxIterations?: number;
+  /**
+   * 运行结束后「外部世界」必须变成什么样（`orders.42.status=refunded`）。
+   *
+   * 与 `toolArgs` 的分工是这个文件里最要紧的一条：`toolArgs` 证明「它带着 orderId
+   * 调了退款工具」，`effects` 证明「订单真的退了」。业务 agent 的失败绝大多数在后者
+   * —— 工具可以带着正确入参返回 error，模型也可以什么都没调就回一句「已处理」，
+   * 而这两种错在只看文本与调用序列时都是满分。
+   *
+   * 世界由工具桩（`tools/*.json`）维护；工程没有桩时这条断言无法成立，加载期就拒绝。
+   */
+  readonly effects?: readonly Assignment[] | undefined;
+  /**
+   * 单次运行最多允许多长时间（毫秒）。业务 SLA 通常是硬指标，而它此前只被记录、
+   * 从不被判 —— 一个慢了三倍的改动在报告里只是一个更大的数字。
+   *
+   * 判的是**单次**运行时长，不是 `--repeat` 的求和（`CaseResult.durationMs` 在
+   * 重复采样时是总和，而断言发生在聚合之前 —— 这是刻意的，判据要看一次请求多慢）。
+   */
+  readonly maxDurationMs?: number;
+}
+
+/** `path=value`，见 `util/kv.ts` —— 初始世界与终态断言共用同一个形状 */
+export type Assignment = KvAssignment;
+
+/** 一条副作用断言的读数：期望什么、实际是什么 */
+export interface EffectReading {
+  readonly path: string;
+  readonly expected: unknown;
+  /** 世界里没有这个键时缺席（`undefined` 与「读到了 undefined」在 JSON 里分不开） */
+  readonly actual?: unknown;
 }
 
 /**
@@ -92,6 +127,43 @@ export interface EvalCase {
    * 那要等业务框架的记忆形态定下来再定，现在猜一个格式只会提前锁死设计。
    */
   readonly memoryKeys?: readonly string[] | undefined;
+  /**
+   * 业务域标签（frontmatter `tags`）。**一个用例可以属于多个域**。
+   *
+   * 存在理由：业务 agent 的通过率不是一个数，是六七个域各一个数。只有一个总
+   * 通过率时，「售后 100%、物流 40%」会被平均成 70% 看起来还行 —— 而真正要修的
+   * 那一个域被稀释掉了。分片把这件事变成**可见**的。
+   *
+   * 刻意**不进** `caseSetFingerprint`：标签不改变判定标准（同一份断言、同一个任务），
+   * 只改变「怎么看结果」。给它标签不等于收紧/放松了标准，让它进指纹会让所有
+   * 既有报告在补标签那一刻一起失去可比性 —— 而那次改动根本没动判定。
+   *
+   * 同样刻意**不参与否决**：一个域常常只有 3~5 条用例，掉 1 条就是 -20pt，
+   * 分片级通过率判据会在小样本上疯狂假阳性。「由过变挂」的否决仍由全局
+   * `regressedCases` 承担（它按用例名判，与分片无关），分片只负责指出**它在哪个域**。
+   */
+  readonly tags?: readonly string[] | undefined;
+  /**
+   * 工具桩的初始世界（frontmatter `seed`，形如 `orders.42.status=pending`）。
+   *
+   * 业务用例的起手从来不是空的：一个「退款失败后怎么办」的用例，前提是那个订单
+   * 已经付过款。没有 `seed` 时每个场景都得在提示词里让 agent 自己先把数据造出来
+   * —— 那测的是「模型会不会伪造数据」，不是「它会不会处理退款失败」。
+   *
+   * 每次运行（含 `--repeat` 的每一次采样）都重置成它，见 `RunOptions.worldSeed`。
+   */
+  readonly seed?: readonly Assignment[] | undefined;
+  /**
+   * 参数化数据源（frontmatter `variants`，相对用例文件的 CSV 路径）。
+   *
+   * 一条模板 × N 行 = N 条用例（`refund[42]`、`refund[43]`…）。业务场景天然是
+   * 「同一个任务、二十组数据」，复制二十个 Markdown 的代价不是麻烦，而是**改一处
+   * 判定标准要改二十遍** —— 漏一处就是一个永远通过的死用例。
+   *
+   * 展开在加载期完成（`evals/variants.ts`），下游看不到这个概念：报告里它们就是
+   * 一批独立用例。
+   */
+  readonly variants?: string | undefined;
   /** 来源文件（报错定位） */
   readonly path: string;
 }
@@ -187,12 +259,27 @@ export interface CaseResult {
    */
   readonly split?: EvalSplit | undefined;
   /**
+   * 这条用例的业务域标签（由 `runOne` 从用例透传）。
+   *
+   * 报告必须自己带一份：分片是**跨轮**看的（这一轮哪个域在退步），而上一轮的用例
+   * 定义已经不在手里 —— 只有报告能把它带回来。这与 `expectRoute` 同一个理由。
+   */
+  readonly tags?: readonly string[] | undefined;
+  /**
    * 留出集的批次号（由 `runOne` 从用例透传）。缺席 = 未分期或不属于留出集。
    *
    * 报告必须带上它：`splitReport` 之后「哪一批被用掉了」只能从这一处读出来，
    * 而消耗账又是**跨轮**的（下一轮读它才知道还剩哪批没用）。
    */
   readonly phase?: number | undefined;
+  /**
+   * 副作用断言的实际读数（只在用例声明了 expect_effects 时出现）。
+   *
+   * 存读数而不只存失败原因：一条通过的 effects 断言若不在报告里留下痕迹，
+   * 就没人能确认它到底验了什么 —— 路径写对但值永远相等的那种，会变成一条
+   * 永远通过的死用例，而它对 RSI 是负资产（会掩盖真回归）。
+   */
+  readonly effects?: readonly EffectReading[] | undefined;
   /** 本次实际调用过的技能（去重）—— RSI 据此判断「该改哪个文件」 */
   readonly skills: readonly string[];
   /** 本次实际委派过的子 agent（去重） */
@@ -224,151 +311,10 @@ export interface CaseResult {
   readonly routedTo?: string | undefined;
 }
 
-/**
- * 某个资产在一轮评测里被用到的统计。
- *
- * 存在理由：`EvalReport` 若只记「哪条用例挂了」，提案只能猜该改哪个文件（改错文件
- * 比不改更糟 —— 评测还可能碰巧通过）。带上命中统计之后，「这条失败该改 `skill:x`」
- * 是**数据**，不是猜测。
- */
-export interface AssetHit {
-  /** `skill:name` / `agent:name` */
-  readonly target: string;
-  /** 出现在多少条用例里 */
-  readonly cases: readonly string[];
-}
-
-/**
- * 跑分的环境事实 —— 两份报告「能不能比」全靠这几个字段。
- *
- * 为什么必须有：报告的用途是「改完再跑一次，看有没有变好」，而**可比**是个需要
- * 证据的判断，不是默认成立。此前报告只记 `assetFingerprint` 与 `agent`，于是
- * 「换了模型」「加了一条用例」「升级了 harness」三种情况下，通过率的变化会被
- * 一律读成 agent 的进退步 —— 归因错的那一类结论，比没有结论更贵。
- *
- * 全部可选：老报告（本字段引入前生成的）照样能加载，判不出可比性时门会如实说
- * 「不知道」，而不是假装知道。
- */
-export interface ReportEnv {
-  /** 实际生效的模型名（`effectiveModel` 的结果，不是配置原文） */
-  readonly model?: string | undefined;
-  /** 生成报告的 harness 版本 */
-  readonly harnessVersion?: string | undefined;
-  /** 完成时刻（ISO 8601） */
-  readonly finishedAt?: string | undefined;
-  /** 用例集指纹（见 `caseSetFingerprint`） */
-  readonly caseFingerprint?: string | undefined;
-}
-
-export interface EvalReport {
-  /**
-   * 报告结构版本（写侧恒为 `EVAL_REPORT_SCHEMA_VERSION`）。
-   *
-   * **读侧不要直接读它** —— 用 `reportSchemaVersion(raw)`：老报告没有这个字段，
-   * 直接读会拿到 `undefined`，然后被当成「版本未知」和「坏报告」混在一起。
-   */
-  readonly schemaVersion?: number | undefined;
-  readonly total: number;
-  readonly passed: number;
-  /**
-   * 通过率 —— **样本级**微平均（`Σ passedSamples / Σ samples`），不是用例级比值。
-   *
-   * 两者在 `--repeat 1` 时数值相同（每条恰好一个样本），所以老报告的读法不变；
-   * 开了重复采样之后才有区别，而样本级是唯一能让区间算得出来的口径 ——
-   * 按用例数当分母，方差无从估计（3 条用例各跑 3 次，自由度不是 3 而是 9）。
-   */
-  readonly passRate: number;
-  /**
-   * 每条用例被采样的次数（`--repeat`）。缺席 = 没开重复采样，或**各条不一致**
-   * （部分用例跑 3 次、部分跑 1 次时，整体区间没有共同的分母）。
-   *
-   * 写 1 而不是省略是不行的：1 意味着「每条跑了一次」，那是一个**可用点估计**的
-   * 声明；缺席意味着「不知道」。回退门对这两者的处理不同（见 `gate`）。
-   */
-  readonly samples?: number | undefined;
-  /**
-   * 通过率的 Wilson 95% 区间（按**采样次数**算，不是按用例数）。
-   *
-   * 为什么是 Wilson 而不是 `p ± 1.96·σ`：样本量小（3~5 次）且 p 贴近 0/1 时，
-   * 正态近似会算出越界的上下限（< 0 或 > 1），而 RSI 恰恰长期运行在「几乎全过」
-   * 这个角落里。Wilson 在小样本与极端比例下都不越界，是这里唯一能用的近似。
-   *
-   * 一个刻意的近似：把同一条用例的 N 次采样当成独立伯努利试验。严格说它们不独立
-   * （同一条提示词、同一个模型），真实方差会更大一点 —— 于是这个区间**偏窄**。
-   * 偏窄的方向是「更容易判出显著性」，也就是更保守地保护判据（宁可漏报退步，
-   * 不把噪声当退步）。这个方向是有意选的。
-   *
-   * 缺席 = 不知道（老报告 / 没开重复采样）—— 此时门退回点估计，与引入区间之前一致。
-   */
-  readonly passRateLow?: number | undefined;
-  readonly passRateHigh?: number | undefined;
-  readonly tokens: number;
-  /** 全轮美元成本；`costKnown` 为 false 时这个 0 不代表免费（见 `costKnown`） */
-  readonly costUsd: number;
-  /**
-   * 是否所有用例都给出了成本读数。
-   *
-   * 存在的理由：`costEstimate` 为 `undefined`（模型不在价格表内）与真 0 长得一样。
-   * 拿总和 > 0 当「有读数」是错的 —— 一轮里只要有一条没定价，总和就偏低，
-   * 而按偏低的总和判「更贵了」会漏掉真实的成本回退。所以由**逐条**读数推导。
-   */
-  readonly costKnown: boolean;
-  readonly cases: readonly CaseResult[];
-  /** 跑分时的全体资产指纹 —— 两个报告只有在指纹相同的语义下才可比 */
-  readonly assetFingerprint: string;
-  readonly agent: string;
-  /**
-   * 用例集指纹 —— **名字相同但断言被改过**是资产指纹看不出来的。
-   *
-   * 场景很具体：有人把 `expect_contains: 三条` 收紧成 `三条要点`，通过率掉了 20pt，
-   * 而资产（技能/agent 正文）一个字节没动。只看 `assetFingerprint` 会把这读成
-   * 「同样的资产，结果变差了 ⇒ 模型抖动」，真相是**判定标准变了**。
-   */
-  readonly caseFingerprint?: string | undefined;
-  /** 生成报告的 harness 版本；缺席 = 老报告 */
-  readonly harnessVersion?: string | undefined;
-  /** 完成时刻（ISO 8601）；缺席 = 老报告 */
-  readonly finishedAt?: string | undefined;
-  /** 实际生效的模型名；缺席 = 老报告 */
-  readonly model?: string | undefined;
-  /**
-   * 全轮实际尝试过的模型（各用例并集，按首次出现序）；缺席 = 老报告。
-   *
-   * 存在的理由：`model` 是单值，而 fallback 链会让一次 run 内部换模型。单值时
-   * 「A → B 才跑完」会被记成「用了 A」，于是 `sameModel` 判据静默失效 ——
-   * 基线降级过、候选没降级，通过率差异被读成 agent 的进退步。
-   */
-  readonly models?: readonly string[] | undefined;
-  /** 全轮降级次数（各用例求和）；缺席 = 老报告 */
-  readonly fallbackUsed?: number | undefined;
-  /**
-   * 全轮的**菜单签名集合**（去重排序）；缺席 = 至少一条用例没记。
-   *
-   * 为什么是集合而不是单值：同一批用例里菜单理论上只有一个，但「多轮用例跑到一半换了
-   * 菜单」「一条裸用例没挂工具」都会让并集出现多个值。单值会把这两种情况压成一个数，
-   * 而它们对「能不能比」的含义完全不同 —— 一个该警示，一个只是没工具。
-   *
-   * 三条读法（与 `models` 同一条纪律）：
-   * - 缺席 ⇒ **不知道**（老报告 / 有跑崩的用例没留下根属性）—— 不能当「一样」用；
-   * - `[]` ⇒ 整批都没挂工具 —— 这是**可确认的一致**，不是不知道；
-   * - 多个值 ⇒ 这批用例内部菜单就不一致，通过率变化不能归因到单一次改动。
-   */
-  readonly menuHashes?: readonly string[] | undefined;
-  /** 全轮的提示词资产版本表（`name@ver` 去重排序）；缺席 / `[]` 的读法同上 */
-  readonly promptVersions?: readonly string[] | undefined;
-  /**
-   * 路由准确率（`routedTo === route` 的比例）。**缺席 = 没有一条用例声明了 `route`**。
-   *
-   * 为什么要一个独立读数而不是揉进 `passRate`：路由塌缩的典型形状是
-   * 「通过率不变甚至微涨，但所有请求都派给了同一个 agent」——
-   * 单一的 passRate 看不出来，而它同时废掉了意图层与成本模型（每次都走同一个重 agent）。
-   */
-  readonly routeAccuracy?: number | undefined;
-  /** 参与路由计分的用例条数（分母）。缺席语义同 `routeAccuracy` */
-  readonly routeCases?: number | undefined;
-  /** 本轮被用到的资产（按用例数降序）—— 提案选目标的数据来源 */
-  readonly skillHits: readonly AssetHit[];
-}
+// 报告侧类型定义在 `report-types.ts`：本文件已到 400 行上限，而两者的变化原因不同 ——
+// 这里定义「一条用例长什么样」，那里定义「一轮跑分长什么样」。
+// 类型 re-export 保持既有导入面（`from './types.js'`）不变。
+export type { AssetHit, EvalReport, ReportEnv, SliceResult } from './report-types.js';
 
 /**
  * 用例集指纹：名字 + 任务原文 + 后续轮次 + 断言 + 分组，按名字排序后取哈希。

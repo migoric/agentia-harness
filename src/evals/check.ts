@@ -1,6 +1,6 @@
 import type { RunOutcome } from '../run/runner.js';
 import { toolInvocations } from './tool-events.js';
-import type { EvalCase } from './types.js';
+import type { EffectReading, EvalCase } from './types.js';
 
 /**
  * 断言引擎 —— 用例的判定标准，**纯函数**：给一个用例与一次运行结果，返回失败原因列表。
@@ -11,7 +11,16 @@ import type { EvalCase } from './types.js';
  *
  * 全部是规则式判定，没有一条依赖模型 —— 裁判不确定，RSI 就会把随机波动当进步。
  */
-export function check(c: EvalCase, out: RunOutcome): string[] {
+export function check(
+  c: EvalCase,
+  out: RunOutcome,
+  /**
+   * 运行结束时的工具桩世界（`runner.snapshotWorld()`）。缺席 = 这个 runner 报不出
+   * 外部状态（远程），此时声明了 `expect_effects` 的用例**报失败**而不是通过 ——
+   * 「验不了」与「验过、是对的」在业务验收里不是一回事。
+   */
+  world?: Readonly<Record<string, unknown>> | undefined,
+): string[] {
   const f: string[] = [];
   // 只在这一轮真的需要过程类断言时才扫 trace —— 多数用例只看文本
   const needsTools =
@@ -73,7 +82,70 @@ export function check(c: EvalCase, out: RunOutcome): string[] {
   if (c.expect.maxIterations !== undefined && out.iterations > c.expect.maxIterations) {
     f.push(`轮数超预算：${out.iterations} > ${c.expect.maxIterations}`);
   }
+  // SLA 是硬指标：慢了就是慢了，不该只是一个更大的数字
+  if (c.expect.maxDurationMs !== undefined && out.durationMs > c.expect.maxDurationMs) {
+    f.push(`耗时超预算：${out.durationMs}ms > ${c.expect.maxDurationMs}ms`);
+  }
+  for (const e of c.expect.effects ?? []) {
+    if (world === undefined) {
+      f.push(`外部状态「${e.path}」无法验证：这个 runner 不报工具桩世界（远程模式验不了副作用）`);
+      continue;
+    }
+    const got = readPath(world, e.path);
+    if (got === undefined) {
+      f.push(`外部状态里没有 "${e.path}"（工具桩没写过这个键，或 seed 里也没给）`);
+      continue;
+    }
+    // 严格相等：`1` 与 `"1"` 不是同一个值。样板值在加载期就按字面量解析过了
+    // （见 util/kv.ts），所以这里不需要再做宽容比较
+    if (!Object.is(got, e.value)) {
+      f.push(`外部状态 "${e.path}" 是 ${show(got)}，期望 ${show(e.value)}`);
+    }
+  }
   return f;
+}
+
+/**
+ * 把副作用断言读成一份**可回看的**记录。
+ *
+ * 与 `check` 分开是因为它们的消费者不同：`check` 产失败原因（给门），这里产读数
+ * （给人看）。只判不记的后果是——一条 `expect_effects` 通过时，报告里什么都看不到，
+ * 于是没人能确认「它到底验了什么」，而这类断言一旦写错（路径对但值永远相等）就会
+ * 变成一条永远通过的死用例。
+ */
+export function effectReadings(
+  c: EvalCase,
+  world: Readonly<Record<string, unknown>> | undefined,
+): EffectReading[] {
+  const out: EffectReading[] = [];
+  for (const e of c.expect.effects ?? []) {
+    if (world === undefined) {
+      out.push({ path: e.path, expected: e.value });
+      continue;
+    }
+    const actual = readPath(world, e.path);
+    out.push(
+      actual === undefined
+        ? { path: e.path, expected: e.value }
+        : { path: e.path, expected: e.value, actual },
+    );
+  }
+  return out;
+}
+
+/** 按点分路径读快照；中途遇到非对象就当「没有这个键」 */
+function readPath(root: Readonly<Record<string, unknown>>, path: string): unknown {
+  let cur: unknown = root;
+  for (const seg of path.split('.')) {
+    if (cur === null || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[seg];
+    if (cur === undefined) return undefined;
+  }
+  return cur;
+}
+
+function show(v: unknown): string {
+  return typeof v === 'string' ? `"${v}"` : JSON.stringify(v);
 }
 
 function countTools(invocations: readonly { tool: string }[]): Map<string, number> {

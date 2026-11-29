@@ -15,7 +15,14 @@
  * 行首的三角是 CSS 画的，不依赖字体里有没有 ▸。
  */
 export const BOARD_VIEWS_CASES = `
-  function casesPanel(cases) {
+  function casesPanel(cases, rawCases) {
+    /* 副作用读数只在报告原件里有（库里的摘要不带它）—— 按用例名挂到详情里。
+       没做进 RunCase 是刻意的：世界快照是任意结构，进库要开一列 JSONB，
+       而那列的读法只有这一个页面用得上。 */
+    var effectsByName = {};
+    (rawCases || []).forEach(function (c) {
+      if (c && c.effects && c.effects.length) effectsByName[c.name] = c.effects;
+    });
     var p = panel('逐条用例', cases.length + ' 条');
     p.body.className = 'body flush';
 
@@ -78,6 +85,25 @@ export const BOARD_VIEWS_CASES = `
         ex.appendChild(el('div', 'cap', '模型输出（裁剪）'));
         ex.appendChild(document.createTextNode(c.excerpt));
         box.appendChild(ex);
+      }
+      /* 外部状态：这条用例断言「世界应该变成什么样」，而模型自己说了什么不算数。
+         通过的也显示 —— 一条 effects 断言如果从来没被看过，它就是一条谁也不敢信的断言 */
+      var fx = effectsByName[c.name];
+      if (fx && fx.length) {
+        var fxBox = el('div', 'taskbox');
+        fxBox.appendChild(el('div', 'cap', '外部状态（工具桩世界）'));
+        fx.forEach(function (e) {
+          var has = e.actual !== undefined;
+          var agree = has && String(e.actual) === String(e.expected);
+          var line = el('div', 'meta');
+          line.appendChild(el('code', 'tid', e.path));
+          line.appendChild(document.createTextNode(
+            '  ' + (has ? String(e.actual) : '（没有这个键）') + ' → '
+          ));
+          line.appendChild(el('span', agree ? 'ok' : 'bad', String(e.expected)));
+          fxBox.appendChild(line);
+        });
+        box.appendChild(fxBox);
       }
       var facts = [];
       if (c.stopReason) facts.push('stopReason ' + c.stopReason);

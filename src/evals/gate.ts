@@ -138,6 +138,16 @@ export interface GateResult {
   readonly modelNote?: string | undefined;
   /** 两边 agent 相同（`name@version`）。不同则比的根本不是同一个 agent */
   readonly sameAgent: boolean;
+  /**
+   * 变失败的用例落在哪些业务域（`tags` 计数），如「物流(2)、售后(1)」。没有标签 /
+   * 没有回归时缺席。
+   *
+   * 只进 `reason`，**不参与判定**：分片级否决在小样本上会疯狂假阳性（一个域常常
+   * 只有 3~5 条用例，掉 1 条就是 -20pt）。这里要解决的是**归因**——同样一句
+   * 「3 条用例变失败」，「3 条都在物流」和「散在三个域」是两种不同的病，
+   * 而后者往往说明是模型的通用能力变了，不是某个业务域的知识有问题。
+   */
+  readonly tagImpact?: string | undefined;
 }
 
 export function gate(
@@ -146,11 +156,12 @@ export function gate(
   opts: GateOptions = {},
 ): GateResult {
   const verdict = gateCore(baseline, candidate, opts);
-  // 模型事实必须挂在**每一条**结论上（通过和否决都算）：它是「这份结论能不能当结论」
+  // 附注必须挂在**每一条**结论上（通过和否决都算）：它们是「这份结论能不能当结论」
   // 的前提，而不是只在出问题时才提一句的备注。包在唯一出口上，才不会新增分支时漏掉
-  return verdict.modelNote === undefined
+  const notes = [verdict.tagImpact, verdict.modelNote].filter((s): s is string => s !== undefined);
+  return notes.length === 0
     ? verdict
-    : { ...verdict, reason: `${verdict.reason}；${verdict.modelNote}` };
+    : { ...verdict, reason: `${verdict.reason}；${notes.join('；')}` };
 }
 
 function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions = {}): GateResult {
@@ -216,6 +227,8 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
   const setC = modelSetOf(candidate);
   const sameModel = setB !== undefined && setC !== undefined ? sameModelSet(setB, setC) : undefined;
   const modelNote = modelNoteOf(baseline, candidate, sameModel);
+  // 回归落在哪些业务域 —— 只做归因，不做判据（见 GateResult.tagImpact）
+  const tagImpact = tagImpactOf(regressedCases, base);
 
   const common = {
     regressedCases,
@@ -230,6 +243,7 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     onlyInCandidate,
     sameModel,
     modelNote,
+    tagImpact,
     sameAgent: baseline.agent === candidate.agent,
   } as const;
 
@@ -341,6 +355,31 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
 function ratioDelta(baseValue: number, candValue: number): number {
   if (baseValue === 0) return candValue === 0 ? 0 : 1;
   return candValue / baseValue - 1;
+}
+
+/**
+ * 变失败的用例落在哪些域。
+ *
+ * 用**基线的**标签而不是候选的：报告的可比性判据已经保证用例集一致（除非显式放行），
+ * 而即便放行，「原来属于物流、现在改标成售后」也不是一次业务域上的退步 —— 用基线
+ * 的标签才回答得了「这次回归打在哪个域上」。
+ */
+function tagImpactOf(
+  regressed: readonly string[],
+  base: ReadonlyMap<string, { readonly tags?: readonly string[] | undefined }>,
+): string | undefined {
+  if (regressed.length === 0) return undefined;
+  const counts = new Map<string, number>();
+  for (const name of regressed) {
+    for (const tag of base.get(name)?.tags ?? []) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  if (counts.size === 0) return undefined;
+  const parts = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([tag, n]) => `${tag}(${n})`);
+  return `受影响业务域：${parts.join('、')}`;
 }
 
 function caseSetDiff(baselineOnly: readonly string[], candidateOnly: readonly string[]): string {

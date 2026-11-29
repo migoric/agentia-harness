@@ -7,12 +7,17 @@ harness 的资产只有三类 Markdown 文件。**正文就是提示词，frontm
 ```
 agents/*.md          主 agent 的 system（正文）+ frontmatter（description/tools/model）
 skills/*.md          技能：正文 = 子循环 system；description = 模型看到的工具描述
+tools/*.json         工具桩：业务工具替身（入参 schema + 返回值模板 + 副作用）
 evals/*.md           评测用例：frontmatter 是断言，正文是任务
 harness.config.json  可选：目录、模型、端点（endpoint）、价格表（pricing）、L2 验证命令
 harness.lock.json    资产版本锁（提交进 git）
 .workspace/          运行时产物：traces.jsonl、rsi/journal.jsonl、sandbox/（不提交）
 examples/starter/    一个接 DeepSeek 端点的完整工程（可直接跑）
 ```
+
+`tools/` 是唯一不是 Markdown 的资产：桩没有「正文」要写（价值全在结构里），而 md 的
+frontmatter 那个刻意做小的 YAML 子集装不下嵌套的入参 schema。它进资产指纹，但不进
+`harness.lock.json` 的版本锁 —— 桩不是会被 RSI 改写的东西。
 
 ## 技能与 agent 文件
 

@@ -25,6 +25,14 @@ export interface CaseRunner {
    * 要么明确拒绝 —— 静默按单轮跑会让多轮用例变成「只测了第一轮」，
    * 而报告里看不出任何异常。
    */
+  /**
+   * 这一次运行结束后，「外部世界」长什么样。
+   *
+   * 可选，因为远程 runner 拿不到对方的世界 —— 而缺席的语义必须如实：一条声明了
+   * `expect_effects` 的用例在远程模式下**验不了**，那要报成失败，不能静默跳过。
+   * 「验不了」与「验过、通过了」在业务验收里是两件完全不同的事。
+   */
+  snapshotWorld?(): Record<string, unknown> | undefined;
   runTurns?(
     turns: readonly string[],
     opts?: { readonly signal?: AbortSignal },

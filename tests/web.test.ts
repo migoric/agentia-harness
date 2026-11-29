@@ -353,6 +353,20 @@ describe('只读面', () => {
     });
   });
 
+  it('内联脚本里的正则反斜杠要被转义（`\\s` 在模板字面量里会被吃成 `s`）', async () => {
+    await withServer(async (base) => {
+      // 同一个根因的另一副面孔：`/^Bearer\s+/i` 写在内联脚本里，`\s` 是无效转义，
+      // 编译出来变成 `/^Bearers+/i` —— 那个正则谁也匹配不到，而源码看起来完全正常。
+      // 这条曾经真的错过一次（「剥掉 Bearer 前缀」从来没生效过）。
+      const html = await (await fetch(`${base}/`)).text();
+      assert.match(
+        html,
+        /replace\(\/\^Bearer\\s\+\/i/,
+        '剥 Bearer 前缀的正则为空 —— 反斜杠被模板字面量吃掉了，要写成 \\\\s',
+      );
+    });
+  });
+
   it('两个通过率口径分开写（采样级 vs 用例级不同分母）', async () => {
     await withServer(async (base) => {
       const html = await (await fetch(`${base}/`)).text();

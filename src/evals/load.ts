@@ -2,7 +2,18 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { HarnessError } from '../errors.js';
 import { list, parseFrontmatter, scalar } from '../util/frontmatter.js';
-import type { EvalCase, EvalExpect, ToolArgExpect } from './types.js';
+import {
+  assignmentsOf,
+  parseArgs,
+  parseCounts,
+  phaseOf,
+  positive,
+  routeOf,
+  splitTurns,
+  tagsOf,
+} from './load-fields.js';
+import type { EvalCase, EvalExpect } from './types.js';
+import { expandVariants } from './variants.js';
 
 /** 用例 frontmatter 白名单：多写一个断言键就静默少一道门，比配置拼错更难发现 */
 const CASE_KEYS: readonly string[] = [
@@ -11,6 +22,7 @@ const CASE_KEYS: readonly string[] = [
   'phase',
   'route',
   'memory_keys',
+  'tags',
   'expect_contains',
   'expect_not_contains',
   'expect_tools',
@@ -21,19 +33,11 @@ const CASE_KEYS: readonly string[] = [
   'expect_ok',
   'expect_max_tokens',
   'expect_max_iterations',
+  'expect_max_duration_ms',
+  'expect_effects',
+  'seed',
+  'variants',
 ];
-
-/**
- * 多轮用例的轮次分隔符 —— 正文里单独一行写成 `<!-- turn -->`。
- *
- * 为什么不用 frontmatter 数组：轮次正文是**给模型的话**，里面天然会带引号、冒号、
- * `#`（看起来像注释）、甚至 `---`（markdown 分隔线）。塞进我们那个刻意做小的 YAML
- * 子集只会让「写一个带 # 的追问」变成解析失败。一行 HTML 注释不会出现在人话里，
- * 而且对 diff / grep 都友好。
- */
-export const TURN_SEPARATOR = '<!-- turn -->';
-
-const TURN_LINE = /^[ \t]*<!--\s*turn\s*-->[ \t]*\r?$/m;
 
 /**
  * 加载 `evals/` —— 一个文件一个用例，Markdown。
@@ -66,7 +70,8 @@ const TURN_LINE = /^[ \t]*<!--\s*turn\s*-->[ \t]*\r?$/m;
 export function loadEvalCases(dir: string): EvalCase[] {
   if (!existsSync(dir)) return [];
   const files = collect(join(dir));
-  const cases = files.map(parseCase);
+  // 展开参数化用例：一条模板 × N 行 = N 条独立用例，下游看不到「模板」这个概念
+  const cases = files.flatMap((f) => expandVariants(parseCase(f), readText));
   // 留出集不是「附加题」：全是 holdout 时没有优化信号，RSI 会拿着零条 train 失败
   // 去做归因，然后声称「没有失败无需改进」。这是配置错，必须在加载期炸。
   if (cases.length > 0 && cases.every((c) => c.split === 'holdout')) {
@@ -131,6 +136,7 @@ function parseCase(path: string): EvalCase {
   // 就是因为另一层还挡着 —— 记下来，免得下次有人以为它是死代码删掉）。
   const memoryKeysRaw = list(fm, 'memory_keys');
   const memoryKeys = memoryKeysRaw.filter((k) => k.trim() !== '');
+  const tags = tagsOf(list(fm, 'tags'), path);
 
   const contains = list(fm, 'expect_contains');
   const notContains = list(fm, 'expect_not_contains');
@@ -143,12 +149,17 @@ function parseCase(path: string): EvalCase {
   const route = routeOf(scalar(fm, 'route', path), path);
   const maxTokens = scalar(fm, 'expect_max_tokens', path);
   const maxIterations = scalar(fm, 'expect_max_iterations', path);
+  const maxDuration = scalar(fm, 'expect_max_duration_ms', path);
+  const seed = assignmentsOf(list(fm, 'seed'), `${path}: seed`);
+  const effects = assignmentsOf(list(fm, 'expect_effects'), `${path}: expect_effects`);
+  const variants = scalar(fm, 'variants', path);
 
   if (ok !== undefined && ok !== 'true' && ok !== 'false') {
     throw new HarnessError('eval.invalid', `${path}: expect_ok 只能是 true/false`);
   }
   const maxTokensNum = positive(maxTokens, `${path}: expect_max_tokens`);
   const maxIterationsNum = positive(maxIterations, `${path}: expect_max_iterations`);
+  const maxDurationNum = positive(maxDuration, `${path}: expect_max_duration_ms`);
   const toolCounts = parseCounts(toolCountsRaw, path);
   const toolArgs = parseArgs(toolArgsRaw, path);
 
@@ -183,6 +194,8 @@ function parseCase(path: string): EvalCase {
     ...(ok !== undefined ? { ok: ok === 'true' } : {}),
     ...(maxTokensNum !== undefined ? { maxTokens: maxTokensNum } : {}),
     ...(maxIterationsNum !== undefined ? { maxIterations: maxIterationsNum } : {}),
+    ...(maxDurationNum !== undefined ? { maxDurationMs: maxDurationNum } : {}),
+    ...(effects.length > 0 ? { effects } : {}),
   };
   if (Object.keys(expect).length === 0) {
     throw new HarnessError(
@@ -200,131 +213,20 @@ function parseCase(path: string): EvalCase {
     ...(phase !== undefined ? { phase } : {}),
     ...(route !== undefined ? { route } : {}),
     ...(memoryKeys.length > 0 ? { memoryKeys } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(seed.length > 0 ? { seed } : {}),
+    ...(variants !== undefined && variants.trim() !== '' ? { variants: variants.trim() } : {}),
     path,
   };
 }
 
-/**
- * 期望派遣目标（frontmatter `route`）。
- *
- * 只做两件事：去掉首尾空白、拒绝多值。**刻意不校验「这个 agent 存不存在」** ——
- * 加载期只拿到用例，资产集合是另一条装配线（`discoverAssets`），在这里再读一遍
- * 磁盘会让「用例集」与「资产集」互相绑死，而 RSI 恰恰要在资产变化后重跑同一批
- * 用例。写错名字的表现是 `routeAccuracy` 掉到 0 并在报告里给出「期望 X 实到 Y」，
- * 那比 eval.invalid 更有信息量：它说明**路由真的错了**，而不是文件名写错。
- */
-function routeOf(raw: string | undefined, path: string): string | undefined {
-  if (raw === undefined) return undefined;
-  const v = raw.trim();
-  // 逗号/空白分隔的多值没有确定语义：算 0.5 个命中还是算失败？两种都能自圆其说，
-  // 所以直接拒绝，逼调用方拆成两条用例（一条一个期望）
-  if (v === '' || /[\s,]/.test(v)) {
-    throw new HarnessError(
-      'eval.invalid',
-      `${path}: route 只能是一个 agent 名（收到 "${raw}"）—— 要测两条路由请拆成两条用例`,
-    );
+/** 读 `variants` 指向的 CSV（相对路径由 `expandVariants` 自己拼） */
+function readText(path: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    throw new HarnessError('eval.invalid', `读不到 variants 文件: ${path}`);
   }
-  return v;
 }
 
-/**
- * 留出集分批号（`phase`）。
- *
- * 三条都在加载期炸，因为它们都有一个共同的坏症状：**静默**。
- * - 写成 `phase: 一` / `phase: 0` / `phase: 1.5`：要么整批被跳过（于是留出集少一批，
- *   你会以为还有 3 批可验），要么每次都是同一批；
- * - 写在 train 用例上：`phase` 被无声忽略，人以为自己在分期，其实留出集只有一批；
- * - 不写：老工程照旧（整份留出集 = 一批），行为不变。
- */
-function phaseOf(
-  raw: string | undefined,
-  split: string | undefined,
-  path: string,
-): number | undefined {
-  if (raw === undefined) return undefined;
-  if (split !== 'holdout') {
-    throw new HarnessError(
-      'eval.invalid',
-      `${path}: phase 只对 split: holdout 的用例有意义（这条是 ${split ?? 'train'}）—— ` +
-        '写在 train 上不会报错但也不会生效，人却会以为留出集已经分了批',
-    );
-  }
-  if (!/^[1-9]\d*$/.test(raw.trim())) {
-    throw new HarnessError(
-      'eval.invalid',
-      `${path}: phase 必须是正整数（收到 "${raw}"）—— 留出集批次号从 1 开始，` +
-        '写错会让这一批静默消失或与别的批合并',
-    );
-  }
-  return Number(raw.trim());
-}
-
-/**
- * 把正文切成轮次。
- *
- * 空段一律拒绝：`<!-- turn -->` 后面忘了写内容，跑起来会变成「发一条空消息」——
- * 那在真实会话里根本不存在，测出来的东西也就不是用户会遇到的问题。
- */
-function splitTurns(body: string, path: string): { task: string; followUps: string[] } {
-  const segments = body.split(TURN_LINE).map((s) => s.trim());
-  const empty = segments.indexOf('');
-  if (empty !== -1) {
-    throw new HarnessError(
-      'eval.invalid',
-      `${path}: 第 ${empty + 1} 段轮次是空的（多轮用例用 "${TURN_SEPARATOR}" 分行，每段都必须有内容）`,
-    );
-  }
-  const [first = '', ...rest] = segments;
-  return { task: first, followUps: rest };
-}
-
-function positive(raw: string | undefined, label: string): number | undefined {
-  if (raw === undefined) return undefined;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) {
-    throw new HarnessError('eval.invalid', `${label} 应为正数（收到 "${raw}"）`);
-  }
-  return n;
-}
-
-/** `expect_tool_counts: [read:2, grep:1]` —— 只切第一个冒号，工具名本身不含冒号 */
-function parseCounts(raw: readonly string[], path: string): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const item of raw) {
-    const colon = item.indexOf(':');
-    const tool = (colon < 0 ? item : item.slice(0, colon)).trim();
-    const count = colon < 0 ? '' : item.slice(colon + 1).trim();
-    if (tool === '' || !/^\d+$/.test(count) || Number(count) <= 0) {
-      throw new HarnessError(
-        'eval.invalid',
-        `${path}: expect_tool_counts 的 "${item}" 格式不对，应为 "工具名:正整数"`,
-      );
-    }
-    if (out[tool] !== undefined) {
-      throw new HarnessError(
-        'eval.invalid',
-        `${path}: expect_tool_counts 重复声明 "${tool}" —— 要么写成一个数，要么是写错了`,
-      );
-    }
-    out[tool] = Number(count);
-  }
-  return out;
-}
-
-/** `expect_tool_args: [read:foo.c]` —— 子串里可以有冒号，但 frontmatter 行内数组不含逗号 */
-function parseArgs(raw: readonly string[], path: string): ToolArgExpect[] {
-  const out: ToolArgExpect[] = [];
-  for (const item of raw) {
-    const colon = item.indexOf(':');
-    const tool = (colon < 0 ? item : item.slice(0, colon)).trim();
-    const substring = colon < 0 ? '' : item.slice(colon + 1).trim();
-    if (tool === '' || substring === '') {
-      throw new HarnessError(
-        'eval.invalid',
-        `${path}: expect_tool_args 的 "${item}" 格式不对，应为 "工具名:入参子串"`,
-      );
-    }
-    out.push({ tool, substring });
-  }
-  return out;
-}
+export { TURN_SEPARATOR } from './load-fields.js';

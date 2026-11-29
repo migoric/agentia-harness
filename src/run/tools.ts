@@ -8,6 +8,8 @@ import {
 import type { AgentAsset, AssetSet, SkillAsset } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
 import { REFERENCE_TOOL, referenceTool, splitReferences } from './references.js';
+import { buildStubTools } from './stub-tool.js';
+import type { StubWorld } from './stub-world.js';
 
 /**
  * 子循环没指定模型时的兜底 —— 取本工程**实际生效**的模型（`config.model ??
@@ -62,6 +64,15 @@ const TASK_SCHEMA: JsonSchema = {
 export function buildSkillTools(
   skills: readonly SkillAsset[],
   defaults: SubloopDefaults = {},
+  /**
+   * 额外挂进**每个**技能子循环的工具（当前只有工具桩）。
+   *
+   * 桩不受技能 `tools` 清单约束：那份清单管的是「这个技能能委派给谁」，而桩是
+   * **环境**（订单库、库存），不是可选能力 —— 让每个技能各自声明
+   * `tools: [refund_order]` 只会让「忘了声明 ⇒ 技能看不见这个工具」变成
+   * 一个反复出现的静默故障。
+   */
+  extra: readonly AgentTool[] = [],
 ): AgentTool[] {
   assertNoCycles(skills.filter((s) => !s.retired));
   const byName = new Map(skills.map((s) => [s.name, s]));
@@ -108,6 +119,8 @@ export function buildSkillTools(
         const subTools = [
           ...asset.tools.filter((n) => byName.get(n)?.retired !== true).map((n) => build(n)),
           ...(split.references.length > 0 ? [referenceTool(split.references)] : []),
+          // 桩排在最后：同名冲突在加载期（assertToolNames）就炸了，这里不必再判
+          ...extra,
         ];
         const model = asset.model ?? defaults.model;
         const maxIterations = asset.maxIterations ?? defaults.maxIterations;
@@ -158,9 +171,23 @@ export function buildTools(
   agent: AgentAsset,
   set: AssetSet,
   defaults: SubloopDefaults = {},
+  world?: StubWorld,
 ): AgentTool[] {
+  const stubs = set.stubs ?? [];
+  // 有桩却没给世界 = 装配错。放行的话桩第一次被调用就会在 `world.set` 上抛空引用，
+  // 而那会表现成「某条用例莫名其妙失败」——错误信息里连工具名都没有
+  if (stubs.length > 0 && world === undefined) {
+    throw new HarnessError(
+      'asset.invalid',
+      `工程里配置了 ${stubs.length} 个工具桩（${stubs.map((s) => s.name).join(', ')}），` +
+        '但装配时没有给世界状态 —— 桩无处读写',
+    );
+  }
+  const stubTools = world === undefined ? [] : buildStubTools(stubs, world);
   const active = set.skills.filter((s) => !s.retired);
-  const skillByName = new Map(buildSkillTools(set.skills, defaults).map((t) => [t.name, t]));
+  const skillByName = new Map(
+    buildSkillTools(set.skills, defaults, stubTools).map((t) => [t.name, t]),
+  );
   const agentByName = new Map(set.agents.map((a) => [a.name, a]));
   const built = new Map<string, AgentTool>();
   const activeNames = new Set(active.map((s) => s.name));
@@ -234,6 +261,10 @@ export function buildTools(
     ...agent.subagents.map((n) =>
       buildAgent(requireAgent(n, `agent "${agent.name}"`), [agent.name]),
     ),
+    // 桩不受 `tools` 清单约束（见 buildSkillTools 的 extra 参数）：业务工具是环境，
+    // 不是可选能力。真要限制某个 agent 不许退款，那该用桩的 schema 或后端权限，
+    // 而不是让它在评测里安静地看不见这个工具
+    ...stubTools,
   ];
 }
 

@@ -274,7 +274,33 @@ export const BOARD_VIEWS = `
       card('资产指纹', r.assetsFingerprint ? r.assetsFingerprint.slice(0, 12) : '—', '跑这一份时的资产');
       root.appendChild(cards);
 
-      root.appendChild(casesPanel(r.cases));
+      /* 业务域分片：只有打了 tags 的报告才有。
+         放在逐条用例**之前**，因为那是人的阅读顺序 —— 先知道「哪个域不行」，
+         再往下看「具体哪几条不行」。反过来要先扫十几行才发现是物流在拖后腿。
+         数据来自报告原件（raw.slices，服务端算好的），不在前端重算。 */
+      var slices = (data.raw && data.raw.slices) || [];
+      if (slices.length > 0) {
+        var pSlice = panel('业务域', slices.length + ' 个域 · 按用例数排序');
+        pSlice.body.appendChild(table(
+          ['域', { label: '通过', cls: 'num' }, { label: '用例', cls: 'num' }, { label: '通过率', cls: 'num' }, ''],
+          slices.map(function (s) {
+            return [
+              s.tag,
+              { text: s.passed, num: true },
+              { text: s.total, num: true },
+              {
+                text: pct(s.passRate),
+                num: true,
+                cls: s.passRate >= 1 ? 'ok' : s.passRate < 0.6 ? 'bad' : ''
+              },
+              bar(s.passRate)
+            ];
+          })
+        ));
+        root.appendChild(pSlice);
+      }
+
+      root.appendChild(casesPanel(r.cases, data.raw && data.raw.cases));
 
       if (!data.rawAvailable) {
         var lost = panel('原件已不在', '库里只有摘要，报告文件已从磁盘移除 —— 逐条明细来自入库时的拷贝');
