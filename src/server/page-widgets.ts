@@ -140,9 +140,16 @@ export const BOARD_WIDGETS = `
    *
    * 悬停提示仍要保留，所以每个点仍建一个 r=7 的透明圈接事件 —— 看得见的是线，
    * 摸得到的是点。
+   *
+   * **文字不放进 svg**：preserveAspectRatio="none" 是为了让折线随卡片宽度伸缩，
+   * 但同一个变换也会作用于 svg 的 text 元素，640 的 viewBox 铺到 1500 的卡片上就把字形
+   * 横向拉宽 2.3 倍 —— 看上去像"数字模糊"，实际是扁的（glyph 宽高比变形），
+   * 9px 的字顶不住这个拉伸。所以坐标轴标签用绝对定位的 div 叠在 svg 上，
+   * 只让线随宽度伸缩。
    */
   function spark(points, pick) {
     var NS = 'http://www.w3.org/2000/svg';
+    var wrap = el('div', 'spark-wrap');
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'spark');
     svg.setAttribute('viewBox', '0 0 640 132');
@@ -150,7 +157,8 @@ export const BOARD_WIDGETS = `
     var W = 640, H = 128, L = 28, R = 6, T = 8, B = 26;
     var iw = W - L - R, ih = H - T - B;
     var n = points.length;
-    if (n === 0) return svg;
+    if (n === 0) return wrap;
+    wrap.appendChild(svg);
     var vals = points.map(pick);
     var v = function (val) { return T + ih - val * ih; };
     [0, 0.5, 1].forEach(function (g) {
@@ -160,10 +168,10 @@ export const BOARD_WIDGETS = `
       line.setAttribute('x1', L); line.setAttribute('x2', W - R);
       line.setAttribute('y1', y); line.setAttribute('y2', y);
       svg.appendChild(line);
-      var tx = document.createElementNS(NS, 'text');
-      tx.setAttribute('x', 0); tx.setAttribute('y', y + 3);
-      tx.textContent = Math.round(g * 100) + '%';
-      svg.appendChild(tx);
+      /* 纵向不缩放（height 固定 132 = viewBox 高），所以百分比定位与线精确对齐 */
+      var lab = el('div', 'spark-y', Math.round(g * 100) + '%');
+      lab.style.top = ((y / 132) * 100).toFixed(2) + '%';
+      wrap.appendChild(lab);
     });
     var step = n > 1 ? iw / (n - 1) : 0;
     var d = '';
@@ -196,14 +204,13 @@ export const BOARD_WIDGETS = `
     [[points[0], 'start'], [points[n - 1], 'end']].forEach(function (pair) {
       var pt = pair[0];
       if (!pt || !pt.finishedAt) return;
-      var tx = document.createElementNS(NS, 'text');
-      tx.setAttribute('x', pair[1] === 'start' ? L : W - R);
-      tx.setAttribute('y', H - 6);
-      if (pair[1] === 'end') tx.setAttribute('text-anchor', 'end');
-      tx.textContent = when(pt.finishedAt);
-      svg.appendChild(tx);
+      var tx = el('div', 'spark-x', when(pt.finishedAt));
+      // L / W 是 viewBox 单位，换算成百分比才和拉伸后的线对齐
+      if (pair[1] === 'start') tx.style.left = ((L / W) * 100).toFixed(2) + '%';
+      else tx.style.right = ((R / W) * 100).toFixed(2) + '%';
+      wrap.appendChild(tx);
     });
-    return svg;
+    return wrap;
   }
 
 `;

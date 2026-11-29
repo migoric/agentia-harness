@@ -181,6 +181,9 @@ pre.raw{margin:0;background:var(--bg);border:1px solid var(--line);padding:8px 1
   overflow:auto;max-height:420px;font-family:var(--mono);font-size:10.5px;line-height:1.55}
 
 /* ── 走势 ────────────────────────────────────────────────────── */
+/* 坐标轴文字是叠在 svg 上的 div，不是 <text>：svg 用 preserveAspectRatio=none
+   随宽度伸缩，字形也会被一起横向拉宽（在 1500px 卡片上是 2.3 倍）。 */
+.spark-wrap{position:relative}
 .spark{display:block;width:100%;height:132px}
 .spark .grid{stroke:var(--line);stroke-width:1}
 .spark .base{stroke:var(--line2);stroke-width:1}
@@ -188,7 +191,10 @@ pre.raw{margin:0;background:var(--bg);border:1px solid var(--line);padding:8px 1
 .spark .pt{fill:var(--panel);stroke:var(--accent);stroke-width:1.5}
 .spark .pt.bad{stroke:var(--bad)} .spark .pt.ok{stroke:var(--ok)}
 .spark .hit{fill:transparent;stroke:none}
-.spark text{fill:var(--dim);font-size:9px;font-family:var(--mono)}
+.spark-y{position:absolute;left:0;transform:translateY(-50%);font-family:var(--mono);
+  font-size:10.5px;line-height:1;color:var(--muted);font-variant-numeric:tabular-nums}
+.spark-x{position:absolute;bottom:1px;font-family:var(--mono);font-size:10.5px;
+  line-height:1;color:var(--dim)}
 
 .skeleton{height:10px;background:var(--panel2);border:1px solid var(--line)}
 
