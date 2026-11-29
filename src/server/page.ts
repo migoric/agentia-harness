@@ -3,16 +3,18 @@
  *
  * 为什么内联成 TS 字符串而不是 `assets/` 里的 .html：
  *
- * 1. **构建不做静态拷贝**。`tsc` 只产 `.js`，`dist/` 里不会有 sibling 的 `.html`；
- *    要拷就得加一步构建脚本，而那一步漏掉时的表现是「开发环境好使、装出来的包
- *    首页 404」—— 这类 bug 排查成本远高于它省下的那点可读性。
+ * 1. **一个响应就是整页**。壳、样式、客户端逻辑一次取回，没有「HTML 到了、样式还没到」
+ *    的中间态。`src/server/assets/` 里只有一个第三方文件（ECharts），它走独立请求 +
+ *    ETag —— 那是例外不是惯例：近 500 KB 的东西塞进每次刷新的小壳里不合适，
+ *    而且它内部的字符会截断这个模板字面量（见下面第三条）。
  * 2. **它没有独立演化的需求**。看板与 `/api/*` 是同一份契约的两端，同步改动本来就是
  *    常态；拆成两个文件只会让「改了 API 忘了改页面」变成更可能的事。
  *
  * 三条约束写在代码里（也是评审时的硬要求）：
  *
  * - **零外链**。没有 CDN、没有字体、没有图标库 —— 内网部署时外链要么拖慢首屏，
- *   要么在断网时让整页空白。
+ *   要么在断网时让整页空白。图表库也照这条办：`/assets/echarts.js` 是同源自托管
+ *   （`asset-echarts.ts`），不是 CDN。
  * - **纯读**。页面只发 GET，唯一的写操作是把 key 放进 `sessionStorage`。
  * - **数据一律走 `textContent`**。报告名、失败用例原文、账本正文都来自工作区，
  *   用 `innerHTML` 拼接等于把「谁能在 evals/ 里写文件」变成「谁能在这个域里执行脚本」。
@@ -22,6 +24,7 @@
  * strings」（`docs/` 里记过这条坑）。所以全部用 `'` + 拼接。
  */
 
+import { BOARD_CHART } from './page-chart.js';
 import { BOARD_CORE } from './page-core.js';
 import { BOARD_STYLE } from './page-style.js';
 import { BOARD_VIEWS } from './page-views.js';
@@ -93,6 +96,8 @@ ${BOARD_STYLE}
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
+<!-- 自托管的 ECharts 子集（不是 CDN，也不是内联：内联会被反引号截断，且每次刷新重传 500 KB） -->
+<script src="/assets/echarts.js"></script>
 <script>
 (function () {
   'use strict';
@@ -102,6 +107,7 @@ ${BOARD_STYLE}
   var nav = document.getElementById('nav');
   var state = { route: '', parts: [], q: '', filter: '', live: true, at: 0, timer: 0, ticker: 0, cache: {}, keys: '' };
 
+${BOARD_CHART}
 ${BOARD_VIEWS}
 ${BOARD_VIEWS_CASES}
 ${BOARD_VIEWS_EXTRA}

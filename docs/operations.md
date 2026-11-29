@@ -61,6 +61,7 @@ open http://127.0.0.1:8787/    # 只读看板
 | 路径 | 内容 |
 | --- | --- |
 | `GET /` | 看板（静态壳：概览 / 报告 / 轮次 / 账本；零外链，断网可用） |
+| `GET /assets/echarts.js` | 走势图用的 ECharts 子集，**自托管**（同源、ETag + gzip）。断网也不影响 |
 | `GET /openapi.json` | 路由表自描述 |
 | `GET /api/workspace` | 资产指纹与漂移、各目录条目数、worker 状态 |
 | `GET /api/reports` | `.workspace/reports/*.json` 的摘要列表 + 读不动的文件与原因 |
@@ -162,9 +163,16 @@ L1 改的是提示词，能修的是「模型理解错了」。有些失败改�
 ```bash
 npm run check        # 版本一致性 + typecheck + lint + test + build（CI 跑的就是这个）
 npm test             # 单跑测试（自带覆盖率阈值）
+npm run assets       # 重新打包看板用的 ECharts 子集（改了 charts/option 才需要）
 npm run e2e:offline  # 真实 HTTP 客户端 + 本地假端点，含故障注入（需先 build）
 npm run nightly      # 真模型三用例冒烟（要 DEEPSEEK_API_KEY；一次约 $0.006）
 ```
+
+> **`npm run assets` 什么时候要跑**：只在改了 `scripts/build-echarts.mjs` 里登记的部件
+> （比如加了柱状图要 `BarChart`）时。产物 `src/server/assets/echarts.min.js` **入库**，
+> 因为部署侧是 `npm ci --omit=dev` 后直接跑 `dist`，那里没有 esbuild。日常 `npm run build`
+> 只做 `tsc` + 把 assets 拷进 `dist`（`scripts/copy-assets.mjs`）—— 漏了那一步的表现是
+> 线上 `/assets/echarts.js` 404，页面上只写「图表库未加载」，看不出根因。
 
 流程约定见 [`../CONTRIBUTING.md`](../CONTRIBUTING.md)，编码约定见 [`../AGENTS.md`](../AGENTS.md)。
 

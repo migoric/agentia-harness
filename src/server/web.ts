@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { buildOverview, type ReadStore } from '../store/index.js';
+import { serveEcharts } from './asset-echarts.js';
 import { authorized } from './http.js';
 import { BOARD_HTML } from './page.js';
 import { isSafeReportName } from './read/reports.js';
@@ -104,6 +105,10 @@ export async function handleReadRoute(
     );
     return true;
   }
+
+  // 静态资源自己写响应（带 ETag / gzip / 304），不进下面的 Reply 通道：
+  // 那两个通道只认 JSON 与 HTML，硬塞一个 JS 会逼着它们长出第三种分支。
+  if (serveEcharts(req, res, pathname)) return true;
 
   const body = await handlerFor({ route: hit.route, params: decodeParams(hit.params) }, parsed, rt);
   if (body.html !== undefined) {

@@ -139,84 +139,25 @@ export const BOARD_WIDGETS = `
     return b;
   }
 
-  /* ── 迷你图：通过率走势 ──────────────────────────────────── */
+  /* ── 走势图：这里只准备数据，画交给 ECharts ──────────────── */
   /*
-   * 无填充、无阴影、无每点圆标。理由不是审美：面积填充会把「0 到 100%」整块涂成
-   * 强调色，读的人会以为那是"得分密度"；每个点画圆则让 30 个点变成一串珠子，
-   * 真正的信息（拐点在哪、最后落在哪）被淹没。只留 3 条水平参考线 + 末端一个点。
+   * 从前这里手写 SVG，三件事都得自己做，而且每加一张图就要再做一遍：坐标换算与刻度
+   * 选取、悬停命中（只能靠每点一个透明圈 + 原生 title）、以及「文字不能进 svg」——
+   * preserveAspectRatio=none 会让线随卡片伸缩，同一个变换也把字形横向拉宽，
+   * 看上去像"数字模糊"，实际是扁的。
    *
-   * 悬停提示仍要保留，所以每个点仍建一个 r=7 的透明圈接事件 —— 看得见的是线，
-   * 摸得到的是点。
-   *
-   * **文字不放进 svg**：preserveAspectRatio="none" 是为了让折线随卡片宽度伸缩，
-   * 但同一个变换也会作用于 svg 的 text 元素，640 的 viewBox 铺到 1500 的卡片上就把字形
-   * 横向拉宽 2.3 倍 —— 看上去像"数字模糊"，实际是扁的（glyph 宽高比变形），
-   * 9px 的字顶不住这个拉伸。所以坐标轴标签用绝对定位的 div 叠在 svg 上，
-   * 只让线随宽度伸缩。
+   * 现在职责收窄成一件事：把点摊平成 {at, value}，挂在容器节点上。
+   * 真正 init 的是 page-chart.ts 的 mountCharts —— 必须等节点进了文档再 init，
+   * 否则 echarts 读到的 clientWidth 是 0，画出来是空白。
    */
   function spark(points, pick) {
-    var NS = 'http://www.w3.org/2000/svg';
     var wrap = el('div', 'spark-wrap');
-    var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'spark');
-    svg.setAttribute('viewBox', '0 0 640 132');
-    svg.setAttribute('preserveAspectRatio', 'none');
-    var W = 640, H = 128, L = 28, R = 6, T = 8, B = 26;
-    var iw = W - L - R, ih = H - T - B;
-    var n = points.length;
-    if (n === 0) return wrap;
-    wrap.appendChild(svg);
-    var vals = points.map(pick);
-    var v = function (val) { return T + ih - val * ih; };
-    [0, 0.5, 1].forEach(function (g) {
-      var y = v(g);
-      var line = document.createElementNS(NS, 'line');
-      line.setAttribute('class', g === 0 ? 'base' : 'grid');
-      line.setAttribute('x1', L); line.setAttribute('x2', W - R);
-      line.setAttribute('y1', y); line.setAttribute('y2', y);
-      svg.appendChild(line);
-      /* 纵向不缩放（height 固定 132 = viewBox 高），所以百分比定位与线精确对齐 */
-      var lab = el('div', 'spark-y', Math.round(g * 100) + '%');
-      lab.style.top = ((y / 132) * 100).toFixed(2) + '%';
-      wrap.appendChild(lab);
+    var box = el('div', 'spark');
+    box.setAttribute('data-chart', 'rate');
+    box.__points = points.map(function (p) {
+      return { at: p.finishedAt || null, value: pick(p) };
     });
-    var step = n > 1 ? iw / (n - 1) : 0;
-    var d = '';
-    vals.forEach(function (val, i) {
-      d += (i === 0 ? 'M' : 'L') + (L + step * i).toFixed(1) + ' ' + v(val).toFixed(1) + ' ';
-    });
-    var lp = document.createElementNS(NS, 'path');
-    lp.setAttribute('class', 'line');
-    lp.setAttribute('d', d);
-    svg.appendChild(lp);
-    vals.forEach(function (val, i) {
-      var cx = (L + step * i).toFixed(1);
-      var cy = v(val).toFixed(1);
-      var hit = document.createElementNS(NS, 'circle');
-      hit.setAttribute('class', 'hit');
-      hit.setAttribute('cx', cx); hit.setAttribute('cy', cy); hit.setAttribute('r', 7);
-      var tip = document.createElementNS(NS, 'title');
-      tip.textContent = points[i].name + ' · ' + pct(val);
-      hit.appendChild(tip);
-      svg.appendChild(hit);
-      if (i === n - 1) {
-        var c = document.createElementNS(NS, 'circle');
-        c.setAttribute('class', 'pt ' + (val >= 1 ? 'ok' : val < 0.6 ? 'bad' : ''));
-        c.setAttribute('cx', cx); c.setAttribute('cy', cy); c.setAttribute('r', 2.4);
-        svg.appendChild(c);
-      }
-    });
-    // 横向时间轴只标首尾：三十个刻度标全会变成一条糊掉的灰带，而这一屏要回答的
-    // 只是「跨度多长」。中间那段的顺序由连线本身表达。
-    [[points[0], 'start'], [points[n - 1], 'end']].forEach(function (pair) {
-      var pt = pair[0];
-      if (!pt || !pt.finishedAt) return;
-      var tx = el('div', 'spark-x', when(pt.finishedAt));
-      // L / W 是 viewBox 单位，换算成百分比才和拉伸后的线对齐
-      if (pair[1] === 'start') tx.style.left = ((L / W) * 100).toFixed(2) + '%';
-      else tx.style.right = ((R / W) * 100).toFixed(2) + '%';
-      wrap.appendChild(tx);
-    });
+    wrap.appendChild(box);
     return wrap;
   }
 

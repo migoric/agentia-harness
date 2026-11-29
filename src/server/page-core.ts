@@ -159,6 +159,8 @@ ${BOARD_WIDGETS}
     guard(Promise.resolve(p)).then(function () {
       state.at = Date.now();
       liveText('更新于 ' + ago(state.at));
+      // 视图已经把节点插进文档了，这时候 init 才量得到宽度（见 page-chart.ts）
+      mountCharts(view);
     }).catch(function (e) {
       clear(view);
       var box = emptyBox('载入失败', String(e.message || e), null);
@@ -276,6 +278,9 @@ ${BOARD_WIDGETS}
     var light = document.body.className !== 'light';
     document.body.className = light ? 'light' : '';
     localStorage.setItem('harness-theme', light ? 'light' : 'dark');
+    /* 图表的颜色是 init 时从 CSS 变量读出来固化进 option 的（canvas 不认 var()），
+       所以换主题必须重画，否则深色页面上还是浅色的轴文字。 */
+    redrawCharts();
   };
   if (localStorage.getItem('harness-theme') === 'light') document.body.className = 'light';
   window.addEventListener('hashchange', route);

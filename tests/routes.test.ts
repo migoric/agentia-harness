@@ -31,7 +31,17 @@ describe('路由表', () => {
   });
 
   it('除静态壳、健康检查与文档外，一律要凭据', () => {
-    const publicPaths = new Set(['/', '/health', '/v1/health', '/openapi.json']);
+    // 公开面 = 不含任何工作区数据的字节：看板壳、它的图表库、健康检查、openapi。
+    // `/assets/*` 必须公开，因为浏览器用 `<script src>` 取它时**没法**带 header ——
+    // 要凭据就等于看板永远画不出图。它和 `/` 是同一类东西（纯静态），
+    // 所以这里放行的是"静态"这条性质，不是"图方便"。
+    const publicPaths = new Set([
+      '/',
+      '/assets/echarts.js',
+      '/health',
+      '/v1/health',
+      '/openapi.json',
+    ]);
     for (const r of ROUTES) {
       if (publicPaths.has(r.path)) {
         assert.equal(r.needsAuth, false, `${r.path} 是公开的，不该要凭据`);

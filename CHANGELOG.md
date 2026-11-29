@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+### 变更
+
+**走势图改用 ECharts（自托管子集），不再手写 SVG。** 手写那条路每加一张图都要重做
+一遍坐标换算、刻度选取、悬停命中、末端标签，还得记着「文字不能进 svg」——
+`preserveAspectRatio=none` 让折线随卡片伸缩，同一个变换也把字形横向拉宽，看上去像
+"数字模糊"，实际是扁的（上一版为此把轴标签改成绝对定位的 div 叠在 svg 上）。
+换掉之后这些都不必再各自维护，同时补上三处此前的缺失：悬停提示不再是浏览器那个
+灰底原生 `<title>`（现在是带时间与百分比的浮层，配色跟着主题走）、线尾直接标出当前
+值、上边留白让 100% 的线不贴边。
+
+体积与约束：按需打包（line + grid + tooltip，末端数值用 series 自带的 `endLabel`，
+不需要 markPoint）**470.9 KB / gzip 158.7 KB**，完整包是 1010 KB。产物入库
+（`src/server/assets/echarts.min.js`），部署侧仍是 `npm ci --omit=dev` 后直接跑 `dist`，
+不需要 esbuild；`npm run assets` 只在改了登记的部件时才要重跑。
+
+它走 `GET /assets/echarts.js` 独立请求（ETag + gzip，命中 304 一个字节都不传），
+**不进页面壳**：页面仍是 83 KB，而 ECharts 源码里的字符会当场截断那个模板字面量。
+依旧零外链 —— 不碰 CDN，断网可用。四处集成边界一次写对：init 必须在节点进文档之后
+（否则量到 0 宽、画出空白）、每次视图重建要 dispose（20 秒自动刷新否则稳定泄漏 canvas）、
+主题切换要重画（canvas 不认 CSS 变量，颜色在 init 时固化进 option）、宽度变化要 resize。
+
 ### 修复
 
 **表格的数字列与表头终于对齐了。** `table()` 把单元格的 `cls` 落在了内层 `<span>` 上，

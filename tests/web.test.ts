@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { discoverAssets } from '../src/assets/discover.ts';
 import { loadConfig } from '../src/config.ts';
 import { listCycles } from '../src/server/read/rsi.ts';
@@ -293,6 +294,52 @@ describe('只读面', () => {
       // 新代码标记：没这一枚，现场就无法区分「部署没生效」和「浏览器还拿着旧页面」
       assert.match(html, /id="boot"[^>]*>启动 \d{2}:\d{2}Z</);
     });
+  });
+
+  it('图表库自托管：同源引用 + ETag 304 + gzip', async () => {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      // 走独立请求而不是 CDN，也不是塞进页面壳（后者每次刷新都要重传 470 KB）
+      assert.match(html, /<script src="\/assets\/echarts\.js"><\/script>/);
+      assert.ok(
+        html.length < 200_000,
+        `看板 HTML 涨到 ${html.length} B —— 图表库应该走独立请求，不该内联`,
+      );
+      // 客户端真的把绘制交给 ECharts，而不是继续用一套手写 svg 兜着
+      assert.match(html, /function mountCharts\(/);
+      assert.match(html, /endLabel/);
+
+      const res = await fetch(`${base}/assets/echarts.js`);
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get('content-type') ?? '', /javascript/);
+      const etag = res.headers.get('etag');
+      assert.ok(etag, '470 KB 的文件必须带 ETag，否则每次刷新都要整包重传');
+      assert.match(res.headers.get('cache-control') ?? '', /must-revalidate/);
+      await res.arrayBuffer();
+
+      // 换个 ETag → 必须重新给内容，不能无脑回 304
+      const stale = await fetch(`${base}/assets/echarts.js`, {
+        headers: { 'if-none-match': '"nope"' },
+      });
+      assert.equal(stale.status, 200);
+      assert.equal((await stale.arrayBuffer()).byteLength > 100_000, true);
+
+      // 命中 → 一个字节都不传
+      const cached = await fetch(`${base}/assets/echarts.js`, {
+        headers: { 'if-none-match': etag ?? '' },
+      });
+      assert.equal(cached.status, 304);
+      assert.equal((await cached.arrayBuffer()).byteLength, 0);
+    });
+  });
+
+  it('图表库是按需子集，不是完整包', () => {
+    const file = fileURLToPath(new URL('../src/server/assets/echarts.min.js', import.meta.url));
+    const kb = statSync(file).size / 1024;
+    // 完整 echarts.min.js 约 1010 KB；这里只登记了 line + grid + tooltip。
+    // 上限这条线是为了让「有人换回整包」或「加了图表没量体积」在 CI 里当场可见。
+    assert.ok(kb > 100, `按需版只有 ${kb.toFixed(0)} KB —— 是不是打包打空了`);
+    assert.ok(kb < 600, `图表库 ${kb.toFixed(0)} KB —— 回退成完整包了`);
   });
 
   it('看板源码里不许出现反引号（模板字面量会被当场截断）', async () => {

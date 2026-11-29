@@ -59,6 +59,14 @@ export const ROUTES: readonly RouteDef[] = [
   },
   {
     method: 'GET',
+    path: '/assets/echarts.js',
+    summary: '看板用的 ECharts 子集（自托管，走 ETag/gzip；零外链）',
+    group: 'board',
+    needsAuth: false,
+    owner: 'read',
+  },
+  {
+    method: 'GET',
     path: '/openapi.json',
     summary: '本服务对外路径的自描述（与路由表同源）',
     group: 'ops',

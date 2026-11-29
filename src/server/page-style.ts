@@ -187,20 +187,13 @@ pre.raw{margin:0;background:var(--bg);border:1px solid var(--line);padding:8px 1
   overflow:auto;max-height:420px;font-family:var(--mono);font-size:10.5px;line-height:1.55}
 
 /* ── 走势 ────────────────────────────────────────────────────── */
-/* 坐标轴文字是叠在 svg 上的 div，不是 <text>：svg 用 preserveAspectRatio=none
-   随宽度伸缩，字形也会被一起横向拉宽（在 1500px 卡片上是 2.3 倍）。 */
+/* 高度必须由 CSS 给出：canvas 按像素画，不像原来的 svg 那样自己撑开。
+   宽度跟着卡片走，变化时由 page-chart.ts 通知 ECharts 重算。 */
 .spark-wrap{position:relative}
 .spark{display:block;width:100%;height:132px}
-.spark .grid{stroke:var(--line);stroke-width:1}
-.spark .base{stroke:var(--line2);stroke-width:1}
-.spark .line{fill:none;stroke:var(--accent);stroke-width:1.25;stroke-linejoin:round;stroke-linecap:round}
-.spark .pt{fill:var(--panel);stroke:var(--accent);stroke-width:1.5}
-.spark .pt.bad{stroke:var(--bad)} .spark .pt.ok{stroke:var(--ok)}
-.spark .hit{fill:transparent;stroke:none}
-.spark-y{position:absolute;left:0;transform:translateY(-50%);font-family:var(--mono);
-  font-size:10.5px;line-height:1;color:var(--muted);font-variant-numeric:tabular-nums}
-.spark-x{position:absolute;bottom:1px;font-family:var(--mono);font-size:10.5px;
-  line-height:1;color:var(--dim)}
+/* 资源没取到时的兜底：说清楚缺了什么，别留一块空白让人以为"没有数据" */
+.spark.missing{display:flex;align-items:center;justify-content:center;
+  border:1px dashed var(--line);color:var(--dim);font-size:11.5px}
 
 .skeleton{height:10px;background:var(--panel2);border:1px solid var(--line)}
 
