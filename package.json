@@ -1,6 +1,6 @@
 {
   "name": "@migor/agentia-harness",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Agent harness 工程基座：Markdown 资产库 + 评测台 + RSI 闭环，构建在 @migor/agentia 之上",
   "type": "module",
   "license": "MIT",
@@ -25,7 +25,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "test": "node --experimental-test-coverage --test-coverage-exclude='tests/**' --test-coverage-lines=87 --test-coverage-branches=79 --test-coverage-functions=88 --import tsx --test 'tests/**/*.test.ts'",
+    "test": "node --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-exclude='tests/**' --test-coverage-lines=87 --test-coverage-branches=79 --test-coverage-functions=88 --import tsx --test 'tests/**/*.test.ts'",
     "test:watch": "node --import tsx --test --watch 'tests/**/*.test.ts'",
     "e2e:offline": "node scripts/offline-e2e.mjs",
     "check": "npm run version:check && npm run typecheck && npm run lint && npm test && npm run build",
@@ -36,11 +36,15 @@
     "bump": "node scripts/version.mjs --bump"
   },
   "dependencies": {
-    "@migor/agentia": "^0.11.1"
+    "@migor/agentia": "^0.11.1",
+    "@migor/agentia-pg": "^0.11.2"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",
+    "@electric-sql/pglite": "^0.6.1",
     "@types/node": "^22.10.0",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
     "tsx": "^4.19.0",
     "typescript": "^7.0.2"
   },
@@ -64,5 +68,13 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "peerDependencies": {
+    "pg": ">=8.11.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
   }
 }
