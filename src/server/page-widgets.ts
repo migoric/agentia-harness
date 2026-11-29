@@ -25,7 +25,14 @@ export const BOARD_WIDGETS = `
       if (o.onRow) { tr.className = 'click'; tr.onclick = function () { o.onRow(idx); }; }
       cells.forEach(function (c) {
         var td = el('td');
-        if (c && typeof c === 'object' && c.num) td.className = 'num';
+        // 单元格的 cls 必须落在 td 上，不能只落到内层 span。
+        // num（text-align:right）和 spread（width:100%）都是**表格单元**的属性：
+        // 写在行内 span 上，右对齐和撑宽对两者都不生效 —— 结果就是表头右对齐、
+        // 内容却按 td 的默认左对齐排，一列数字看着左右不成线。
+        var cls = c && typeof c === 'object'
+          ? ((c.cls || '') + (c.num ? ' num' : '')).trim()
+          : '';
+        if (cls) td.className = cls;
         td.appendChild(cell(c));
         tr.appendChild(td);
       });

@@ -321,6 +321,22 @@ describe('只读面', () => {
     });
   });
 
+  it('表格单元格的 cls 落在 td 上（num / spread 写在 span 上不生效）', async () => {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      // num 的 text-align:right、spread 的 width:100% 都是**表格单元**属性。
+      // 只落到内层 span 上时两者都不生效，于是表头右对齐、内容左对齐，
+      // 一列数字看着左右不成线 —— 这正是「列表的列没对齐」的成因。
+      assert.match(html, /td\.className = cls/, '单元格 class 必须写到 td');
+      assert.ok(
+        !/typeof c === 'object' && c\.num\)\s*td\.className = 'num'/.test(html),
+        '不要再只认 c.num 这一种写法',
+      );
+      // 某列用了 spread 吃余量，其余列会被压到 min-content：数字与时间戳必须禁折行
+      assert.match(html, /\.tbl td\.num\{white-space:nowrap\}/);
+    });
+  });
+
   it('回归：GET /v1/run 仍是 405（只读面没把写入口吞掉）', async () => {
     await withServer(async (base) => {
       // 只验 GET：POST 会真的去调模型（这个测试没有注入 client）。

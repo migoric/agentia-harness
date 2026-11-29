@@ -83,8 +83,8 @@ export const BOARD_VIEWS_EXTRA = `
            { label: '成本', cls: 'num' }],
           data.cycles.map(function (c) {
             return [
-              { text: c.cycleId + (c.dryRun ? ' · dry-run' : ''), cls: 'name' },
-              { text: when(c.at), cls: 'num muted' },
+              { text: c.cycleId + (c.dryRun ? ' · dry-run' : ''), cls: 'name nw' },
+              { text: when(c.at), cls: 'num muted nw' },
               { text: c.verified, cls: 'num' },
               { text: c.accepted, cls: 'num' + (c.accepted > 0 ? ' ok' : ' muted') },
               { text: c.targets.join(', ') || '—', cls: 'muted spread' },

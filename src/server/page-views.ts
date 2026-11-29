@@ -210,7 +210,7 @@ export const BOARD_VIEWS = `
            { label: 'agent / 模型' }, { label: '时间', cls: 'num' }],
           data.reports.map(function (r) {
             return [
-              { text: r.name, cls: 'name' },
+              { text: r.name, cls: 'name nw' },
               { text: pct(r.passRate) + (r.passRate >= 1 ? ' ✓' : ''), cls: 'num ' + (r.passRate >= 1 ? 'ok' : r.passRate >= 0.6 ? '' : 'bad') },
               { text: r.passed + '/' + r.total, cls: 'num' },
               { text: tok(r.tokens), cls: 'num' },

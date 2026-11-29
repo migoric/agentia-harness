@@ -130,6 +130,12 @@ table.tbl{width:100%;border-collapse:collapse;font-size:12px}
 .tbl .muted{color:var(--muted)}
 .tbl .name{font-family:var(--mono);font-size:11.5px;color:var(--text)}
 .tbl .ok{color:var(--ok)} .tbl .bad{color:var(--bad)} .tbl .warn{color:var(--warn)}
+/* 标识类单元格（轮次 id、时间戳、文件名）不许折行：一旦某一列 class 有 spread，
+   余量全被它吃掉，其余列会被压到 min-content，长 id 就会断成三四行 */
+.tbl .nw{white-space:nowrap}
+/* 数字与时间戳同理 —— 但「未知」这类中文占位也会在 min-content 下按字断开，
+   所以按列类型统一禁折行，而不是逐个单元格去标 */
+.tbl td.num{white-space:nowrap}
 /* 对比表：用例名吃掉剩余宽度，A/B/变化 三列缩到内容宽 —— 否则四个等宽列里
    三个只放一个 40px 的标记，中间全是空白 */
 .tbl.flip th:first-child{width:100%}
