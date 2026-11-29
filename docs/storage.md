@@ -1,6 +1,8 @@
 # 存储设计：文件与数据库的分界
 
-状态：**提案**（未实现）。当前发布版是 0.5.0，本文描述的是 0.6.0 起的路线。
+状态：**已实现**（0.5.1）。代码在 `src/store/`，运维命令是 `harness db`，部署形态见
+[`docs/deploy.md`](./deploy.md)。本文的 §1–§4 是当时的判断依据，保留原样；§5 的 DDL 与
+最终实现有四处偏差，写在 §5.2 的「实现差异」里 —— 文档跟着代码改，但不抹掉改的理由。
 
 ## 结论
 
@@ -13,7 +15,7 @@
 
 数据库的角色分两步走，**现在只做第一步**：
 
-1. **0.6.0 —— 索引库**。文件仍是真相，数据库是可重建的查询索引。文件坏了库能重建，库坏了文件能重建。
+1. **已落地（0.5.1）—— 索引库**。文件仍是真相，数据库是可重建的查询索引。文件坏了库能重建，库坏了文件能重建。
 2. **0.8.0+ —— 真相迁库**（仅在真出现多副本/多机并发需求时）。本机单写者的场景下，文件作为真相有不可替代的好处：`cat`、`grep`、`git diff`、`rsync`，以及在 NAS 上直接看。
 
 本文重点是把「为什么」和「schema 长什么样」写死，避免将来重开一轮讨论。
@@ -203,6 +205,28 @@ create index rsi_journal_proposal on rsi_journal(kind, proposal_id);
 create index rsi_journal_at on rsi_journal(at desc);
 ```
 
+#### 实现差异（0.5.1 落地时改的四处）
+
+写代码时才暴露出来的问题，逐条记在这里，免得下一个人以为文档和代码有一份是错的：
+
+1. **方言直接落 PG**。提案写"SQLite 方言，PG 兼容"，实现里没有 SQLite 分支：
+   `timestamptz` / `bigint` / `jsonb` 一次写死。理由很实际 —— 唯一的目标是 PG，
+   而"两套方言兼容"的成本落在每一次 DDL 修改上，收益是零（没人会拿 SQLite 跑看板）。
+2. **`harness_rsi_cycle.time_ms bigint`**。轮次记录里 `at` 可能缺失（早期记录只有文件名
+   里的时间戳），排序要一个兜底列。第一版写成 `integer` 直接溢出 —— PG 的 `integer`
+   装不下毫秒时间戳，报的是 `value out of range for type integer`，而不是"字段太小"。
+3. **`harness_eval_case` 多五列**：`task`（任务原文）、`failures text[]`（多处断言失败，
+   以前只存一条 `failure`）、`skills text[]`、`samples` / `passed_samples`（`--repeat`
+   下的采样口径）。理由是看板要能**下钻到"为什么挂"**，只存一段摘要等于逼人回去读文件。
+4. **迁移逐条执行**（`src/store/sql-split.ts`）。整段 DDL 一次 `query()` 在 node-postgres
+   上可以（simple query 协议），但 PGlite 等走 prepared statement 的驱动会拒绝
+   （`cannot insert multiple commands into a prepared statement`）。逐条执行对两者都对，
+   代价只是多几次往返 —— 迁移是一天一次的事，不是热路径。
+
+模块分工（都在 `src/store/`）：`schema.ts` 迁移、`connect.ts` 连池/连单连接 + 迁移执行、
+`pg.ts` 查询、`fs.ts` 文件后端（同一套 `ReadStore` 接口）、`normalize.ts` 把盘上的 JSON
+整形成行、`ingest.ts` 回填、`rows.ts` 行 → 类型、`types.ts` 契约。
+
 ### 5.3 回滚语义：视图，不是列
 
 `liveAccepted()` 的现语义是「`status='accepted'` 且不存在同 `kind` + 同 `proposalId` 的回滚记录」。在库里原样表达：
@@ -273,15 +297,17 @@ create table pending_stage (
 
 | 版本 | 内容 | 是否破坏兼容 |
 |---|---|---|
-| 0.6.0 | `src/store/` 接口 + SQLite 后端 + 影子写 + `db rebuild/diff` | 否（读仍走文件） |
-| 0.7.0 | 读切库，文件保留为导出格式 | 否（`db rebuild` 是逃生门） |
-| 0.8.0+ | 真相迁库 / PG 后端 / `pending` 表退役 | 是，需要迁移命令 |
+| 0.5.1（已落地） | `src/store/` 接口 + PG 后端 + `FileStore` 并存 + `harness db` | 否（不配 `store` 就完全走文件） |
+| 0.6.0 | 读切库成为默认，文件保留为导出格式 | 否（`db sync` 是逃生门） |
+| 0.7.0+ | 真相迁库 / `pending` 表退役 | 是，需要迁移命令 |
 
-0.5.x 不动。这一版已经有 8 处待办在 0.5.1 里，不夹带存储改造。
+原计划这一坨放 0.6.0，最后压进了 patch。判据是**使用者会不会被迫处理**：`store` 是可选配置，
+`store.urlEnv` 不配时 `openReadStore` 直接返回 `FileStore`（`src/store/index.ts`），既有部署
+一行不改、行为不变 —— 那就不该占一个 minor。真正破坏性的那一步是「默认读库」，它才是 0.6.0。
 
 ## 附：怎么验证这份设计没跑偏
 
-在 0.6.0 落地前，先回答三个问题；任何一个答不上来就说明设计还缺东西：
+在动手之前，先回答三个问题；任何一个答不上来就说明设计还缺东西：
 
 1. 把 `.workspace/reports/*.json` 全删掉、只留库，看板该显示什么？（答案：显示库里的摘要，但点开单份报告要明确说"原件已不在"而不是渲染一个空页）
 2. journal 第 300 行被人手改坏，`liveAccepted` 该返回什么？（答案：抛错。库里同样 —— 校验放在写入侧，读侧不接受非法行）

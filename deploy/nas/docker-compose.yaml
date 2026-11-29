@@ -1,0 +1,106 @@
+# 「免构建」部署形态：目标机不会 `docker build` 时用这一份。
+#
+# 为什么需要它（这条要记住，否则会再踩一次）：
+#   绿联 NAS 的应用中心只提供 `compose up`，**没有 `--build`**，也没有 `docker load`
+#   和目录上传/解压。于是「Dockerfile + 源码包」那套在这里会静默失败——项目建出来、
+#   容器数 0、日志为空，因为镜像根本不存在而 up 不带 build。实测 2026-11-29。
+#
+# 所以这里改成**运行时解包**：
+#   - 镜像用官方 `node:22-alpine`（目标机上已有，不必联网拉）；
+#   - 代码不在镜像里，装在宿主目录 `./app`，靠首启解 `app.tar.gz` 灌进去；
+#   - 依赖已随包带齐（生产依赖 + pg），因此容器内不跑 npm，也不联网；
+#   - 工作区同样首启解 `workspace.tar.gz`，之后它就是纯数据卷。
+#
+# 首启解包的判据是「目标文件在不在」而不是「有没有标记文件」：解到一半断电时
+# `dist/cli.js` 缺失会重新解，而解完的目录会跳过。两个 if 都是幂等的。
+#
+# 与根上 `docker-compose.yml` 的关系：那份是正规形态（镜像自我完备、可 `docker save`
+# 带走的 digest 才有意义），这份是「目标机能力受限」的等价物。两边的环境变量名、
+# 数据库参数、健康检查语义必须一致 —— 改一边就改另一边。
+
+name: agentia-harness-nas
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-harness}
+      POSTGRES_USER: ${POSTGRES_USER:-harness}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 .env 里设置 POSTGRES_PASSWORD}
+      # 看板只按 workspace 过滤读，不做跨租户校验；关掉不需要的语句日志
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      # 挂 /var/lib/postgresql 而不是 .../data：从 PG 18 起官方镜像把数据放进
+      # 大版本子目录，挂载点上移一层。按老写法挂 .../data 会直接拒绝启动。
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-harness} -d ${POSTGRES_DB:-harness}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  harness:
+    image: ${HARNESS_NODE_IMAGE:-node:22-alpine}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # 官方 node 镜像里的 `node` 用户就是 1000:1000，与 NAS 上的普通用户 uid 相同，
+    # 宿主目录由 `unc file mkdir` 建出来就是 1000 所有权，所以解包不需要 root。
+    user: '1000:1000'
+    environment:
+      # 口令只从环境来，绝不写进 harness.config.json（那个文件是要提交的）
+      DATABASE_URL: postgres://${POSTGRES_USER:-harness}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:-harness}
+      HARNESS_BOARD_KEY: ${HARNESS_BOARD_KEY:?在 .env 里设置 HARNESS_BOARD_KEY}
+      HARNESS_WORKSPACE: /workspace
+      HARNESS_PORT: '8790'
+      HARNESS_SYNC: ${HARNESS_SYNC:-1}
+    volumes:
+      - ./app:/app
+      - ./workspace:/workspace
+      # 只读挂进来，解完就没人再碰它；放在卷里会被备份当成数据
+      - ./app.tar.gz:/tmp/app.tar.gz:ro
+      - ./workspace.tar.gz:/tmp/workspace.tar.gz:ro
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        # 代码：包比戳新就解。只判 `dist/cli.js` 在不在是不够的——上传新包后重启，
+        # 文件还在、判据为假，容器会一直跑旧代码（第一次重部署就踩到了）。
+        # 第一个条件不能省：`-nt` 在戳不存时的语义各家不同（busybox 实测判假），
+        # 叠上 `! -f` 才不依赖实现细节。
+        # 工作区相反：它是数据，只在**没有**时才灌一次，绝不用包覆盖运营者的产物。
+        if [ ! -f /app/.bundle-stamp ] || [ /tmp/app.tar.gz -nt /app/.bundle-stamp ]; then
+          echo "解开运行时包到 /app"
+          tar -xzf /tmp/app.tar.gz -C /app
+          touch /app/.bundle-stamp
+        fi
+        if [ ! -f /workspace/harness.config.json ]; then
+          echo "首启：解开工作区到 /workspace"
+          tar -xzf /tmp/workspace.tar.gz -C /workspace
+        fi
+        exec /app/docker/entrypoint.sh
+    ports:
+      - '${HARNESS_PUBLISH_PORT:-8790}:8790'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:'+(process.env.HARNESS_PORT||8790)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+volumes:
+  pgdata:

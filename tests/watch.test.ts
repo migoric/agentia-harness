@@ -109,9 +109,12 @@ describe('rsi --watch', () => {
       config: loadConfig(root),
       maxRounds: 10,
       everySec: 1,
-      until: Date.now() + 40,
+      // 余量给足：`runWatch` 进来先要拿锁（几次 fs 调用），机器忙的时候 40ms 就能
+      // 把它吃掉 —— 那样"第一轮还没开就已经到点"，用例会以 0 !== 1 偶发失败，
+      // 而失败原因与被测逻辑无关。sleep 比余量大一个数量级，语义不变
+      until: Date.now() + 300,
       sleep: async () => {
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 400));
       },
       runRound: async () => ok(),
     });
@@ -217,5 +220,42 @@ describe('rsi --watch', () => {
       /--max-rounds 必须是正整数/,
     );
     assert.equal(existsSync(workerLockPath(config)), false, '参数不合法时不该留下锁');
+  });
+});
+
+describe('rsi --watch · 真实定时器', () => {
+  it('不注入 sleep 时走真实的等待，且能被打断（默认路径不能只在测试里存在）', async () => {
+    // 其余用例都注入 `noSleep`。这留下一个空档：`realSleep` 一次都没被执行过 ——
+    // 而它才是生产里跑的那条路径。间隔取 10ms，只为证明"到点才开下一轮"确实等了。
+    const root = project();
+    const started = Date.now();
+    const report = await runWatch({
+      config: loadConfig(root),
+      maxRounds: 2,
+      everySec: 0.01,
+      runRound: async () => ok(),
+    });
+    assert.equal(report.rounds, 2);
+    assert.equal(report.stopReason, 'max_rounds');
+    assert.ok(Date.now() - started >= 8, '两轮之间必须真的间隔过，否则等于没有节流');
+  });
+
+  it('等间隔期间收到信号 ⇒ 立刻收尾，不硬等满一个间隔', async () => {
+    const root = project();
+    const ac = new AbortController();
+    const started = Date.now();
+    const report = await runWatch({
+      config: loadConfig(root),
+      everySec: 30, // 真要等就是 30s，测不出来说明没被打断
+      signal: ac.signal,
+      runRound: async () => {
+        // 第一轮跑完就发信号：此时进程应该停在"轮间等待"里
+        setTimeout(() => ac.abort(), 5);
+        return ok();
+      },
+    });
+    assert.equal(report.rounds, 1);
+    assert.equal(report.stopReason, 'signal');
+    assert.ok(Date.now() - started < 5_000, '收到信号后不该把 30 秒等完');
   });
 });

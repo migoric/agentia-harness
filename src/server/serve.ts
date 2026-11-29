@@ -4,6 +4,7 @@ import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { createRunner, type Runner, type RunOutcome } from '../run/runner.js';
+import { openReadStore, type ReadStore } from '../store/index.js';
 import { combineAbort } from '../util/abort.js';
 import {
   authorized,
@@ -94,6 +95,14 @@ const HEALTH_PATHS: ReadonlySet<string> = new Set(['/health', '/v1/health']);
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const runner = createRunner(opts.config, opts.assets, opts.agent, true);
+  /**
+   * 读数层在**启动时**决定，失败就拒绝启动。
+   *
+   * 不做"连不上库就退回文件"：库连不上时文件目录通常也是空的（数据在库里），
+   * 退回文件会造出一块**看起来正常、其实空着**的看板。容器编排对"启动失败"
+   * 有成熟的处理（重启、告警、回滚），对"起来了但数据不对"没有。
+   */
+  const opened = await openReadStore(opts.config);
   const startedAt = Date.now();
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBody = opts.maxBodyBytes ?? DEFAULT_MAX_BODY;
@@ -118,6 +127,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       runner,
       config: opts.config,
       assets: opts.assets,
+      store: opened.store,
       ...(opts.client !== undefined ? { client: opts.client } : {}),
       startedAt,
       timeoutMs,
@@ -162,6 +172,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         server.closeIdleConnections();
       });
       await chain; // 等在飞的那个请求收尾，trace 才不缺尾
+      await opened.close(); // 连接池要显式关，否则容器重启时 PG 会攒下一堆僵尸连接
     },
   };
 }
@@ -171,6 +182,8 @@ interface HandlerCtx {
   /** 健康检查要现读磁盘指纹（见 `/health` 的 `assetDrift`） */
   readonly config: HarnessConfig;
   readonly assets: AssetSet;
+  /** 读数层（文件或 Postgres） */
+  readonly store: ReadStore;
   readonly client?: ModelClient | undefined;
   readonly startedAt: number;
   readonly timeoutMs: number;
@@ -211,6 +224,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, c: HandlerCtx):
         maxQueue: c.maxQueue,
         // 运维要能一眼看出这台机器是「谁都能调」还是「必须带 key」
         auth: c.apiKey === undefined ? 'loopback' : 'key',
+        // 读数后端。刻意**不在这里查库**：健康检查要"进程活着"而不是"依赖都活着"，
+        // 否则 PG 一抖，编排会把一个本来还能跑 `/v1/run` 的容器重启掉
+        store: { backend: c.store.backend },
       });
     }
     if (RUN_PATHS.has(url) && req.method !== 'POST') {
@@ -321,6 +337,7 @@ function readRuntime(c: HandlerCtx): ReadRuntime {
   return {
     config: c.config,
     assets: c.assets,
+    store: c.store,
     startedAt: c.startedAt,
     apiKey: c.apiKey,
     maxQueue: c.maxQueue,

@@ -131,10 +131,17 @@ function entryOf(
   hit: (VerifyOutcome & { cycleId: string }) | undefined,
   dryRun = false,
 ): LedgerEntry {
-  const realized =
-    hit !== undefined &&
-    (hit.gate.fixedCases.length > 0 || hit.gate.passRateDelta > 0) &&
-    (hit.holdout === undefined || hit.holdout.gate.ok);
+  // `gate` 的字段在类型上必填，但**盘上不保证**：早期轮次记录只写了 `gate.reason`，
+  // 手写的也一样。少一个字段不该让 `rsi ledger` 整条崩掉——它是"把决策史一次摆出来"
+  // 的命令，为一条老记录抛异常等于什么都读不到。缺项按"没有这项证据"算。
+  const gate = hit?.gate as
+    | { fixedCases?: readonly string[]; passRateDelta?: number; reason?: string }
+    | undefined;
+  const fixedCases = gate?.fixedCases ?? [];
+  const passRateDelta = gate?.passRateDelta ?? 0;
+  const holdoutGate = hit?.holdout?.gate as { ok?: unknown; reason?: string } | undefined;
+  const holdoutOk = hit?.holdout === undefined || holdoutGate?.ok === true;
+  const realized = hit !== undefined && (fixedCases.length > 0 || passRateDelta > 0) && holdoutOk;
   // 回滚识别只有 isRevertEntry 一个判法（reverted 标记 + 兼容老记录的 reason 前缀）
   const isRevert = isRevertEntry(entry);
   const outcome: LedgerEntry['outcome'] =
@@ -159,8 +166,8 @@ function entryOf(
     evidence: entry.manifest?.evidence ?? [],
     outcome,
     dryRun,
-    gateReason: hit?.gate.reason,
-    holdoutReason: hit?.holdout?.gate.reason,
+    gateReason: gate?.reason,
+    holdoutReason: holdoutGate?.reason,
     cycleId: hit?.cycleId,
     journalReason: entry.reason,
   };

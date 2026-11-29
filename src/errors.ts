@@ -34,7 +34,13 @@ export type HarnessErrorCode =
   /** 落盘需要人工审批 —— 与「验证失败」区分：这条是流程要求，不是结果 */
   | 'code.unapproved'
   /** 工作区有本地改动 / 回滚前指纹不匹配（会覆盖别人的修改） */
-  | 'code.conflict';
+  | 'code.conflict'
+  /** 配了数据库但连不上 / 迁移失败 —— 属于「部署问题」，不是数据问题 */
+  | 'store.unavailable'
+  /** 配了数据库但没装驱动（`pg` 是可选的 peer）—— 提示装哪个包 */
+  | 'store.no_driver'
+  /** 回填/写入的读数结构不对（文件被手改坏、字段类型不符） */
+  | 'store.bad_reading';
 
 export class HarnessError extends Error {
   readonly code: HarnessErrorCode;

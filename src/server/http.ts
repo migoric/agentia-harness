@@ -48,6 +48,10 @@ export const STATUS_BY_CODE: Readonly<Record<HarnessErrorCode, number>> = {
   'asset.invalid': 500,
   'lock.mismatch': 500,
   'eval.invalid': 500,
+  // 库连不上/迁移失败 = 依赖不可用，换谁重试都没用，但等运维起来就好 → 503
+  'store.unavailable': 503,
+  'store.no_driver': 503,
+  'store.bad_reading': 500,
   'rsi.no_signal': 500,
 };
 

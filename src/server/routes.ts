@@ -67,6 +67,30 @@ export const ROUTES: readonly RouteDef[] = [
   },
   {
     method: 'GET',
+    path: '/api/overview',
+    summary: '概览：工作区/资产/计数/最近一次与最近一轮/预算（一次取齐，避免多接口快照互相矛盾）',
+    group: 'board',
+    needsAuth: true,
+    owner: 'read',
+  },
+  {
+    method: 'GET',
+    path: '/api/trend',
+    summary: '通过率与 token 的走势（?limit=30，按时间正序）',
+    group: 'board',
+    needsAuth: true,
+    owner: 'read',
+  },
+  {
+    method: 'GET',
+    path: '/api/compare',
+    summary: '两份报告逐用例对比（?a=<name>&b=<name>，缺省取最近两份）',
+    group: 'board',
+    needsAuth: true,
+    owner: 'read',
+  },
+  {
+    method: 'GET',
     path: '/api/workspace',
     summary: '工作区概览：资产指纹与漂移、各目录条目数',
     group: 'api',
@@ -76,7 +100,7 @@ export const ROUTES: readonly RouteDef[] = [
   {
     method: 'GET',
     path: '/api/reports',
-    summary: '评测报告列表（.workspace/reports/*.json）',
+    summary: '评测报告列表（?q=&onlyFailed=1&since=&limit=&offset=）',
     group: 'api',
     needsAuth: true,
     owner: 'read',
@@ -110,7 +134,7 @@ export const ROUTES: readonly RouteDef[] = [
   {
     method: 'GET',
     path: '/api/rsi/journal',
-    summary: '账本尾部（?limit=50，append-only 的审计线索）',
+    summary: '账本（?q=&kind=&status=&limit=&offset=，append-only 的审计线索）',
     group: 'api',
     needsAuth: true,
     owner: 'read',

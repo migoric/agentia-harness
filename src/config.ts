@@ -125,13 +125,13 @@ export interface HarnessConfig extends WorkspacePaths, ModelSettings {
    * 烧钱接口的组合，所以 `serve` 在这种情况下拒绝启动，而不是警告一句继续跑。
    */
   readonly serverApiKeyEnv: string | undefined;
-  /**
-   * HTTP 服务的队列上限（含正在跑的那一个），超了返回 429。
-   *
-   * 没有上限的队列等于没有反压：请求照收、内存照涨、调用方拿到的是越来越长的
-   * 等待而不是「现在别来」。缺省 8 —— 串行执行下的排队深度，超过它延迟已经不可用。
-   */
+  /** HTTP 队列上限（含在跑那个），超了 429。没上限的队列等于没有反压，缺省 8 */
   readonly serverMaxQueue: number;
+  /** 读数库连接串的**环境变量名**（store.urlEnv），缺省 DATABASE_URL。存名字不存值：
+   * 连接串带口令，而这文件要提交进仓库 */
+  readonly storeUrlEnv: string | undefined;
+  /** 库里的工作区标识（缺省由 appName/目录名推导）：多项目共用一个 PG 时靠它隔离 */
+  readonly storeWorkspace: string | undefined;
 }
 
 export const CONFIG_FILENAME = 'harness.config.json';
@@ -160,6 +160,7 @@ interface RawConfig {
   balance?: unknown;
   server?: unknown;
   remote?: unknown;
+  store?: unknown;
 }
 
 /** 顶层键白名单：拼错一个键（如 `modle`）静默吃缺省是最难查的一类错 */
@@ -178,6 +179,7 @@ const CONFIG_KEYS: readonly string[] = [
   'balance',
   'server',
   'remote',
+  'store',
 ];
 
 export function loadConfig(root: string): HarnessConfig {
@@ -208,6 +210,7 @@ export function loadConfig(root: string): HarnessConfig {
     ...readEndpoint(raw.endpoint),
     ...readCode(raw.code),
     ...readServer(raw.server),
+    ...readStore(raw.store),
     ...readRemote(raw.remote, absRoot),
   };
 }
@@ -286,6 +289,27 @@ function readServer(v: unknown): { serverApiKeyEnv: string | undefined; serverMa
     );
   }
   return { serverApiKeyEnv: envName, serverMaxQueue: maxQueue };
+}
+
+/** `store` 段：库的接线（不校验能不能连 —— 那是启动时的事） */
+function readStore(v: unknown): {
+  storeUrlEnv: string | undefined;
+  storeWorkspace: string | undefined;
+} {
+  if (v === undefined) return { storeUrlEnv: undefined, storeWorkspace: undefined };
+  const o = objectAt(v, '配置字段 "store"', fail);
+  onlyKeys(o, '配置字段 "store"', ['urlEnv', 'workspace'], fail);
+
+  const rawEnv = readString(o.urlEnv, 'store.urlEnv');
+  const envName = rawEnv === undefined ? undefined : envNameOf(rawEnv, 'store.urlEnv');
+  const ws = readString(o.workspace, 'store.workspace');
+  if (ws !== undefined && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(ws)) {
+    throw new HarnessError(
+      'config.invalid',
+      `配置字段 "store.workspace" 只能用小写字母/数字/下划线/连字符，不超过 63 字符（收到 "${ws}"）`,
+    );
+  }
+  return { storeUrlEnv: envName, storeWorkspace: ws };
 }
 
 /** `pricing` 段：每条都要有 `in` / `out` 两个非负有限数，键名只认那四个 */

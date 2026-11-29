@@ -3,6 +3,7 @@ import { numFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
 import { say } from '../output.js';
 import { requireModel } from '../require-model.js';
+import { describeStore } from './db.js';
 
 /**
  * `harness serve` —— 让别的进程能调这个 agent。
@@ -35,7 +36,8 @@ export async function serveCommand(ctx: CliContext): Promise<number> {
       : `Bearer（key 来自 ${ctx.config.serverApiKeyEnv}）`;
   say(
     `harness 在 http://${host}:${running.port} 上（POST /v1/run，GET /health）\n` +
-      `  鉴权：${auth} · 队列上限：${ctx.config.serverMaxQueue}`,
+      `  鉴权：${auth} · 队列上限：${ctx.config.serverMaxQueue}\n` +
+      `  读数：${describeStore(ctx.config)}`,
   );
 
   await new Promise<void>((done) => {

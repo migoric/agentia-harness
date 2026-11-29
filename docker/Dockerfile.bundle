@@ -1,0 +1,36 @@
+# 为「构建机就是 NAS 本身、源码只能以压缩包上岛」准备的同构构建文件。
+#
+# 与根上的 `Dockerfile` 的**唯一**差别是源码怎么进镜像：那边 COPY 工作目录（本地
+# `docker compose build` 用），这里 ADD 一个 tar.gz（Docker 自动解压）。之所以要两份：
+# NAS 只有 `unc file upload` 一条上传通道，没有解压命令，逐文件上传 100+ 个 .ts 既
+# 慢又容易漏。其余阶段逐行相同 —— 改的时候两边一起改。
+FROM node:22-alpine AS build
+WORKDIR /app
+ADD app.tar.gz ./
+RUN npm ci --no-audit --no-fund && npm run build
+
+FROM node:22-alpine AS runtime
+
+ENV NODE_ENV=production \
+    HARNESS_PORT=8790 \
+    HARNESS_WORKSPACE=/workspace
+
+WORKDIR /app
+COPY --from=build /app/package.json /app/package-lock.json ./
+
+# `pg` 是可选 peer（见根 Dockerfile 的说明），这个镜像要连库，所以显式装一把
+RUN npm ci --omit=dev --no-audit --no-fund \
+ && npm install --no-save --no-audit --no-fund pg@8.23.1 \
+ && npm cache clean --force
+
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh && mkdir -p /workspace && chown -R node:node /app /workspace
+
+USER node
+EXPOSE 8790
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.HARNESS_PORT||8790)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

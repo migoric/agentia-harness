@@ -51,16 +51,33 @@ export interface CycleRecord {
   readonly dryRun: boolean;
   readonly verified: readonly VerifyOutcome[];
   readonly accepted: readonly Proposal[];
+  /**
+   * 本轮花了多少（token / 美元）与它是不是简化轮 / 用了哪批留出集。
+   *
+   * 这四个字段是 2026-11-29 加进**读侧**的（写侧早就在落盘）：看板要在"轮次表"里
+   * 直接显示成本与批次，而此前只有 `raw` 里能读到 —— 于是文件后端要么不带这两个数
+   * （与库后端显示不一致），要么为了它把 800 份记录再读一遍。
+   */
+  readonly tokens?: number | undefined;
+  readonly costUsd?: number | undefined;
+  readonly shrink?: boolean | undefined;
+  readonly holdoutBatch?: string | undefined;
 }
 
 /** 读全部轮次记录（按文件名排序 = 时间序）。目录不存在返回空数组。 */
 export function readCycles(config: WorkspacePaths): CycleRecord[] {
   const dir = cyclesDir(config);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .sort()
-    .map((file) => readCycle(join(dir, file)));
+  return (
+    readdirSync(dir)
+      // 以 `.` 开头的一律不是轮次记录：`.DS_Store`、macOS 跨卷/解压时生成的
+      // AppleDouble `._*.json`（它是**二进制元数据**却带着 `.json` 后缀）。
+      // 这条不是洁癖——容器部署会把工作区打成 tar 上岛，`._*` 跟着进去后，
+      // 「坏记录拒绝跳过」的策略会让回填整体失败、容器无限重启。实测 2026-11-29。
+      .filter((f) => !f.startsWith('.') && f.endsWith('.json'))
+      .sort()
+      .map((file) => readCycle(join(dir, file)))
+  );
 }
 
 function readCycle(path: string): CycleRecord {
@@ -96,6 +113,10 @@ function readCycle(path: string): CycleRecord {
     dryRun: raw.dryRun === true,
     verified,
     accepted,
+    ...(typeof raw.tokens === 'number' ? { tokens: raw.tokens } : {}),
+    ...(typeof raw.costUsd === 'number' ? { costUsd: raw.costUsd } : {}),
+    ...(typeof raw.shrink === 'boolean' ? { shrink: raw.shrink } : {}),
+    ...(typeof raw.holdoutBatch === 'string' ? { holdoutBatch: raw.holdoutBatch } : {}),
   };
 }
 

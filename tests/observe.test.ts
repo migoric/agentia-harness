@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -104,7 +104,12 @@ describe('runSuite —— 并发、超时、重试', () => {
     // 这个字面量**故意**和 package.json 独立：被测代码若哪天改成硬编码常量、或从别处读
     // 版本，只有这里会红。代价是每次发版要一起改 —— 别为了省这一步改成读 package.json，
     // 那会让断言退化成「两处都从同一处读」的空断言。
-    assert.equal(report.harnessVersion, '0.5.0', '版本号来自 package.json，不是手写常量');
+    // 从 package.json 读，而不是在测试里抄一个字面量：抄了就得在每次 bump 时手改，
+    // 忘了改就是"发版前最后一个红"（`npm run bump` 不管测试文件）
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      version: string;
+    };
+    assert.equal(report.harnessVersion, pkg.version, '版本号来自 package.json，不是手写常量');
     assert.ok(
       Number.isFinite(Date.parse(report.finishedAt ?? '')),
       'finishedAt 必须是可解析的时刻',

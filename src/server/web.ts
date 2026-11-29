@@ -1,27 +1,30 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
+import { buildOverview, type ReadStore } from '../store/index.js';
 import { authorized } from './http.js';
 import { BOARD_HTML } from './page.js';
-import { listReports, loadReport } from './read/reports.js';
-import { journalTail, listCycles, loadCycle, workerState } from './read/rsi.js';
+import { isSafeReportName } from './read/reports.js';
 import { workspaceOverview } from './read/workspace.js';
 import { type MatchResult, matchPath, matchRoute, openApiDocument, ROUTES } from './routes.js';
 
 /**
  * 只读面的**分发**：路由表里 `owner: 'read'` 的条目全部在这里落地。
  *
- * 三条硬规矩：
+ * 五条硬规矩：
  *
  * 1. **写方法一律 405，且带 `allow` 头**。判据 15 要求 `POST /evals` 之类拿 404/405；
  *    选 405 是为了让「接口存在，但不许写」和「没有这个接口」可区分 —— 前者是设计，
  *    后者是敲错了地址，运维排查时需要的处置完全不同。
- * 2. **先判鉴权再碰磁盘**。报告与账本里有失败用例原文、提案正文、绝对路径；读它们
+ * 2. **先判鉴权再碰数据**。报告与账本里有失败用例原文、提案正文、绝对路径；读它们
  *    和 `/v1/run` 一样要凭据。反过来，看板 HTML 与 openapi 是纯静态壳（不含任何
  *    工作区数据），它们不鉴权 —— 浏览器没有方便的带 header 方式，而静态壳公开换来
  *    的是「打开就知道该敲哪条命令」。
- * 3. **只读**。整条链上除了 `readFileSync`/`readdirSync`/`statSync` 之外没有任何
- *    文件操作（判据 15 用目录 mtime 验这件事）。
+ * 3. **只读**。整条链上没有写操作（判据 15 用目录 mtime 验这件事）。
+ * 4. **后端无关**。所有数据经 `ReadStore`（文件或 Postgres），这里不出现
+ *    `readFileSync` —— 换后端不该改路由层。
+ * 5. **形状只增不改**。老字段（`reports` / `cycles` / `raw`）保持不变，新东西用新
+ *    字段挂上去。看板与 curl 是同一个契约的两端，改形状会连带把别人脚本里的用法改掉。
  */
 export interface LastRun {
   readonly at: string;
@@ -39,6 +42,8 @@ export interface ReadRuntime {
   /** 已解析的 key；缺席 = 只服务回环 */
   readonly apiKey: string | undefined;
   readonly maxQueue: number;
+  /** 读数层。文件或 Postgres，由启动时决定 */
+  readonly store: ReadStore;
   queued(): number;
   running(): boolean;
   lastRun(): LastRun | null;
@@ -65,7 +70,7 @@ export async function handleReadRoute(
   const head = method === 'HEAD';
 
   // 只处理**只读那张表**里的路径。`/v1/run` 这类 owner='core' 的必须放行给 serve.ts，
-  // 否则 POST /v1/run 会被这里的 405 挡掉 —— 一个只读面把写入口掐死，是这次改造里
+  // 否则 POST /v1/run 会被这里的 405 挡掉 —— 一个只读面把写入口掐死，是这类改造里
   // 最容易犯且最难在测试里发现的错误（因为「405」看着像正常工作）。
   if (method !== 'GET' && !head) {
     const allowed = readMethodsAt(pathname);
@@ -100,7 +105,7 @@ export async function handleReadRoute(
     return true;
   }
 
-  const body = handlerFor({ route: hit.route, params: decodeParams(hit.params) }, parsed, rt);
+  const body = await handlerFor({ route: hit.route, params: decodeParams(hit.params) }, parsed, rt);
   if (body.html !== undefined) {
     sendHtml(res, body.status, body.html, head);
     return true;
@@ -122,81 +127,223 @@ function readMethodsAt(pathname: string): string[] {
   );
 }
 
-function handlerFor(hit: MatchResult, url: URL, rt: ReadRuntime): Reply {
+async function handlerFor(hit: MatchResult, url: URL, rt: ReadRuntime): Promise<Reply> {
   const { route, params } = hit;
+  const q = url.searchParams;
   switch (route.path) {
     case '/':
       return { status: 200, html: BOARD_HTML };
     case '/openapi.json':
       return { status: 200, json: openApiDocument() };
-    case '/api/workspace':
-      return { status: 200, json: workspaceOverview(rt.config, rt.assets) };
-    case '/api/reports':
-      return { status: 200, json: listReports(rt.config) };
-    case '/api/reports/:name':
-      return reportReply(rt, params.name ?? '');
-    case '/api/rsi/cycles':
-      return { status: 200, json: listCycles(rt.config) };
-    case '/api/rsi/cycles/:id': {
-      const one = loadCycle(rt.config, params.id ?? '');
-      return one.ok
-        ? { status: 200, json: { cycle: one.cycle } }
-        : { status: 404, json: { error: `没有这一轮：${params.id ?? ''}` } };
+    case '/api/overview': {
+      const overview = await overviewOf(rt);
+      return { status: 200, json: { ...overview, queue: queueState(rt) } };
     }
-    case '/api/rsi/journal': {
-      const raw = url.searchParams.get('limit');
-      const limit = raw === null ? undefined : Number(raw);
-      return {
-        status: 200,
-        json: journalTail(rt.config, Number.isFinite(limit) ? limit : undefined),
+    case '/api/trend': {
+      const points = await rt.store.trend(numberParam(q, 'limit') ?? 30);
+      return { status: 200, json: { points } };
+    }
+    case '/api/compare':
+      return compareReply(rt, q);
+    case '/api/workspace': {
+      // 老接口：形状**逐字保持不变**（有人拿它做监控，改字段就是改别人的脚本）。
+      // 数据仍从同一个 store 取，所以它和 `/api/overview` 不会给出两个口径。
+      const o = (await overviewOf(rt)) as {
+        assets: { running: string; onDisk: string | null; drift: boolean | null };
+        counts: Record<string, number>;
+        worker: unknown;
       };
-    }
-    case '/api/rsi/worker':
-      return { status: 200, json: workerState(rt.config) };
-    case '/api/progress':
+      const fileView = workspaceOverview(rt.config, rt.assets);
       return {
         status: 200,
         json: {
-          running: rt.running(),
-          queued: rt.queued(),
-          maxQueue: rt.maxQueue,
-          uptimeMs: Date.now() - rt.startedAt,
-          lastRun: rt.lastRun(),
-          at: new Date().toISOString(),
+          ...fileView,
+          assets: o.assets.running,
+          assetsOnDisk: o.assets.onDisk,
+          assetDrift: o.assets.drift,
+          counts: {
+            evals: o.counts.evals,
+            reports: o.counts.reports,
+            cycles: o.counts.cycles,
+            journalEntries: o.counts.journalEntries,
+          },
         },
       };
+    }
+    case '/api/reports': {
+      const limit = numberParam(q, 'limit');
+      const offset = numberParam(q, 'offset');
+      const text = q.get('q');
+      const since = q.get('since');
+      const page = await rt.store.runs({
+        ...(text === null ? {} : { q: text }),
+        onlyFailed: q.get('onlyFailed') === '1' || q.get('onlyFailed') === 'true',
+        ...(since === null ? {} : { since }),
+        ...(limit === undefined ? {} : { limit }),
+        ...(offset === undefined ? {} : { offset }),
+      });
+      return {
+        status: 200,
+        json: { total: page.total, reports: page.items, invalid: page.invalid },
+      };
+    }
+    case '/api/reports/:name':
+      return reportReply(rt, params.name ?? '');
+    case '/api/rsi/cycles': {
+      const cycles = await rt.store.cycles(numberParam(q, 'limit') ?? 50);
+      return { status: 200, json: { cycles } };
+    }
+    case '/api/rsi/cycles/:id': {
+      const one = await rt.store.cycle(params.id ?? '');
+      return one === null
+        ? { status: 404, json: { error: `没有这一轮：${params.id ?? ''}` } }
+        : { status: 200, json: { cycle: one } };
+    }
+    case '/api/rsi/journal': {
+      const text = q.get('q');
+      const kind = q.get('kind');
+      const status = q.get('status');
+      const limit = numberParam(q, 'limit');
+      const offset = numberParam(q, 'offset');
+      const page = await rt.store.journal({
+        ...(text === null ? {} : { q: text }),
+        ...(kind === 'asset' || kind === 'code' ? { kind } : {}),
+        ...(status === 'accepted' || status === 'rejected' ? { status } : {}),
+        ...(limit === undefined ? {} : { limit }),
+        ...(offset === undefined ? {} : { offset }),
+      });
+      return { status: 200, json: page };
+    }
+    case '/api/rsi/worker':
+      // worker 的锁是**进程级**的（文件锁、单机语义），库里没有它。所以这一块
+      // 始终读盘 —— 与读数后端无关，也不受"库连上了"影响。
+      return { status: 200, json: workspaceOverview(rt.config, rt.assets).worker };
+    case '/api/progress':
+      return { status: 200, json: queueState(rt) };
     default:
       // 路由表与 handler 不同步时走到这里 —— 宁可 501 也不要静默 200 空对象
       return { status: 501, json: { error: `路由 ${route.path} 还没有处理器` } };
   }
 }
 
-function reportReply(rt: ReadRuntime, name: string): Reply {
-  const one = loadReport(rt.config, name);
-  if (one.ok) {
-    return {
-      status: 200,
-      json: {
-        name: one.report.name,
-        mtime: one.report.mtime,
-        sizeBytes: one.report.sizeBytes,
-        raw: one.report.raw,
-      },
-    };
+async function overviewOf(rt: ReadRuntime): Promise<Record<string, unknown>> {
+  let onDisk: string | null = null;
+  try {
+    onDisk = workspaceOverview(rt.config, rt.assets).assetsOnDisk;
+  } catch {
+    onDisk = null;
   }
-  switch (one.why) {
-    case 'bad_name':
-      return { status: 400, json: { error: '报告名只能是 .json 文件名（不接受路径分隔符）' } };
-    case 'too_large':
-      return {
-        status: 413,
-        json: { error: '报告超过 8MB，看板不读（用 CLI 的 report/evidence 处理）' },
-      };
-    case 'bad_json':
-      return { status: 500, json: { error: `报告不是合法 JSON：${name}` } };
-    case 'not_found':
-      return { status: 404, json: { error: `没有这份报告：${name}` } };
+  return buildOverview(rt.store, rt.config, {
+    running: rt.assets.fingerprint,
+    onDisk,
+    drift: onDisk === null ? null : onDisk !== rt.assets.fingerprint,
+  });
+}
+
+function queueState(rt: ReadRuntime): Record<string, unknown> {
+  return {
+    running: rt.running(),
+    queued: rt.queued(),
+    maxQueue: rt.maxQueue,
+    uptimeMs: Date.now() - rt.startedAt,
+    lastRun: rt.lastRun(),
+    at: new Date().toISOString(),
+  };
+}
+
+async function reportReply(rt: ReadRuntime, name: string): Promise<Reply> {
+  // 名字白名单在**碰存储之前**：`..%2Fsecret.json` 这类请求是调用方写错了，
+  // 它该拿 400（「你的请求不合法」），而不是 404（「这里没有这份报告」）——
+  // 后者会让人以为"名字对了但报告被删了"
+  if (!isSafeReportName(name)) {
+    return { status: 400, json: { error: '报告名只能是 .json 文件名（不接受路径分隔符）' } };
   }
+  const detail = await rt.store.run(name);
+  if (detail === null) {
+    return { status: 404, json: { error: `没有这份报告：${name}`, code: 'report.not_found' } };
+  }
+  return {
+    status: 200,
+    json: {
+      name: detail.name,
+      raw: detail.raw,
+      run: detail,
+      // 原件不在了（只留摘要）时，页面要说"原件已不在"而不是渲染空页 —— 这个布尔
+      // 就是给那句话用的，别让前端去猜 `raw === null` 是什么意思
+      rawAvailable: detail.raw !== null,
+    },
+  };
+}
+
+/**
+ * 两份报告逐用例对比。
+ *
+ * 缺省取最近两份：**没有任何参数也返回 200**。这不是宽容 —— 最常见的用法就是
+ * "打开对比页看看最近两次有什么变化"，要求调用方先查列表再传两个名字，等于把一步
+ * 操作拆成三步。
+ */
+async function compareReply(rt: ReadRuntime, q: URLSearchParams): Promise<Reply> {
+  let a = q.get('a') ?? undefined;
+  let b = q.get('b') ?? undefined;
+  if (a === undefined || b === undefined) {
+    // 缺省语义：**A 是时间上更早的那份（基准），B 是更新的那份（候选）**。
+    // `runs()` 按时间倒序，所以以前直接取 items[0]/items[1] 会把"新 vs 旧"当成
+    // "基准 vs 候选" —— 看板上于是常常显示"退步了"，而事实是对比方向反了。
+    const recent = await rt.store.runs({ limit: 5 });
+    const names = recent.items.map((r) => r.name);
+    if (a === undefined && b === undefined) {
+      b = names[0];
+      a = names[1];
+    } else if (a === undefined) {
+      a = names.find((n) => n !== b);
+    } else {
+      b = names.find((n) => n !== a) ?? names[0];
+    }
+  }
+  if (a === undefined || b === undefined) {
+    return { status: 200, json: { a: null, b: null, cases: [], changed: 0 } };
+  }
+  const [left, right] = await Promise.all([rt.store.run(a), rt.store.run(b)]);
+  if (left === null || right === null) {
+    return { status: 404, json: { error: `找不到要对比的报告：${a} / ${b}` } };
+  }
+  const map = new Map<string, { name: string; a: boolean | null; b: boolean | null }>();
+  for (const c of left.cases) map.set(c.name, { name: c.name, a: c.passed, b: null });
+  for (const c of right.cases) {
+    const hit = map.get(c.name);
+    if (hit === undefined) map.set(c.name, { name: c.name, a: null, b: c.passed });
+    else hit.b = c.passed;
+  }
+  const cases = [...map.values()].sort((x, y) => x.name.localeCompare(y.name));
+  return {
+    status: 200,
+    json: {
+      a: brief(left),
+      b: brief(right),
+      cases,
+      changed: cases.filter((c) => c.a !== c.b).length,
+    },
+  };
+}
+
+function brief(run: NonNullable<Awaited<ReturnType<ReadStore['run']>>>): Record<string, unknown> {
+  return {
+    name: run.name,
+    finishedAt: run.finishedAt,
+    total: run.total,
+    passed: run.passed,
+    passRate: run.passRate,
+    tokens: run.tokens,
+    costUsd: run.costUsd,
+  };
+}
+
+/** 数值查询参数：非数字当作没传（而不是 NaN 进 SQL） */
+function numberParam(q: URLSearchParams, key: string): number | undefined {
+  const raw = q.get(key);
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 /** 路径参数逐个解码；解不开就按原样（随后会被各自的白名单挡掉） */

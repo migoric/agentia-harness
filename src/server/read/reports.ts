@@ -65,7 +65,10 @@ export function listReports(p: WorkspacePaths): ReportList {
   const reports: ReportSummary[] = [];
   const invalid: { name: string; reason: string }[] = [];
   for (const name of readdirSync(dir).sort()) {
-    if (!name.endsWith('.json')) continue;
+    // 跳过 `.` 开头的条目：`.DS_Store` 与 macOS 的 AppleDouble `._*.json`
+    // 都带 `.json` 后缀却不是报告。不跳过的话它们会被列成"不像一份评测报告"
+    // 的脏条目，出现在看板的无效清单里。理由同 `rsi/cycles.ts` 的同名判断。
+    if (name.startsWith('.') || !name.endsWith('.json')) continue;
     const full = join(dir, name);
     try {
       const st = statSync(full);
@@ -96,14 +99,19 @@ function summarize(
   if (raw === null) return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.total !== 'number' || !Array.isArray(o.cases)) return null;
+  const total = o.total;
+  const passed = typeof o.passed === 'number' ? o.passed : 0;
   return {
     name,
     mtime,
     sizeBytes,
     schemaVersion: reportSchemaVersion(o),
-    total: o.total,
-    passed: typeof o.passed === 'number' ? o.passed : 0,
-    passRate: typeof o.passRate === 'number' ? o.passRate : 0,
+    total,
+    passed,
+    // 报告没写 `passRate` 时**按分数算**，不默认 0。`eval --save` 每份都会写它，
+    // 但手写的/早期报告可能没有 —— 那时给 0 会让"文件后端说 0%、库后端说 50%"
+    // （库那边由 `normalize.ts` 算分数），同一份数据两个结论
+    passRate: typeof o.passRate === 'number' ? o.passRate : total === 0 ? 0 : passed / total,
     tokens: typeof o.tokens === 'number' ? o.tokens : 0,
     costUsd: typeof o.costUsd === 'number' ? o.costUsd : 0,
     costKnown: o.costKnown === true,

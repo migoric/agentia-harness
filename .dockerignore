@@ -1,0 +1,22 @@
+# 构建上下文里不需要的东西。
+#
+# 重点不是省流量，而是**别让宿主机的数据泄漏进镜像**：
+# `.workspace`（报告、轮次、账本、预算窗口）与 `.env` 只该出现在卷里，一旦被
+# COPY 进镜像层，`docker save` 就能把它整包带走，删除文件也不会让它在历史层消失。
+
+node_modules
+dist
+.git
+.github
+.tmp
+.workspace
+**/.workspace
+.env
+.env.*
+*.log
+*.tgz
+.DS_Store
+docs
+examples
+tests
+scripts

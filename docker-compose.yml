@@ -1,0 +1,80 @@
+# harness 的最小生产形态：一个看板 + 一个 Postgres。
+#
+# 为什么是"两个容器"而不是"看板 + 宿主机上的库"：读数的真相（报告、轮次、账本）
+# 迁进库以后，库就成了**唯一**的数据源，它必须和看板一起被备份、一起被升级、
+# 一起被回滚。把库留在宿主机上，等于把"可回滚"这件事交给运气。
+#
+# 起法：
+#   cp .env.example .env      # 改 POSTGRES_PASSWORD 与 HARNESS_BOARD_KEY
+#   docker compose up -d --build
+#   docker compose logs -f harness
+#
+# 升级：`docker compose up -d --build`（entrypoint 会先跑 `db migrate`）。
+# 回滚：把镜像换成上一个 digest 再 `up -d` —— schema 迁移是**只增不改**的，
+# 新版本建的表旧版本不认识但也不会被它破坏。
+
+name: agentia-harness
+
+services:
+  db:
+    # 大版本钉住：PG 的 data 目录不跨大版本兼容，`latest` 会让人在某次重启后
+    # 遇到"库还在，但起不来"。要升级就显式改这一行并读一遍 release notes。
+    #
+    # 为什么是 18 且卷挂在 /var/lib/postgresql（不是 .../data）：从 18 起官方镜像
+    # 把数据放进**大版本子目录**（/var/lib/postgresql/18/docker），挂载点因此上移一层。
+    # 仍按老写法挂 .../data 时容器会拒绝启动，日志是
+    # 「there appears to be PostgreSQL data in: /var/lib/postgresql/data — usually the
+    # result of upgrading the Docker image without upgrading the database」。
+    # 这是真机部署（NAS）踩出来的，别改回去。从 16 升上来的库必须先 pg_upgrade。
+    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-harness}
+      POSTGRES_USER: ${POSTGRES_USER:-harness}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
+      # 看板只按 workspace 键过滤，不做聚合大查询；关掉不需要的统计噪声
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      # 18+ 的上移挂载点，理由见上面 image 那段的注释
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-harness} -d ${POSTGRES_DB:-harness}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # 刻意不映射端口：库只在 compose 网络里可见。要连进去排查请用
+    # `docker compose exec db psql -U harness`，别把 5432 开到宿主机。
+
+  harness:
+    image: ${HARNESS_IMAGE:-agentia-harness:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # 连接串里有口令 ⇒ 只从环境进来，绝不写进 harness.config.json（那是要提交的文件）
+      DATABASE_URL: postgres://${POSTGRES_USER:-harness}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:-harness}
+      # 对外监听必须带鉴权：`serve --host 0.0.0.0` 在没配 key 时拒绝非回环请求，
+      # 这里把变量名和值一起给上，避免"起来了但一律 401"的半天排查
+      HARNESS_BOARD_KEY: ${HARNESS_BOARD_KEY:?请在 .env 里设置 HARNESS_BOARD_KEY}
+      HARNESS_WORKSPACE: /workspace
+      HARNESS_PORT: '8790'
+      HARNESS_SYNC: ${HARNESS_SYNC:-1}
+    volumes:
+      # 资产与产物：agents / skills / evals 是可写的（rsi 会改它们），
+      # .workspace 里的报告是回填的来源。库是读数的真相，但盘上的原件不被删除。
+      - ${HARNESS_WORKSPACE_DIR:-./workspace}:/workspace
+    ports:
+      - '${HARNESS_PUBLISH_PORT:-8790}:8790'
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+volumes:
+  pgdata:

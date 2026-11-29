@@ -258,10 +258,14 @@ export function status(ctx: CliContext): number {
     say(`${when}  ${e.status.padEnd(8)}  ${e.proposalId}  ${e.target}`);
     say(`            ${e.reason}`);
     if (e.manifest !== undefined) {
-      say(`            假设：${e.manifest.hypothesis}`);
-      say(`            预测：${e.manifest.prediction}`);
-      say(`            风险：${e.manifest.risk}`);
-      say(`            证据：${e.manifest.evidence.join(', ') || '无'}`);
+      // `ChangeManifest` 的四个字段在类型上都是必填，但**盘上不保证**：手写的账本行、
+      // 早期写侧只记了 prediction 的记录都会进来。一行缺字段不该让整条命令崩掉——
+      // status 的价值是"把 20 条记录一次摆出来"，为第 3 条抛异常等于什么都不告诉你。
+      const m = e.manifest;
+      say(`            假设：${m.hypothesis ?? '（未记）'}`);
+      say(`            预测：${m.prediction ?? '（未记）'}`);
+      say(`            风险：${m.risk ?? '（未记）'}`);
+      say(`            证据：${(m.evidence ?? []).join(', ') || '无'}`);
     }
   }
   return 0;

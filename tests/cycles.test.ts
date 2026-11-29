@@ -120,6 +120,19 @@ describe('cycles 读取：版本与时间', () => {
     assert.equal(record?.timeMs, Date.parse('2026-03-04T05:06:07.008Z'));
   });
 
+  it('`.` 开头的条目不算轮次（AppleDouble `._*.json` 是二进制元数据）', () => {
+    // 起因是容器部署：工作区打成 tar 上岛时，macOS 的 `._<名字>.json` 跟着进去，
+    // 「坏记录拒绝跳过」于是让回填整体失败、容器无限重启。
+    const config = project();
+    put(config, '2026-03-04T05-06-07-008Z.json', base());
+    writeFileSync(join(cyclesDir(config), '._2026-03-04T05-06-07-008Z.json'), '\x00\x05\x16\x07');
+    writeFileSync(join(cyclesDir(config), '.DS_Store'), '\x00\x00\x00\x01Bud1');
+
+    const records = readCycles(config);
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.cycleId, '2026-01-01T00-00-00-000Z');
+  });
+
   it('新记录 ⇒ schemaVersion 是写入值，时刻优先取 at 字段', () => {
     const config = project();
     put(

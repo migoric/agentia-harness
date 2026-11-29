@@ -1,0 +1,200 @@
+# 部署：容器 + Postgres
+
+状态：**已实现**（0.5.1）。`src/store/*` 是读数层，`harness db` 是它的运维入口，
+根目录的 `Dockerfile` / `docker-compose.yml` 是参考部署。
+
+## 一、拓扑
+
+```
+            ┌──────────────────────────────────────────┐
+  浏览器 ───▶│ harness（node:22-alpine，非 root）        │
+  Bearer key│   GET  /            静态壳（免鉴权）      │
+            │   GET  /api/*       读数（需 Bearer）     │
+            │   POST /v1/run      跑一次任务（需 Bearer）│
+            └───────────────┬──────────────────────────┘
+                            │ 连接池（读）/ 单连接（写）
+                    ┌───────▼────────┐
+                    │ postgres:16    │  ← 读数的唯一真相
+                    │ volume pgdata  │
+                    └────────────────┘
+        ┌─────────────────────────────┐
+        │ 卷：/workspace（运营者提供）  │  agents / skills / evals
+        │  .workspace/ 是回填的来源     │  harness.config.json
+        └─────────────────────────────┘
+```
+
+三条边界，别混：
+
+| 东西 | 在哪 | 谁写 | 丢失后果 |
+|---|---|---|---|
+| **资产** `agents/ skills/ evals/` | 卷 | 人、`rsi` | 要重写；所以挂卷并进 git |
+| **读数** report / cycle / journal / spend | 库 | harness | 看板空；所以备份 `pgdata` |
+| **原件** `.workspace/*.json` | 卷 | harness | 只是少了重放来源，库仍在 |
+
+资产刻意**不进库**：它们是 `git diff`、PR 评审、`rsi revert` 的对象，进库就没这些了。
+读数刻意**只进库**：机器写、机器读、要按维度查、要事务。
+
+## 二、第一次部署
+
+```bash
+cp .env.example .env
+# 至少要改两个：POSTGRES_PASSWORD、HARNESS_BOARD_KEY
+docker compose up -d --build
+docker compose logs -f harness
+```
+
+harness 容器的启动顺序写在 `docker/entrypoint.sh` 里，是契约：
+
+1. **等库**——用幂等的 `db migrate` 当探针重试（用 `db status` 当探针会永远等下去，
+   因为首次启动时 `harness_migration` 表还不存在）；
+2. **迁移**——`db migrate`，只改结构；
+3. **回填**——工作区里真有 `reports/` 或 `rsi/` 时跑 `db sync`（幂等），`HARNESS_SYNC=0` 可关；
+4. **`serve --host 0.0.0.0`**。
+
+任何一步失败都退出，交给 `restart: unless-stopped` 重试。**没有**"连不上库就退回文件"
+的降级——那会端出一块看起来正常、其实空着的看板（理由见 `src/store/index.ts`）。
+
+## 三、工作区要准备什么
+
+容器不附带资产。最小的 `harness.config.json`：
+
+```json
+{
+  "appName": "my-agent",
+  "server": { "apiKeyEnv": "HARNESS_BOARD_KEY" },
+  "store": { "urlEnv": "DATABASE_URL", "workspace": "my-agent" }
+}
+```
+
+- `server.apiKeyEnv` **必须**有：`serve --host 0.0.0.0` 在没配 key 时会拒绝所有非回环
+  请求（安全默认），表现为"页面能开、接口一律 401"。
+- `store.urlEnv` 存的是**变量名**不是连接串：连接串里有口令，而配置文件要提交进仓库。
+- `store.workspace` 是一个 PG 装多个项目时的隔离键；缺省由 `appName` 推导。
+
+## 四、数据从哪来
+
+两条路，都幂等：
+
+```bash
+docker compose exec harness node /app/dist/cli.js db sync  --root /workspace   # 盘 → 库
+docker compose exec harness node /app/dist/cli.js db status --root /workspace  # 看一眼
+```
+
+生产上更常见的是：`rsi` / `eval --save` 写文件 → 定时 `db sync`（cron 或 sidecar）。
+看板自己**从不写库**——它是只读的，库里没数据就是没数据，不会替你造。
+
+## 五、日常运维
+
+| 动作 | 命令 | 备注 |
+|---|---|---|
+| 看状态 | `docker compose exec harness node /app/dist/cli.js db status` | 不迁移、不写；出故障时先跑它 |
+| 升级 | `docker compose up -d --build` | 迁移在 entrypoint 里，先于 serve |
+| 回滚 | 把 `image:` 换成上一个 digest，`docker compose up -d` | 迁移只增不改，旧版本不认识新表但不会破坏它 |
+| 裁剪 | `... db prune --before 2026-10-01T00:00:00Z` | 不加 `--yes` 只预览。这是唯一会丢审计证据的动作 |
+| 备份 | `docker compose exec db pg_dump -U harness harness \| gzip > h-$(date +%F).sql.gz` | `pgdata` 卷直接拷也行，但 `pg_dump` 能跨大版本恢复 |
+| 恢复 | `gunzip -c h-2026-11-29.sql.gz \| docker compose exec -T db psql -U harness harness` | 先 `compose down` 停 harness，避免半截数据被读到 |
+
+数据库端口**刻意不映射**到宿主：库只在 compose 网络里可见。要连进去排查用
+`docker compose exec db psql -U harness`。
+
+## 六、安全
+
+这三条是这套部署的安全边界，改之前先想清楚：
+
+1. **鉴权**：`/api/*` 与 `/v1/run` 都要 Bearer。key 只存 `sessionStorage`，不落 cookie。
+2. **明文 HTTP**：镜像里没有 TLS。对外暴露必须套一层（Tailscale、cloudflared + Access、
+   或反代 + 证书），不要直接把 8790 映射到公网。
+3. **读接口里有敏感内容**：失败用例原文、提案 before/after 正文、工作区绝对路径。
+   `/v1/run` 还能替调用方烧模型额度。
+
+单机试用可以完全不碰库：不设 `DATABASE_URL` 时 `serve` 用文件后端，
+`harness serve --port 8790` 就够了（默认只监听 `127.0.0.1`）。
+
+## 七、在 NAS 上部署（绿联，无 SSH）
+
+NAS 的 Docker 套件能力是**残缺**的，这决定了部署形态。实测（2026-11-29）：
+
+| 能力 | NAS 上有没有 |
+|---|---|
+| `compose up` | 有 |
+| `compose up --build` | **没有**（`unc docker compose up` 无此参数） |
+| `docker load` / 导入本地镜像 | **没有** |
+| 目录上传 | **没有**（`unc file upload` 只收单文件） |
+| 解压命令 | **没有** |
+
+所以「Dockerfile + 源码包」那条路在这台机器上会**静默失败**：项目建出来了、
+`container_count=0`、`compose logs` 一片空白 —— 因为 compose 不带 build，而镜像不存在。
+`up` 的响应体本来就是空的（成功与否只看 gRPC 状态），于是"看不出错"。
+
+改走**运行时解包**：镜像用官方 `node:22-alpine`（NAS 上已有），代码和依赖打进
+`app.tar.gz`、工作区打进 `workspace.tar.gz`，容器首启解到宿主的 `./app` / `./workspace` 卷。
+compose 见 `deploy/nas/docker-compose.yaml`，与根上的那份是同一套环境变量语义。
+
+### 打包
+
+```bash
+# 1) 代码：dist + 生产依赖 + entrypoint（依赖要纯 JS，见下面第 3 条）
+npm run build
+mkdir -p /tmp/rt && cp -R dist package.json /tmp/rt/ && mkdir -p /tmp/rt/docker
+cp docker/entrypoint.sh /tmp/rt/docker/
+cd /tmp/rt && npm ci --omit=dev && npm install --no-save pg@8.23.1
+tar -czf app.tar.gz --exclude='._*' --exclude='.DS_Store' dist node_modules package.json docker
+
+# 2) 工作区：资产 + 已有读数（要带 .workspace 才有可能回填出历史）
+tar -czf workspace.tar.gz --exclude='._*' --exclude='.DS_Store' \
+  agents skills evals harness.config.json harness.lock.json .workspace
+```
+
+### 上传与创建
+
+```bash
+unc file mkdir /volume1/docker/agentia-harness-nas            # 父目录要先建，mkdir 不建父
+unc file mkdir /volume1/docker/agentia-harness-nas/app /volume1/docker/agentia-harness-nas/workspace
+unc file upload app.tar.gz         /volume1/docker/agentia-harness-nas/ --on-conflict replace --yes
+unc file upload workspace.tar.gz   /volume1/docker/agentia-harness-nas/ --on-conflict replace --yes
+unc file upload deploy/nas/.env    /volume1/docker/agentia-harness-nas/.env --on-conflict replace --yes
+unc docker compose up --name agentia-harness-nas --path /volume1/docker/agentia-harness-nas \
+  --from-file deploy/nas/docker-compose.yaml --run --yes
+```
+
+`up` 只回执"已受理"，用 `unc docker compose ls` 轮询到 `RUNNING`，再看日志。
+`CREATING` 期间会停在 `containers=0`，这时不要重复提交。
+
+### 六个坑（全部是实测，不是推测）
+
+1. **`postgres:18` 的数据卷必须挂 `/var/lib/postgresql`，不是 `.../data`。** 18 起官方
+   镜像把数据放进大版本子目录，按老写法挂 `.../data` 会直接拒绝启动，日志是
+   "there appears to be PostgreSQL data in /var/lib/postgresql/data"。
+2. **`HARNESS_BOARD_KEY` 单独配不生效。** 工作区的 `harness.config.json` 里必须有
+   `"server": { "apiKeyEnv": "HARNESS_BOARD_KEY" }`（配置存名字、`.env` 存值）。
+   只配 `.env` 的表现是：启动日志写"鉴权：无鉴权（只接受回环地址）"，所有非回环请求 401。
+3. **打进包的依赖必须是纯 JS。** 本机是 arm64、NAS 是 x86_64，`node_modules` 能直接搬
+   的前提是没有原生模块。当前依赖里只有 `fsevents`（macOS 专用）带 `.node`，排除掉即可；
+   将来引入带原生模块的依赖，这条路就断了，必须回到镜像构建。
+4. **tar 必须排除 `._*` 和 `.DS_Store`。** macOS 的 AppleDouble `._x.json` 是二进制元数据
+   却带 `.json` 后缀，跟着进包后会让「坏记录拒绝跳过」的策略整体失败、容器无限重启
+   （`src/rsi/cycles.ts` 已改成跳过 `.` 开头的条目，包这边也要排）。
+5. **改 compose 必须 `delete` 再 `up`**（同名项目 2054 拒绝重建；`restart` 不会重读 YAML）。
+   删项目不删卷，`pgdata` 里的库和 `ENABLE` 过的数据会留下。
+6. **重部署要能换代码，判据不能只看"文件在不在"。** 首版只判 `dist/cli.js` 存在，
+   上传新包后重启仍在跑旧代码。现在用 `/app/.bundle-stamp` 与 `app.tar.gz` 比 mtime，
+   并且显式带上 `! -f .bundle-stamp`（`-nt` 在戳不存在时的语义各家不同）。
+   工作区相反：只在 `harness.config.json` 不存在时灌，绝不用包覆盖运营者的产物。
+
+### 验证
+
+```bash
+curl -s http://<nas-ip>:8790/health
+# {"ok":true,...,"auth":"key","store":{"backend":"postgres"}}   ← backend 必须是 postgres
+curl -s -H "Authorization: Bearer $HARNESS_BOARD_KEY" http://<nas-ip>:8790/api/overview
+# workspace.backend=postgres；counts 里的 reports/cycles 应从库里读出来
+```
+
+`/health` 刻意不查库（库抖一下不该把能跑的容器重启掉），所以"库是真的在用"这条
+要看 `/api/overview` 里的 `workspace.backend` 与 `lastRun.source`。
+
+### 回滚
+
+把 `app.tar.gz` 换成上一个版本再 `up` 即可 —— 判据是 mtime，重启就会重新解包。
+库不用动：schema 只增不改，旧版本代码认不出新表但也不破坏它。
+

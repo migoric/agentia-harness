@@ -4,6 +4,7 @@ import { loadEnvFile } from '@migor/agentia';
 import { assertKnownFlags, parseArgs, strFlag } from './cli/args.js';
 import { lockCommand } from './cli/commands/assets.js';
 import { balanceCommand } from './cli/commands/balance.js';
+import { dbCommand } from './cli/commands/db.js';
 import { evidenceCommand } from './cli/commands/evidence.js';
 import { harvestCommand } from './cli/commands/harvest.js';
 import { historyCommand } from './cli/commands/history.js';
@@ -84,6 +85,11 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --max-rounds <n>      最多跑几轮
     --until <时间>        到这个时刻就停（ISO 或 2026-11-29T08:00）
     --timeout/--concurrency/--retries/--repeat   见 eval 节
+  db                      读数库（Postgres）：状态 / 迁移 / 回填 / 裁剪
+    db status             连库看一眼：schema 版本、读数条数、占用、预算窗口
+    db migrate            只改结构（幂等，容器 entrypoint 会调它）
+    db sync               把 .workspace 里的报告/轮次/账本回填进库（幂等）
+    db prune --before <t> 删掉 <t> 之前的读数；不带 --yes 只预览
   rsi doctor              开跑前体检：锁/中间态/journal/轮次/留出集/预算（有阻塞项退出码 1）
   rsi revert [id]         回滚最近一次采纳（给 id 可防期间插入新采纳）
   rsi status              看采纳历史
@@ -167,6 +173,7 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
   ],
   patch: ['yes', 'verify', 'eval', 'timeout', 'revert'],
   serve: ['port', 'host', 'timeout'],
+  db: ['before', 'yes'],
 };
 
 async function main(): Promise<number> {
@@ -243,6 +250,8 @@ async function main(): Promise<number> {
       return patchCommand(ctx, args._[0]);
     case 'serve':
       return serveCommand(ctx);
+    case 'db':
+      return dbCommand(ctx, args._[0]);
     default:
       warn(`未知命令: ${cmd}\n\n${HELP}`);
       return 2;
