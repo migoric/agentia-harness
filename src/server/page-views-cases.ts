@@ -1,0 +1,132 @@
+/**
+ * 报告详情里的「逐条用例」表。
+ *
+ * 拆成独立文件只为满足 400 行守卫（`page-views.ts` 已到上限）。它和 `page-views2`、
+ * `page-views3` 一样，最终被拼进同一段内联脚本，共享同一个闭包。
+ *
+ * 这一页真正的阅读面是**展开后的那一段**：任务原文、模型输出、失败断言、stopReason
+ * 与 trace 叠在一起。原先这些都直接铺在表格行里，于是出现两个问题 ——
+ *
+ * 1. 详情与数据行同色同基线，读不出「这是上面那条用例的正文」；
+ * 2. 详情的左边界比 taskbox 里的文字还靠左 9px，一段文字里出现两条左对齐线，
+ *    最下面那行 trace 看起来像掉在表格外面。
+ *
+ * 所以详情收进一个带竖线的容器：竖线从用例名下方起始，所有内容统一缩进到竖线右侧。
+ * 行首的三角是 CSS 画的，不依赖字体里有没有 ▸。
+ */
+export const BOARD_VIEWS_CASES = `
+  function casesPanel(cases) {
+    var p = panel('逐条用例', cases.length + ' 条');
+    p.body.className = 'body flush';
+
+    var bar = el('div', 'case-bar');
+    var onlyBad = el('button', 'chip', '只看失败');
+    onlyBad.setAttribute('aria-pressed', 'false');
+    bar.appendChild(onlyBad);
+    bar.appendChild(el('div', 'grow'));
+    bar.appendChild(el('span', 'hint', '点一行展开任务原文与失败断言'));
+    p.body.appendChild(bar);
+
+    var t = el('table', 'tbl');
+    var thead = el('thead');
+    var hr = el('tr');
+    [['用例', ''], ['结果', ''], ['token', 'num'], ['轮次', 'num'],
+      ['耗时', 'num'], ['路由', '']].forEach(function (h) {
+      hr.appendChild(el('th', h[1], h[0]));
+    });
+    thead.appendChild(hr);
+    t.appendChild(thead);
+    var tb = el('tbody');
+
+    function rowOf(c) {
+      var tr = el('tr', 'click');
+      var c1 = el('td');
+      c1.appendChild(el('span', 'caret'));
+      c1.appendChild(el('span', 'name', c.name));
+      if (c.failures && c.failures.length) {
+        // 通过但带 failures = 重复采样里有样本没过（passed 是过半判定）。
+        // 这两种情况必须长得不一样，否则人会去修一条本来已经过的用例
+        var dot = c.passed
+          ? pill('采样含失败', 'warn')
+          : pill(String(c.failures.length) + ' 处断言未过', 'bad');
+        dot.style.marginLeft = '8px';
+        c1.appendChild(dot);
+      }
+      tr.appendChild(c1);
+      // el() 的第三参是文本，传节点会被 toString 成 [object HTMLSpanElement]
+      var c2 = el('td');
+      c2.appendChild(pill(c.passed ? '通过' : '失败', c.passed ? 'ok' : 'bad'));
+      tr.appendChild(c2);
+      tr.appendChild(el('td', 'num', tok(c.tokens)));
+      tr.appendChild(el('td', 'num', c.iterations));
+      tr.appendChild(el('td', 'num', c.durationMs === undefined ? '—' : (c.durationMs / 1000).toFixed(1) + 's'));
+      tr.appendChild(el('td', 'muted', c.routedTo || '—'));
+
+      var detail = el('tr', 'detail-row');
+      detail.style.display = 'none';
+      var td = el('td', 'detail');
+      td.colSpan = 6;
+      var box = el('div', 'case-detail');
+      if (c.task) box.appendChild(el('div', 'taskbox', c.task));
+      if (c.failures && c.failures.length) {
+        var ul2 = el('ul', 'fail-list');
+        c.failures.forEach(function (f) { ul2.appendChild(el('li', '', f)); });
+        box.appendChild(ul2);
+      }
+      if (c.excerpt) {
+        var ex = el('div', 'taskbox');
+        ex.appendChild(el('div', 'cap', '模型输出（裁剪）'));
+        ex.appendChild(document.createTextNode(c.excerpt));
+        box.appendChild(ex);
+      }
+      var facts = [];
+      if (c.stopReason) facts.push('stopReason ' + c.stopReason);
+      if (c.peakContextTokens !== undefined) facts.push('峰值上下文 ' + tok(c.peakContextTokens));
+      if (c.compactions !== undefined) facts.push('压缩 ' + c.compactions + ' 次');
+      if (c.toolCalls !== undefined) facts.push('工具调用 ' + c.toolCalls);
+      if (c.samples !== undefined) facts.push('采样 ' + (c.passedSamples || 0) + '/' + c.samples);
+      if (facts.length) box.appendChild(el('div', 'meta', facts.join(' · ')));
+      if (c.traceId) {
+        var tid = el('div', 'meta');
+        tid.appendChild(el('span', 'lbl', 'trace'));
+        var code = el('code', 'tid', c.traceId);
+        code.title = '点击复制：harness trace ' + c.traceId;
+        code.style.cursor = 'pointer';
+        code.onclick = function (ev) { ev.stopPropagation(); copy('harness trace ' + c.traceId); };
+        tid.appendChild(code);
+        box.appendChild(tid);
+      }
+      td.appendChild(box);
+      detail.appendChild(td);
+
+      tr.onclick = function () {
+        var open = detail.style.display === 'none';
+        detail.style.display = open ? '' : 'none';
+        tr.className = open ? 'click open' : 'click';
+      };
+      return [tr, detail];
+    }
+
+    cases.forEach(function (c) {
+      var pair = rowOf(c);
+      tb.appendChild(pair[0]);
+      tb.appendChild(pair[1]);
+    });
+    t.appendChild(tb);
+    p.body.appendChild(t);
+    onlyBad.onclick = function () {
+      var on = onlyBad.getAttribute('aria-pressed') !== 'true';
+      onlyBad.setAttribute('aria-pressed', on ? 'true' : 'false');
+      onlyBad.textContent = on ? '显示全部' : '只看失败';
+      Array.prototype.forEach.call(tb.children, function (tr, i) {
+        if (i % 2 === 0) {
+          var c = cases[i / 2];
+          tr.style.display = !on || !c.passed ? '' : 'none';
+          if (tr.style.display === 'none' && tr.nextSibling) tr.nextSibling.style.display = 'none';
+        }
+      });
+    };
+    return p;
+  }
+
+`;

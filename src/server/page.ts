@@ -25,6 +25,7 @@
 import { BOARD_CORE } from './page-core.js';
 import { BOARD_STYLE } from './page-style.js';
 import { BOARD_VIEWS } from './page-views.js';
+import { BOARD_VIEWS_CASES } from './page-views-cases.js';
 import { BOARD_VIEWS_EXTRA } from './page-views2.js';
 import { BOARD_VIEWS_COMPARE } from './page-views3.js';
 
@@ -102,6 +103,7 @@ ${BOARD_STYLE}
   var state = { route: '', parts: [], q: '', filter: '', live: true, at: 0, timer: 0, ticker: 0, cache: {}, keys: '' };
 
 ${BOARD_VIEWS}
+${BOARD_VIEWS_CASES}
 ${BOARD_VIEWS_EXTRA}
 ${BOARD_VIEWS_COMPARE}
 

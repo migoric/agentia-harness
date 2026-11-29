@@ -14,7 +14,10 @@ ${BOARD_WIDGETS}
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
-    if (text !== undefined && text !== null) n.textContent = String(text);
+    /* 传节点就挂上去，传字符串才设文本。少了这一行，el('td', '', pill(...))
+       会得到 [object HTMLSpanElement] —— 而源码看上去完全正确。 */
+    if (text instanceof Node) n.appendChild(text);
+    else if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }

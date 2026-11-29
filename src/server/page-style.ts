@@ -210,6 +210,28 @@ pre.raw{margin:0;background:var(--bg);border:1px solid var(--line);padding:8px 1
 .taskbox{margin-top:6px;padding:7px 9px;border-left:2px solid var(--line2);background:var(--panel2);
   color:var(--muted);font-size:11.5px;white-space:pre-wrap;line-height:1.55}
 
+/* ── 逐条用例 ────────────────────────────────────────────────── */
+/* 展开的详情收进竖线里：原先它和数据行同色同基线，taskbox 的文字比同级 trace 行
+   还靠右 9px —— 一段正文出现两条左对齐线，最下面那行就像掉在表格外面。 */
+.case-bar{display:flex;align-items:center;gap:10px;padding:8px 14px;
+  border-bottom:1px solid var(--line)}
+.case-bar .grow{flex:1}
+.tbl .caret{display:inline-block;width:0;height:0;margin-right:7px;vertical-align:2px;
+  border-left:4px solid var(--dim);border-top:3px solid transparent;
+  border-bottom:3px solid transparent;transition:transform .12s}
+.tbl tr.open .caret{transform:rotate(90deg);border-left-color:var(--accent)}
+.tbl tr.detail-row:hover{background:none}
+.tbl td.detail{padding:0 14px 12px}
+.case-detail{border-left:2px solid var(--line2);padding:1px 0 1px 11px}
+.case-detail .taskbox{border-left:0}
+.case-detail > :first-child{margin-top:0}
+/* 9px 与 taskbox 的 padding-left 对齐 —— 正文与事实行必须共用一条左边界 */
+.case-detail .meta{margin-top:5px;padding-left:9px;font-size:10.5px;color:var(--dim)}
+.case-detail .meta .lbl{display:inline-block;min-width:36px}
+.case-detail .tid{font-size:10px;color:var(--muted);background:var(--panel2);
+  border:1px solid var(--line);padding:0 4px;border-radius:2px}
+.case-detail .cap{color:var(--dim);margin-bottom:3px}
+
 /* ── 覆盖层 ──────────────────────────────────────────────────── */
 .palette{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;
   align-items:flex-start;justify-content:center;z-index:50;padding-top:10vh}
