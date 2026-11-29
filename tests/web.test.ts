@@ -288,6 +288,10 @@ describe('只读面', () => {
       assert.match(html, /只读看板/);
       // 零外链：内网部署时 CDN 要么拖慢首屏，要么断网整页空白
       assert.ok(!/(src|href)="https?:/.test(html), '看板不许引用外部资源');
+      // 整页 CSS/JS 都内联，一旦被缓存，重部署后仍会有人看到上一版界面
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      // 新代码标记：没这一枚，现场就无法区分「部署没生效」和「浏览器还拿着旧页面」
+      assert.match(html, /id="boot"[^>]*>启动 \d{2}:\d{2}Z</);
     });
   });
 

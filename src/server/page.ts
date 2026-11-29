@@ -28,6 +28,16 @@ import { BOARD_VIEWS } from './page-views.js';
 import { BOARD_VIEWS_EXTRA } from './page-views2.js';
 import { BOARD_VIEWS_COMPARE } from './page-views3.js';
 
+/**
+ * 本进程的启动时刻（UTC），写进侧栏当**新代码标记**。
+ *
+ * 取的是模块求值时间，即 `serve` 起来的时刻 —— 重部署后容器重启，这个值必然变。
+ * 现场反馈「部署完刷新还是老界面」时，先看这枚标记在不在：不在 = 拿到的还是旧
+ * 页面（缓存或连错了实例），在 = 页面已经是这一版的代码。靠肉眼比对版式判断
+ * 「是不是新的」太不可靠，一次改版改的就是版式本身。
+ */
+const BOOT_AT = new Date().toISOString().slice(11, 16) + 'Z';
+
 export const BOARD_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -58,6 +68,7 @@ ${BOARD_STYLE}
       <div class="badge"><span class="dot" id="livedot"></span><span id="livetext">正在载入…</span></div>
       <div class="badge"><span id="backend">backend …</span></div>
       <div class="badge" title="写工作区（evals / assets / journal）只在 CLI 与 rsi --watch 里">只读看板</div>
+      <div class="badge" id="boot" title="服务进程启动时刻（UTC）。看不到这一枚 = 你拿到的是旧页面">启动 ${BOOT_AT}</div>
       <button class="ghost" id="theme">切换亮/暗</button>
     </div>
   </aside>

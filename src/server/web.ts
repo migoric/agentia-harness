@@ -375,6 +375,10 @@ function sendHtml(res: ServerResponse, status: number, html: string, head: boole
   res.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
     'content-length': Buffer.byteLength(html),
+    /* 整页 CSS/JS 都内联在这个响应里，缓存住就等于把界面钉死在旧版本上。
+       没有 ETag / Last-Modified 时浏览器会自己决定要不要复用，实测重部署后
+       仍有人看到上一版界面 —— 直接禁掉，让每次刷新都取当前进程的页面。 */
+    'cache-control': 'no-store',
   });
   if (head) res.end();
   else res.end(html);
