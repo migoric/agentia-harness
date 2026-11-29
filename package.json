@@ -36,7 +36,7 @@
     "bump": "node scripts/version.mjs --bump"
   },
   "dependencies": {
-    "@migor/agentia": "^0.10.17"
+    "@migor/agentia": "^0.11.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",
