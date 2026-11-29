@@ -135,9 +135,27 @@ compose 见 `deploy/nas/docker-compose.yaml`，与根上的那份是同一套环
 ```bash
 # 1) 代码：dist + 生产依赖 + entrypoint（依赖要纯 JS，见下面第 3 条）
 npm run build
-mkdir -p /tmp/rt && cp -R dist package.json /tmp/rt/ && mkdir -p /tmp/rt/docker
-cp docker/entrypoint.sh /tmp/rt/docker/
-cd /tmp/rt && npm ci --omit=dev && npm install --no-save pg@8.23.1
+rm -rf /tmp/rt && mkdir -p /tmp/rt/docker
+cp -R dist package.json /tmp/rt/ && cp docker/entrypoint.sh /tmp/rt/docker/
+cd /tmp/rt
+
+# pg 在仓库里同时是 devDependency 和 optional peerDependency，于是两条路都不通：
+#   `npm ci --omit=dev`            → 它当 dev 依赖被略过，容器里 import 直接炸；
+#   `npm install pg`（不带 omit）  → 把整份 devDependencies 拉回来（233MB，还带
+#                                    esbuild 的 arm64 二进制，违背第 3 条）。
+# 所以在**副本**里把 pg 提到 dependencies、从 dev/peer 里删掉，再一次装干净。
+node -e '
+const fs = require("fs");
+const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+p.dependencies = { ...(p.dependencies || {}), pg: "^8.23.1" };
+delete p.devDependencies?.pg;
+delete p.peerDependencies?.pg;
+delete p.peerDependenciesMeta?.pg;
+fs.writeFileSync("package.json", JSON.stringify(p, null, 2));
+'
+npm install --omit=dev
+# 判据：包应该在 2~3MB、且**一个 .node 都没有**（有就是踩了第 3 条）
+find node_modules -name '*.node' | head
 tar -czf app.tar.gz --exclude='._*' --exclude='.DS_Store' dist node_modules package.json docker
 
 # 2) 工作区：资产 + 已有读数（要带 .workspace 才有可能回填出历史）
@@ -188,10 +206,14 @@ curl -s http://<nas-ip>:8790/health
 # {"ok":true,...,"auth":"key","store":{"backend":"postgres"}}   ← backend 必须是 postgres
 curl -s -H "Authorization: Bearer $HARNESS_BOARD_KEY" http://<nas-ip>:8790/api/overview
 # workspace.backend=postgres；counts 里的 reports/cycles 应从库里读出来
+
+# 换了版本就看这条：/health 不带版本号，别拿「容器起来了」当「跑的是新代码」
+unc file cat /volume1/docker/agentia-harness-nas/app/package.json   # 返回 base64，解出来看 version
 ```
 
 `/health` 刻意不查库（库抖一下不该把能跑的容器重启掉），所以"库是真的在用"这条
-要看 `/api/overview` 里的 `workspace.backend` 与 `lastRun.source`。
+要看 `/api/overview` 里的 `workspace.backend` 与 `lastRun.source`。它同样不报版本 ——
+所以重部署后必须去读 `/app/package.json`，否则 0.5.1 与 0.6.1 的 `/health` 长得一模一样。
 
 ### 回滚
 
