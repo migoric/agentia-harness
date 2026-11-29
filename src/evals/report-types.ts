@@ -24,6 +24,23 @@ export interface AssetHit {
 }
 
 /**
+ * 判官的校准事实 —— 「这一轮里，判官凭什么被允许参与判定」。
+ *
+ * 必须随报告落盘：`judge` 失败的用例会让通过率掉下来，而读者无法从别处判断
+ * 「那是判官看错了」还是「agent 真的退步了」。带上样本数与一致率，这个判断才有依据。
+ */
+export interface JudgeCalibrationInfo {
+  /** 判官用的模型（可能与被测模型不同） */
+  readonly model: string;
+  /** 校准样本条数 */
+  readonly entries: number;
+  /** 与人工标签的一致率（0~1） */
+  readonly agreement: number;
+  /** 参与校准的清单（相对 `evals/` 的路径，排序去重） */
+  readonly rubrics: readonly string[];
+}
+
+/**
  * 跑分的环境事实 —— 两份报告「能不能比」全靠这几个字段。
  *
  * 为什么必须有：报告的用途是「改完再跑一次，看有没有变好」，而**可比**是个需要
@@ -43,6 +60,8 @@ export interface ReportEnv {
   readonly finishedAt?: string | undefined;
   /** 用例集指纹（见 `caseSetFingerprint`） */
   readonly caseFingerprint?: string | undefined;
+  /** 判官校准事实（只有 `judge_gate` 用例存在时才有） */
+  readonly judgeCalibration?: JudgeCalibrationInfo | undefined;
 }
 
 /**
@@ -179,4 +198,11 @@ export interface EvalReport {
    * —— 没有标签就没有分片，这里刻意不写空数组，免得读的人以为「分了组但都是空的」。
    */
   readonly slices?: readonly SliceResult[] | undefined;
+  /**
+   * 判官的校准事实（缺席 = 这一轮没有判官参与判定）。
+   *
+   * 与逐条 `CaseResult.judge` 分开：那条回答「这条说了什么」，这条回答「判官的结论
+   * 凭什么可信」。把校准塞进每条用例会让同一份事实重复几十遍，而它本来是一轮一个。
+   */
+  readonly judgeCalibration?: JudgeCalibrationInfo | undefined;
 }

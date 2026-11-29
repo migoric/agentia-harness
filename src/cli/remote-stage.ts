@@ -107,6 +107,9 @@ export async function maybeRemoteStage(
     // 服务只报「调了哪些 capability」，技能与 MCP 工具在 span 上同形：
     // 拿本地资产名单分栏，远程归因才能落到具体的技能文件上
     skillNames: new Set(localAssets.skills.map((s) => s.name)),
+    // `--remote-world`：声明对方会带回世界快照。不给时带 expect_effects 的用例
+    // 会被预检拒绝 —— 那比跑成一片红好，因为病因在配置而不是提示词
+    ...(boolFlag(ctx.flags, 'remote-world') ? { world: true } : {}),
   });
 
   return {

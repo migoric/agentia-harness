@@ -39,12 +39,30 @@ export interface StubSchema {
   [key: string]: unknown;
 }
 
-export interface StubEffect {
-  /** 要写的点分路径，可含 `{{args.x}}` 插值（如 `orders.{{args.orderId}}.status`） */
-  readonly set: string;
-  /** 写入值，可含 `{{args.x}}` 与 `{{world.path}}` 插值 */
-  readonly to: string;
-}
+/**
+ * 一条副作用。两种，语义完全不同：
+ *
+ * - `set`：写世界（`orders.42.status=refunded`）—— 状态变化；
+ * - `advance`：推进虚拟时钟（`3d`）—— 时间流逝。
+ *
+ * 为什么时间要单独一条而不是 `set clock.now=...`：算「三天后」需要读当前时刻再格式化，
+ * 而副作用模板只做字符串插值。让桩写死一个绝对时间，用例就没法从别的起点算起了。
+ */
+export type StubEffect =
+  | {
+      readonly kind: 'set';
+      /** 要写的点分路径，可含 `{{args.x}}` 插值（如 `orders.{{args.orderId}}.status`） */
+      readonly set: string;
+      /** 写入值，可含 `{{args.x}}` 与 `{{world.path}}` 插值 */
+      readonly to: string;
+    }
+  | {
+      readonly kind: 'advance';
+      /** 推进的毫秒数（负数 = 往回退，用来构造「T-1」这类前置时间） */
+      readonly ms: number;
+      /** 原始写法（`3d`），进错误信息与指纹 —— `259200000` 在报告里读不出意图 */
+      readonly raw: string;
+    };
 
 export interface ToolStubAsset {
   readonly name: string;
@@ -55,6 +73,17 @@ export interface ToolStubAsset {
   /** 返回值模板，可含 `{{args.x}}` 与 `{{world.path}}` 插值 */
   readonly returns: string;
   readonly effects: readonly StubEffect[];
+  /**
+   * 这个桩「慢」多久（毫秒，缺省 0）。
+   *
+   * 存在的理由：`expect_max_duration_ms` 判 SLA，但如果没有一个真会慢的工具，那条断言
+   * 永远只有「快」和「更慢一点」两种读数，超时路径（模型会不会重试、会不会胡编一个
+   * 「处理中」）根本没被测到过。
+   *
+   * 上限 5 秒（加载期拦）：桩是模拟器，不是压测工具。真需要更长的等待，用 `advance`
+   * 推进虚拟时钟 —— 那个不烧真实时间。
+   */
+  readonly latencyMs: number;
   /**
    * 行为指纹（name / description / schema / returns / effects）—— **不含路径**。
    *
@@ -73,7 +102,11 @@ const STUB_KEYS: readonly string[] = [
   'required',
   'returns',
   'effects',
+  'latency_ms',
 ];
+
+/** 慢工具的上限：桩是模拟器，不是压测工具（更长的等待用 advance 推进虚拟时钟） */
+const MAX_LATENCY_MS = 5_000;
 
 /**
  * 扫 `tools/` 目录。
@@ -143,13 +176,17 @@ function parseStub(path: string): ToolStubAsset {
   }
   const inputSchema = schemaOf(o.input, o.required, path);
   const effects = effectsOf(o.effects, path);
+  const latencyMs = latencyOf(o.latency_ms, path);
   return {
     name,
     description,
     inputSchema,
     returns,
     effects,
-    fingerprint: fingerprint(JSON.stringify({ name, description, inputSchema, returns, effects })),
+    latencyMs,
+    fingerprint: fingerprint(
+      JSON.stringify({ name, description, inputSchema, returns, effects, latencyMs }),
+    ),
     path,
   };
 }
@@ -228,6 +265,12 @@ function requiredOf(required: unknown, path: string, keys: readonly string[]): s
   return list;
 }
 
+/**
+ * 一条副作用：**要么写世界，要么推进时钟**。
+ *
+ * 两种混写在一条里没有意义（先写还是先推？），所以直接拒绝 —— 让人把两条按真实顺序
+ * 写开，而不是让我们替他猜一个顺序。
+ */
 function effectsOf(raw: unknown, path: string): StubEffect[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -238,65 +281,90 @@ function effectsOf(raw: unknown, path: string): StubEffect[] {
       throw new HarnessError('asset.invalid', `${path}: effects[${i}] 必须是对象`);
     }
     const o = item as Record<string, unknown>;
+    const extra = Object.keys(o).filter((k) => k !== 'set' && k !== 'to' && k !== 'advance');
+    if (extra.length > 0) {
+      throw new HarnessError(
+        'asset.invalid',
+        `${path}: effects[${i}] 有不认识的字段 "${extra.join(', ')}"（只认 set / to / advance）`,
+      );
+    }
+    if (o.advance !== undefined) {
+      if (o.set !== undefined || o.to !== undefined) {
+        throw new HarnessError(
+          'asset.invalid',
+          `${path}: effects[${i}] 同时写了 advance 与 set/to —— 一条要么推进时钟、要么写世界，` +
+            '请拆成两条（顺序就是你期望的执行顺序）',
+        );
+      }
+      const raw2 = text(o.advance, `${path}: effects[${i}].advance`) as string;
+      return {
+        kind: 'advance',
+        ms: parseDurationMs(raw2, `${path}: effects[${i}].advance`),
+        raw: raw2,
+      };
+    }
     const set = text(o.set, `${path}: effects[${i}].set`);
     const to = text(o.to, `${path}: effects[${i}].to`);
     if (set === undefined || to === undefined) {
-      throw new HarnessError('asset.invalid', `${path}: effects[${i}] 需要 set 与 to 两个字段`);
+      throw new HarnessError(
+        'asset.invalid',
+        `${path}: effects[${i}] 需要 set 与 to 两个字段（或一个 advance）`,
+      );
     }
-    return { set, to };
+    return { kind: 'set', set, to };
   });
 }
+
+const UNIT_MS: Readonly<Record<string, number>> = {
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
 
 /**
- * 插值求值 —— `{{args.x}}` 取实参、`{{a.b.c}}` 取世界。
+ * `3d` / `36h` / `90m` / `500ms` / `-1h` → 毫秒。
  *
- * **先 args 再 world，两轮**，因为路径里可以嵌参数：
- * `{{orders.{{args.orderId}}.status}}` 第一轮变成 `{{orders.42.status}}`，
- * 第二轮才是一次普通的路径查找。反过来做（先找 world）会把内层 `{{args.` 当成
- * 路径的一部分，永远查不到。
- *
- * 查不到就抛：返回空串会让模型看到「订单状态：」然后自己编一个 —— 而桩本该是
- * 唯一的事实来源。抛出去会变成一次工具失败，模型能从错误里学到「这个单号不存在」，
- * 那反而是正确的交互。
+ * 刻意**不收小数**（`1.5h` 拒绝，请写 `90m`）：浮点乘出来是 `5400000.000000001`
+ * 这种数，落到 ISO 字符串里就带上了毫秒噪声，而断言是逐字符比对的。
  */
-export function interpolate(
-  template: string,
-  args: Readonly<Record<string, unknown>>,
-  world: { get(path: string): unknown },
-  label: string,
-): string {
-  let out = template;
-  // args 可能出现在内层，替换到不再变化为止（上限防死循环：值里本身带 {{ 时）
-  for (let i = 0; i < 5 && out.includes('{{args.'); i++) {
-    const before = out;
-    out = out.replace(/\{\{\s*args\.([A-Za-z0-9_.]+)\s*\}\}/g, (_m, key: string) => {
-      const v = digArg(args, key);
-      if (v === undefined) {
-        throw new Error(`${label}: 模板里的 {{args.${key}}} 在实参里没有`);
-      }
-      return render(v);
-    });
-    if (out === before) break;
+export function parseDurationMs(raw: string, label: string): number {
+  const m = /^(-?\d+)(ms|s|m|h|d|w)$/.exec(raw.trim());
+  if (m === null) {
+    throw new HarnessError(
+      'asset.invalid',
+      `${label}: 读不懂时长 "${raw}" —— 要写成整数 + 单位（ms / s / m / h / d / w），如 3d、36h、90m`,
+    );
   }
-  return out.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_m, path: string) => {
-    const v = world.get(path);
-    if (v === undefined) {
-      throw new Error(`${label}: 模板引用了世界里不存在的 ${path}（先 seed 它，或改桩）`);
-    }
-    return render(v);
-  });
+  const [, num, unit] = m as unknown as [string, string, string];
+  const n = Number(num);
+  const unitMs = UNIT_MS[unit] as number;
+  if (n === 0) {
+    throw new HarnessError(
+      'asset.invalid',
+      `${label}: 时长为 0 没有意义 —— 要么写一个真会推进的量，要么删掉这条 effects`,
+    );
+  }
+  return n * unitMs;
 }
 
-function digArg(args: Readonly<Record<string, unknown>>, key: string): unknown {
-  if (!key.includes('.')) return args[key];
-  let cur: unknown = args;
-  for (const seg of key.split('.')) {
-    if (cur === null || typeof cur !== 'object') return undefined;
-    cur = (cur as Record<string, unknown>)[seg];
+function latencyOf(raw: unknown, path: string): number {
+  if (raw === undefined) return 0;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    throw new HarnessError('asset.invalid', `${path}: latency_ms 必须是非负数（毫秒）`);
   }
-  return cur;
+  if (raw > MAX_LATENCY_MS) {
+    throw new HarnessError(
+      'asset.invalid',
+      `${path}: latency_ms=${raw} 超过 ${MAX_LATENCY_MS}ms —— 桩是模拟器，不是压测工具；` +
+        '要构造「过了三天」请用 effects 里的 advance（它不烧真实时间）',
+    );
+  }
+  return Math.round(raw);
 }
 
-function render(v: unknown): string {
-  return typeof v === 'string' ? v : JSON.stringify(v);
-}
+// 运行期求值搬到了 stub-template.ts（加载期校验 / 运行期插值是两种变化原因）。
+// 保留 re-export：stub-tool.ts 与既有测试一直从本模块取 interpolate。
+export { interpolate } from './stub-template.js';

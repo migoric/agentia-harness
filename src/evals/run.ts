@@ -6,6 +6,7 @@ import { effectiveModel } from '../run/app.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { createRunner } from '../run/runner.js';
 import { harnessVersion } from '../version.js';
+import { ensureJudgeReady, type JudgeSettings } from './judge-gate.js';
 import { loadEvalCases } from './load.js';
 import { summarize } from './report.js';
 import { runSampled } from './sample.js';
@@ -94,6 +95,11 @@ export interface RunSuiteOptions extends SuiteTuning {
   readonly signal?: AbortSignal | undefined;
   /** 只跑这些用例（按名） */
   readonly only?: readonly string[] | undefined;
+  /**
+   * 判官（`--judge`）。给了才会真的去打分；缺席时带 `judge` 的用例只留规则式判定，
+   * 而写了 `judge_gate: true` 的用例会**在开跑前**被拒绝（见 `ensureJudgeReady`）。
+   */
+  readonly judge?: JudgeSettings | undefined;
 }
 
 /**
@@ -142,7 +148,15 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
       opts.keepTraces === true,
     ) as unknown as CaseRunner);
   const runner = make();
-  assertEffectsVerifiable(cases, opts.assets.stubs?.length ?? 0, local);
+  // 副作用能不能验：本地看有没有桩，远程看对方有没有声明会报世界。两者都不是
+  // 「跑了才知道」的事，所以判断放在拿第一个结果之前
+  assertEffectsVerifiable(cases, opts.assets.stubs?.length ?? 0, {
+    local,
+    remoteReportsWorld: opts.runner?.worldCapability === 'reported',
+  });
+  // 判官同理：要它参与判定，校准必须在**跑之前**过 —— 跑完才说「它可能不准」没用，
+  // 那份报告已经被人当成证据读过了
+  const judgeReady = await ensureJudgeReady(cases, opts.config, opts.judge, opts.signal);
   const limit = Math.max(1, opts.concurrency ?? 1);
   const repeat = Math.max(1, opts.repeat ?? 1);
   // 并发粒度是**用例**，不是单次采样：`--concurrency 4 --repeat 3` 同时飞 4 条用例、
@@ -153,8 +167,19 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
   // 装配期就绑定了它），共享一个实例时两条并发的用例会互相 reset 对方的世界 ——
   // 症状是「加 --concurrency 之后通过率莫名其妙掉了一截」，而 trace 里看不出任何异常。
   // 装配是纯内存操作（资产已加载），这个代价可以忽略
+  // 逐条执行的上下文：判官在这里被换成「已备好客户端与校准」的那一份。
+  // `judge` 先从 `opts` 里摘掉再按需放回 —— `RunSuiteOptions.judge` 允许不给 client
+  // （由预检现造），而 `OneShotOptions.judge` 要求一定有；把两个形状混着传，
+  // 类型检查会在别处报一个看不出病因的错
+  const { judge: _judgeSeed, ...caseOpts } = opts;
+  const execOpts = {
+    ...caseOpts,
+    ...(judgeReady === undefined
+      ? {}
+      : { judge: { client: judgeReady.client, model: opts.judge?.model ?? 'unknown' } }),
+  };
   const results = await mapWithConcurrency(cases, limit, (c) =>
-    runSampled(local ? make() : runner, c, opts, repeat),
+    runSampled(local ? make() : runner, c, execOpts, repeat),
   );
   return summarize(
     results,
@@ -172,6 +197,18 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
       harnessVersion: harnessVersion(),
       finishedAt: new Date().toISOString(),
       caseFingerprint: caseSetFingerprint(cases),
+      // 判官的校准事实随报告落盘：没有它，读报告的人无法判断「那条 judge 失败」
+      // 是不是一个可信的结论 —— 而这正是判官这个特性最容易被误读的地方
+      ...(judgeReady?.calibration === undefined
+        ? {}
+        : {
+            judgeCalibration: {
+              model: opts.judge?.model ?? 'unknown',
+              entries: judgeReady.calibration.entries,
+              agreement: judgeReady.calibration.agreement,
+              rubrics: judgeReady.calibration.rubrics,
+            },
+          }),
     },
   );
 }
@@ -180,22 +217,28 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
  * 声明了 `expect_effects` 的用例，能不能真的被验证。
  *
  * 在**跑之前**炸，而不是让它跑成一片红：两种失败有完全不同的下一步 ——
- * 「远程模式验不了副作用」该做的是改用本地跑或去掉这条断言；「没配工具桩」
- * 该做的是写 `tools/*.json`。让它们长成「12 条用例全挂」，人只会去改提示词。
+ * 「远程模式验不了副作用」该做的是加 `--remote-world`（或改用本地跑、去掉这条断言）；
+ * 「没配工具桩」该做的是写 `tools/*.json`。让它们长成「12 条用例全挂」，人只会去改提示词。
+ *
+ * 远程这一侧判的是**声明**而不是「跑一次看看」：能力位来自 `--remote-world`，
+ * 而服务的实际行为只有协议能保证 —— 声明了却没报，会在**每一条**用例上如实判失败
+ * （见 `check`），不会变成静默跳过。
  */
 function assertEffectsVerifiable(
   cases: readonly EvalCase[],
   stubCount: number,
-  local: boolean,
+  where: { readonly local: boolean; readonly remoteReportsWorld: boolean },
 ): void {
   const wants = cases.filter((c) => (c.expect.effects?.length ?? 0) > 0);
   if (wants.length === 0) return;
   const names = wants.map((c) => c.name).join(', ');
-  if (!local) {
+  if (!where.local) {
+    if (where.remoteReportsWorld) return;
     throw new HarnessError(
       'eval.invalid',
-      `${names} 声明了 expect_effects，但这一轮跑在远程服务上 —— ` +
-        '远程不报工具桩的世界状态，副作用无法验证。改用本地评测，或去掉这几条断言',
+      `${names} 声明了 expect_effects，但这一轮跑在远程服务上，且没有声明对方会返回世界快照 —— ` +
+        '远程不报外部状态时，副作用无法验证。给 eval 加 --remote-world（服务端需在 A2A ' +
+        'metadata 里带 world，见 docs/evals.md），或改用本地评测、去掉这几条断言',
     );
   }
   if (stubCount === 0) {

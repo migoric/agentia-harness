@@ -88,7 +88,10 @@ export function check(
   }
   for (const e of c.expect.effects ?? []) {
     if (world === undefined) {
-      f.push(`外部状态「${e.path}」无法验证：这个 runner 不报工具桩世界（远程模式验不了副作用）`);
+      f.push(
+        `外部状态「${e.path}」无法验证：这次运行没有报回世界快照` +
+          '（远程模式下服务需在 A2A metadata 里带 world，见 --remote-world）',
+      );
       continue;
     }
     const got = readPath(world, e.path);

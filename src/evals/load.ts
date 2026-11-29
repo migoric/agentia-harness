@@ -1,9 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { HarnessError } from '../errors.js';
 import { list, parseFrontmatter, scalar } from '../util/frontmatter.js';
+import { readRubric } from './judge.js';
 import {
   assignmentsOf,
+  judgeGateOf,
+  judgeMinOf,
   parseArgs,
   parseCounts,
   phaseOf,
@@ -12,6 +15,7 @@ import {
   splitTurns,
   tagsOf,
 } from './load-fields.js';
+import { readMemorySeed } from './memory-seed.js';
 import type { EvalCase, EvalExpect } from './types.js';
 import { expandVariants } from './variants.js';
 
@@ -22,6 +26,7 @@ const CASE_KEYS: readonly string[] = [
   'phase',
   'route',
   'memory_keys',
+  'memory_seed',
   'tags',
   'expect_contains',
   'expect_not_contains',
@@ -37,6 +42,9 @@ const CASE_KEYS: readonly string[] = [
   'expect_effects',
   'seed',
   'variants',
+  'judge',
+  'judge_min',
+  'judge_gate',
 ];
 
 /**
@@ -136,6 +144,15 @@ function parseCase(path: string): EvalCase {
   // 就是因为另一层还挡着 —— 记下来，免得下次有人以为它是死代码删掉）。
   const memoryKeysRaw = list(fm, 'memory_keys');
   const memoryKeys = memoryKeysRaw.filter((k) => k.trim() !== '');
+  // 记忆种子：`memory_seed: memory.json`（相对用例文件）。写了种子而没写 `memory_keys`
+  // 时，水合的键就是种子的顶层键 —— 「种了一条记忆却忘了声明水合」等于没写。
+  // 两道都写时以显式声明为准，并校验种子里确实有那几个键（见 readMemorySeed）。
+  const memorySeedFile = scalar(fm, 'memory_seed', path);
+  const memorySeed =
+    memorySeedFile === undefined || memorySeedFile.trim() === ''
+      ? undefined
+      : readMemorySeed(resolve(dirname(path), memorySeedFile.trim()), memoryKeys, path);
+  const hydratedKeys = memorySeed === undefined ? memoryKeys : memorySeed.keys;
   const tags = tagsOf(list(fm, 'tags'), path);
 
   const contains = list(fm, 'expect_contains');
@@ -153,6 +170,13 @@ function parseCase(path: string): EvalCase {
   const seed = assignmentsOf(list(fm, 'seed'), `${path}: seed`);
   const effects = assignmentsOf(list(fm, 'expect_effects'), `${path}: expect_effects`);
   const variants = scalar(fm, 'variants', path);
+  const judgeFile = scalar(fm, 'judge', path);
+  const judgeRubric =
+    judgeFile === undefined || judgeFile.trim() === ''
+      ? undefined
+      : readRubric(resolve(dirname(path), judgeFile.trim()), path);
+  const judgeMin = judgeMinOf(scalar(fm, 'judge_min', path), judgeRubric !== undefined, path);
+  const judgeGate = judgeGateOf(scalar(fm, 'judge_gate', path), judgeRubric !== undefined, path);
 
   if (ok !== undefined && ok !== 'true' && ok !== 'false') {
     throw new HarnessError('eval.invalid', `${path}: expect_ok 只能是 true/false`);
@@ -197,10 +221,11 @@ function parseCase(path: string): EvalCase {
     ...(maxDurationNum !== undefined ? { maxDurationMs: maxDurationNum } : {}),
     ...(effects.length > 0 ? { effects } : {}),
   };
-  if (Object.keys(expect).length === 0) {
+  if (Object.keys(expect).length === 0 && judgeGate !== true) {
     throw new HarnessError(
       'eval.invalid',
-      `${path}: 没有任何断言 —— 一条永远通过的用例对 RSI 是负资产（它会掩盖回归）`,
+      `${path}: 没有任何断言 —— 一条永远通过的用例对 RSI 是负资产（它会掩盖回归）。` +
+        '唯一的例外是判官参与判定（judge_gate: true）：那时清单本身就是断言',
     );
   }
 
@@ -212,10 +237,14 @@ function parseCase(path: string): EvalCase {
     ...(split !== undefined ? { split } : {}),
     ...(phase !== undefined ? { phase } : {}),
     ...(route !== undefined ? { route } : {}),
-    ...(memoryKeys.length > 0 ? { memoryKeys } : {}),
+    ...(hydratedKeys.length > 0 ? { memoryKeys: hydratedKeys } : {}),
+    ...(memorySeed === undefined ? {} : { memorySeed: memorySeed.values }),
     ...(tags.length > 0 ? { tags } : {}),
     ...(seed.length > 0 ? { seed } : {}),
     ...(variants !== undefined && variants.trim() !== '' ? { variants: variants.trim() } : {}),
+    ...(judgeRubric === undefined ? {} : { judgeRubric }),
+    ...(judgeMin === undefined ? {} : { judgeMin }),
+    ...(judgeGate === undefined ? {} : { judgeGate }),
     path,
   };
 }

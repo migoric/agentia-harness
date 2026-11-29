@@ -39,7 +39,11 @@ export interface WorkspaceOverview {
 
 export function fingerprintOnDisk(config: HarnessConfig): string | null {
   try {
-    return discoverAssets({ skills: config.skillsDir, agents: config.agentsDir }).fingerprint;
+    return discoverAssets({
+      skills: config.skillsDir,
+      agents: config.agentsDir,
+      tools: config.toolsDir,
+    }).fingerprint;
   } catch {
     return null;
   }

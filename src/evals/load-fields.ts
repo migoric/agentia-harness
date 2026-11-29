@@ -179,6 +179,62 @@ export function assignmentsOf(raw: readonly string[], label: string): Assignment
 }
 
 /**
+ * 判官门槛（`judge_min`）：清单里「满足」的最低比例，0 < min ≤ 1。
+ *
+ * 没有 `judge` 却写它 ⇒ 报错。那是一个**永远不会生效**的设置，而人写它的时候
+ * 以为自己已经在用判官了 —— 这类静默空转比配置错更难发现。
+ */
+export function judgeMinOf(
+  raw: string | undefined,
+  hasRubric: boolean,
+  path: string,
+): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!hasRubric) {
+    throw new HarnessError(
+      'eval.invalid',
+      `${path}: 写了 judge_min 但没有 judge —— 门槛没有可用的清单，这条设置不会生效`,
+    );
+  }
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n) || n <= 0 || n > 1) {
+    throw new HarnessError(
+      'eval.invalid',
+      `${path}: judge_min 应为 (0, 1] 之间的比例（收到 "${raw}"），如 0.8 = 五条里至少四条`,
+    );
+  }
+  return n;
+}
+
+/**
+ * 判官是否参与判定（`judge_gate`）。
+ *
+ * 缺省 `false`：判官默认只留读数。`true` 要求先过校准（`evals/judge-gold.json`），
+ * 那条校验在 `runSuite` 的预检里做 —— 这里只管写法与「有没有清单」。
+ */
+export function judgeGateOf(
+  raw: string | undefined,
+  hasRubric: boolean,
+  path: string,
+): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (!hasRubric) {
+    throw new HarnessError(
+      'eval.invalid',
+      `${path}: 写了 judge_gate 但没有 judge —— 没有清单就没有判官，这个开关什么也不做`,
+    );
+  }
+  if (raw !== 'true' && raw !== 'false') {
+    throw new HarnessError(
+      'eval.invalid',
+      `${path}: judge_gate 只能是 true / false（收到 "${raw}"）—— ` +
+        '写成 yes / 1 会被当成 false，于是判官静默不参与判定',
+    );
+  }
+  return raw === 'true';
+}
+
+/**
  * 业务域标签（frontmatter `tags: [after-sales, refund]`）。
  *
  * 三条在加载期炸，理由与 `phase` 相同 —— 它们的坏症状都是**静默**：

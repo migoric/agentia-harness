@@ -1,10 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join as joinPath, relative as relativePath, resolve } from 'node:path';
+import type { AssetSet } from '../../assets/types.js';
 import { type HarnessConfig, reportsDir } from '../../config.js';
 import { describeError, HarnessError } from '../../errors.js';
 import { appendRun } from '../../evals/history.js';
+import type { JudgeSettings } from '../../evals/judge-gate.js';
 import { assertCasesExist, runSuite, type SuiteTuning } from '../../evals/run.js';
 import type { EvalReport } from '../../evals/types.js';
+import { effectiveModel } from '../../run/app.js';
 import type { CaseRunner } from '../../run/case-runner.js';
 import { unpricedHint } from '../../run/endpoint.js';
 import { createRemoteRunner } from '../../run/remote.js';
@@ -15,6 +18,28 @@ import { json, say, warn } from '../output.js';
 import { renderReport } from '../render.js';
 import { requireModel } from '../require-model.js';
 import { authHint, formatError } from '../run-diagnose.js';
+
+/**
+ * `--judge [模型名]`：开判官。
+ *
+ * 只写 `--judge` 时用**被测对象同一个模型** —— 这是缺省里最省事、也最容易解释的一种。
+ * 但要清楚它的代价：模型给自己打分会有自偏好（同一份输出，它更愿意判合格），
+ * 所以想要一个能拿来当证据的读数，就该显式给它另一个模型。
+ */
+function judgeOf(ctx: CliContext, assets: AssetSet): JudgeSettings | undefined {
+  const raw = ctx.flags.judge;
+  if (raw === undefined) return undefined;
+  const explicit = typeof raw === 'string' ? raw.trim() : undefined;
+  if (explicit === '') {
+    throw new HarnessError('config.invalid', '--judge 的模型名不能是空串（要缺省就别跟值）');
+  }
+  if (explicit !== undefined) return { model: explicit };
+  const agent = assets.agents.find((a) => a.name === (ctx.agent ?? assets.agents[0]?.name));
+  return {
+    model:
+      agent === undefined ? (ctx.config.model ?? 'unknown') : effectiveModel(ctx.config, agent),
+  };
+}
 
 /** `harness run "<task>"` —— 跑一次，打印结果与 traceId */
 export async function runCommand(ctx: CliContext, task: string): Promise<number> {
@@ -100,13 +125,16 @@ export async function evalCommand(ctx: CliContext): Promise<number> {
   // 「没有评测集」才知道该去建用例，而不是去配 key。
   assertCasesExist(ctx.config, only);
   if (remote === undefined) requireModel(ctx);
+  const assets = assetsOf(ctx);
+  const judge = judgeOf(ctx, assets);
   const report = await runSuite({
     config: ctx.config,
-    assets: assetsOf(ctx),
+    assets,
     ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
     ...(only !== undefined ? { only } : {}),
     ...(boolFlag(ctx.flags, 'keep-traces') ? { keepTraces: true } : {}),
     ...(remote !== undefined ? { runner: remote } : {}),
+    ...(judge !== undefined ? { judge } : {}),
     ...tuning,
   });
 

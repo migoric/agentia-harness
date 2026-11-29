@@ -42,6 +42,12 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --retries <n>         只对「跑崩了」重试几次（断言失败不重试）
     --repeat <n>          每条用例重复采样 n 次（缺省 1）；用来把噪声和真实变化分开
     --keep-traces         把每次运行的 trace 落盘（默认不落，供失败后回查链路）
+    --remote <url>        把评测打到服务上（A2A）；断言/报告/回归门完全复用本地那套
+    --remote-world        声明对方会在 A2A metadata 里带回世界快照
+                          （不带它时，expect_effects 的用例会被预检拒绝：验不了就别跑）
+    --judge [模型名]      开判官（给用例里的 judge 清单逐条判 yes/no）
+                          只留读数、不进通过率；配 judge_gate 才参与判定（需先过校准）
+                          不给模型名就用被测对象同一个模型（自偏好，换一个更可信）
   report <基线.json> <候选.json>
                           两份报告比一次并过回归门；门不过退出码 1
     --max-token-growth <r>  通过率不变时允许的 token 增幅（0.1 = 10%）
@@ -133,6 +139,10 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'no-history',
     'remote',
     'token-env',
+    // 远程副作用断言：声明「对方会在 A2A metadata 里带回世界快照」
+    'remote-world',
+    // 判官：给了才打分；只写 --judge 时用被测对象同一个模型
+    'judge',
   ],
   report: ['max-token-growth', 'max-cost-growth', 'allow-case-set-change', 'no-history'],
   trace: ['tail'],

@@ -56,6 +56,13 @@ export interface RemoteRunnerOptions {
   readonly fetchImpl?: typeof fetch | undefined;
   /** 测试注入：让退避与轮询不真的等（缺省 setTimeout） */
   readonly sleepImpl?: ((ms: number) => Promise<void>) | undefined;
+  /**
+   * 对方会不会在 A2A metadata 里带回**世界快照**（`--remote-world`）。
+   *
+   * 缺省 `false`。这不是保守，是让「验不了」变成**跑之前**的错误：没声明时预检会拒绝
+   * 带 `expect_effects` 的用例，而不是让它们跑成一片红 —— 人会去改提示词，而病因在配置。
+   */
+  readonly world?: boolean | undefined;
 }
 
 const EMPTY_TRACE: Trace = {
@@ -129,6 +136,14 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
   // 远程模型名在**第一次运行后**才有：`model` 是只读属性，但报告要在跑完之后才读它，
   // 所以用一个可变的持有对象（构造期它只能是 unknown —— 那正是诚实的初始值）
   const seen: { model?: string } = {};
+  /**
+   * 最近一轮结束时服务报回来的世界快照。
+   *
+   * 只存「最近一轮」：多轮用例要的是终态（第 3 轮之后订单是什么样），中间轮的世界
+   * 已经过期 —— 而把每一轮都留着会让「这条用例的终态」变成一个数组，断言不知道该读哪个。
+   * `undefined` 是**这一轮服务没报**，与「世界是空的」不是一回事。
+   */
+  let lastWorld: Record<string, unknown> | undefined;
 
   const runner: CaseRunner = {
     agent: {
@@ -137,6 +152,16 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
     },
     get model() {
       return seen.model;
+    },
+    // 能力位：声明了才可能在预检里放行副作用断言（见 `CaseRunner.worldCapability`）
+    worldCapability: opts.world === true ? 'reported' : 'none',
+    /**
+     * 服务报过就返回它，没报就 `undefined` —— 后者会让 `check` 把这条断言判失败
+     * （「验不了」不是「验过、通过了」）。刻意不返回 `{}`：空对象会让断言报
+     * 「世界里没有这个键」，把那句话读成「模型没做」，而真实原因是服务没报。
+     */
+    snapshotWorld() {
+      return lastWorld;
     },
     run(task, runOpts) {
       return sendOnce(task, newContextId(), 1, runOpts?.signal);
@@ -277,6 +302,9 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
 
       const readings = readingsOf(md, supplied);
       if (readings.model !== undefined) seen.model = readings.model;
+      // 每轮覆盖而不是「有就留」：最后一轮没报世界时，继承上一轮的旧快照会让终态断言
+      // 读到一个过期的世界然后通过 —— 那是最坏的一种绿
+      lastWorld = readings.world;
 
       const caps = capabilitiesOf(
         readings.toolCalls !== undefined ? { toolCalls: readings.toolCalls } : {},

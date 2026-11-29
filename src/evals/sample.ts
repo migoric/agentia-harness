@@ -73,6 +73,14 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     task: c.task,
     split: c.split,
     ...(c.phase === undefined ? {} : { phase: c.phase }),
+    // 标签与记忆键是**用例的属性**，不是运行结果：采样几次都该是一个值。
+    // 此前漏传这两个字段的后果是 --repeat > 1 时报告里分片凭空消失（`slices` 变空）、
+    // 看板看不出这条带记忆跑过 —— 而「报告少了一个字段」不会报错，只会让人以为
+    // 这批用例没打标签。
+    ...(c.tags === undefined ? {} : { tags: c.tags }),
+    ...(c.memoryKeys === undefined || c.memoryKeys.length === 0
+      ? {}
+      : { memoryKeys: c.memoryKeys }),
     passed,
     samples: n,
     passedSamples,
@@ -99,6 +107,10 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     ...consistentScalar(samples, (s) => s.promptVersions, 'promptVersions'),
     ...(rep.turns === undefined ? {} : { turns: rep.turns }),
     ...(rep.failedTurn === undefined ? {} : { failedTurn: rep.failedTurn }),
+    // 副作用读数与 `traceId` / `excerpt` 同一条口径：取代表样本。它回答的是
+    // 「回查这一次」——失败样本的世界状态正是要修的那个现场，而全过时 N 份必然一致
+    ...(rep.effects === undefined ? {} : { effects: rep.effects }),
+    ...judgeField(samples),
   };
 }
 
@@ -119,8 +131,9 @@ function mergeFailures(samples: readonly CaseResult[], n: number): string[] {
     .map(([f, k]) => (k === n ? f : `${f}（${k}/${n} 次）`));
 }
 
-/** 并集，保持首次出现序（报告 diff 要稳定） */
-function union(lists: readonly (readonly string[])[]): string[] {
+/** 并集，保持首次出现序（报告 diff 要稳定） */ function union(
+  lists: readonly (readonly string[])[],
+): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const l of lists) {
@@ -167,4 +180,25 @@ function consistentScalar<K extends 'menuHash' | 'promptVersions'>(
 function sameList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+/**
+ * 判官读数取**最差**的那份样本，与其它字段的「代表样本」刻意不同。
+ *
+ * 判官是**否决器**：N 次采样里如果有一次它说「不合格」，那条用例就该被人看一眼。
+ * 取平均值会把「3 次里 1 次说不合格」平滑成 0.93 分 —— 一个看起来还行的数字，
+ * 而它掩盖的正是我们要找的那种不稳定。判官自己没跑成时优先显示那条（`error` 比
+ * 任何分数都更需要人看）。
+ */
+function judgeField(
+  samples: readonly CaseResult[],
+): Pick<CaseResult, 'judge'> | Record<string, never> {
+  const judged = samples
+    .map((s) => s.judge)
+    .filter((j): j is NonNullable<typeof j> => j !== undefined);
+  if (judged.length === 0) return {};
+  const withError = judged.find((j) => j.error !== undefined);
+  if (withError !== undefined) return { judge: withError };
+  const worst = judged.reduce((a, b) => (b.score < a.score ? b : a));
+  return { judge: worst };
 }

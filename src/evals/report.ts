@@ -144,6 +144,7 @@ export function summarize(
     ...route,
     skillHits: aggregateHits(cases),
     ...sliceField(cases),
+    ...(env.judgeCalibration !== undefined ? { judgeCalibration: env.judgeCalibration } : {}),
   };
 }
 

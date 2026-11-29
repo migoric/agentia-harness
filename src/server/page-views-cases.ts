@@ -16,12 +16,12 @@
  */
 export const BOARD_VIEWS_CASES = `
   function casesPanel(cases, rawCases) {
-    /* 副作用读数只在报告原件里有（库里的摘要不带它）—— 按用例名挂到详情里。
-       没做进 RunCase 是刻意的：世界快照是任意结构，进库要开一列 JSONB，
-       而那列的读法只有这一个页面用得上。 */
-    var effectsByName = {};
+    /* 读数（副作用 / 记忆键 / 判官）只在报告原件里有 —— 库里的摘要给「列表页」用，
+       而这一页要的是「这条用例到底带着什么条件跑、验了什么」。没做进 RunCase 是刻意的：
+       世界快照是任意结构，进库要开一列 JSONB，而它的读法只有这一个页面用得上。 */
+    var rawByName = {};
     (rawCases || []).forEach(function (c) {
-      if (c && c.effects && c.effects.length) effectsByName[c.name] = c.effects;
+      if (c && c.name) rawByName[c.name] = c;
     });
     var p = panel('逐条用例', cases.length + ' 条');
     p.body.className = 'body flush';
@@ -88,7 +88,7 @@ export const BOARD_VIEWS_CASES = `
       }
       /* 外部状态：这条用例断言「世界应该变成什么样」，而模型自己说了什么不算数。
          通过的也显示 —— 一条 effects 断言如果从来没被看过，它就是一条谁也不敢信的断言 */
-      var fx = effectsByName[c.name];
+      var fx = (rawByName[c.name] || {}).effects;
       if (fx && fx.length) {
         var fxBox = el('div', 'taskbox');
         fxBox.appendChild(el('div', 'cap', '外部状态（工具桩世界）'));
@@ -105,7 +105,28 @@ export const BOARD_VIEWS_CASES = `
         });
         box.appendChild(fxBox);
       }
+      /* 判官的不合格项要单独列出来：非门控的用例里它不进 failures（那是刻意的），
+         但人打开一条用例，最想知道的恰恰是「它到底嫌哪一句」 */
+      if (raw.judge && raw.judge.misses && raw.judge.misses.length) {
+        var jb = el('div', 'taskbox');
+        jb.appendChild(el('div', 'cap', '判官：不合格项'));
+        raw.judge.misses.forEach(function (m) {
+          jb.appendChild(el('div', 'meta', m));
+        });
+        box.appendChild(jb);
+      }
       var facts = [];
+      var raw = rawByName[c.name] || {};
+      if (raw.memoryKeys && raw.memoryKeys.length) facts.push('记忆 ' + raw.memoryKeys.join(', '));
+      /* 判官：给的是「几条满足 + 有没有参与判定」。不写分数比例是因为清单可能只有
+         3 条，67% 与 2/3 相比后者更能让人判断「它到底嫌哪一条」—— 而不合格项就在下面 */
+      if (raw.judge) {
+        facts.push(
+          raw.judge.error
+            ? '判官未给出结论'
+            : '判官 ' + raw.judge.yes + '/' + raw.judge.total + (raw.judge.gate ? '（参与判定）' : '')
+        );
+      }
       if (c.stopReason) facts.push('stopReason ' + c.stopReason);
       if (c.peakContextTokens !== undefined) facts.push('峰值上下文 ' + tok(c.peakContextTokens));
       if (c.compactions !== undefined) facts.push('压缩 ' + c.compactions + ' 次');

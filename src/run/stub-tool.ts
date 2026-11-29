@@ -27,7 +27,15 @@ export function buildStubTools(stubs: readonly ToolStubAsset[], world: StubWorld
     },
     run: async (input) => {
       const args = (input ?? {}) as Readonly<Record<string, unknown>>;
+      // 慢工具：真实时间等，因为被测的是「模型在等的时候干了什么」（重试、换方案、
+      // 编一句「处理中」）。上限在加载期拦过，这里不再兜
+      if (s.latencyMs > 0) await sleep(s.latencyMs);
       for (const e of s.effects) {
+        if (e.kind === 'advance') {
+          // 推进时钟不读模板：它是纯算术，而模板只能插值
+          world.advance(e.ms);
+          continue;
+        }
         const path = interpolate(e.set, args, world, `${s.name}.effects.set`);
         const to = interpolate(e.to, args, world, `${s.name}.effects.to`);
         // 写进世界的是**字面量**（数字就是数字）：`stock=9` 与 `stock="9"` 在
@@ -37,4 +45,8 @@ export function buildStubTools(stubs: readonly ToolStubAsset[], world: StubWorld
       return interpolate(s.returns, args, world, `${s.name}.returns`);
     },
   }));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -147,7 +147,11 @@ export function revertLast(config: WorkspacePaths, id?: string): RevertResult {
     );
   }
 
-  const current = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });
+  const current = discoverAssets({
+    skills: config.skillsDir,
+    agents: config.agentsDir,
+    tools: config.toolsDir,
+  });
   if (current.fingerprint !== last.assetsAfter) {
     /**
      * 「资产已经是采纳前」= 上一次回滚写完了文件、却没来得及记 journal。
@@ -193,7 +197,11 @@ export function revertLast(config: WorkspacePaths, id?: string): RevertResult {
   ];
   atomicWrite(asset.path, renderFile(asset.path, last.before, settingsBefore, removeKeys));
 
-  const restored = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });
+  const restored = discoverAssets({
+    skills: config.skillsDir,
+    agents: config.agentsDir,
+    tools: config.toolsDir,
+  });
   writeLock(join(config.root, 'harness.lock.json'), buildLock(restored));
 
   const reverted: JournalEntry = {

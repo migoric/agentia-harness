@@ -36,6 +36,14 @@ export interface A2AMetadata {
     readonly reason?: string;
   };
   /**
+   * 服务端在跑完之后带回来的**外部世界快照**（工具桩维护的那份状态）。
+   *
+   * 这是远程副作用断言的唯一来源：`expect_effects` 判的是「订单真的退了」，而那个事实
+   * 只存在于跑它的那一侧（见 docs/evals.md「远程模式的世界快照」）。缺席 = 服务没报，
+   * 此时那条断言**验不了**，要判失败而不是跳过。
+   */
+  readonly world?: Record<string, unknown>;
+  /**
    * 服务端从 trace 里摘出来的能力调用（技能 / 子 agent / MCP 工具）。
    *
    * **缺席不等于空数组**：缺席是「对方没报（老服务 / 没 trace）」，空数组是
@@ -106,11 +114,23 @@ export interface Readings {
   readonly toolCalls: A2AMetadata['toolCalls'];
   readonly iterations: number | undefined;
   readonly model: string | undefined;
+  /**
+   * 世界快照。与 `usage` 不一样，这里**不拒绝意图层那一份**：意图层的 router 通常
+   * 不碰业务工具，但直连模式（`--agent`）下它就是任务本体。谁报的就用谁的，
+   * 缺席即未知 —— 而「未知」会被判成「验不了」，不会被当成「没改过」。
+   */
+  readonly world: Record<string, unknown> | undefined;
 }
 
 export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): Readings {
   if (supplied === undefined) {
-    return { usage: md.usage, toolCalls: md.toolCalls, iterations: md.iterations, model: md.model };
+    return {
+      usage: md.usage,
+      toolCalls: md.toolCalls,
+      iterations: md.iterations,
+      model: md.model,
+      world: md.world,
+    };
   }
   const intent = md.routedTo !== undefined || md.dispatch !== undefined || md.taskId !== undefined;
   return {
@@ -118,6 +138,8 @@ export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): 
     toolCalls: supplied.toolCalls ?? md.toolCalls,
     iterations: supplied.iterations ?? md.iterations,
     model: supplied.model ?? md.model,
+    // 有 task 时以 task 为准（它才是跑任务的那次 run），没报再退回消息里那份
+    world: supplied.world ?? md.world,
   };
 }
 

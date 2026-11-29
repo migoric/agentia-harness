@@ -33,6 +33,15 @@ export interface CaseRunner {
    * 「验不了」与「验过、通过了」在业务验收里是两件完全不同的事。
    */
   snapshotWorld?(): Record<string, unknown> | undefined;
+  /**
+   * 这个 runner 会不会报世界快照 —— **预检**读它，`snapshotWorld()` 缺席时当作 `'none'`。
+   *
+   * 为什么需要一个显式能力位，而不是「有 snapshotWorld 方法就算能报」：远程 runner 一定
+   * 有这个方法（它可能在某一轮真的拿到了世界），但「服务这次会不会带」是服务端配置决定
+   * 的，跑之前无从探测。把猜测写在这里、让预检按它拒绝，比让一批用例跑成红、再让人
+   * 去改提示词诚实得多。
+   */
+  readonly worldCapability?: 'reported' | 'none' | undefined;
   runTurns?(
     turns: readonly string[],
     opts?: { readonly signal?: AbortSignal },

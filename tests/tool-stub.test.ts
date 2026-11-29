@@ -249,9 +249,13 @@ describe('工具桩 —— 端到端：断言读世界，不读模型的自述',
       worldSeed: [{ path: 'orders.42.status', value: 'paid' }],
     });
     assert.equal(out.ok, true);
-    // 桩先写副作用、再算返回值 ⇒ 模型看到的是退款后的状态，不是退款前的
+    // 桩先写副作用、再算返回值 ⇒ 模型看到的是退款后的状态，不是退款前的。
     assert.match(out.text, /好/);
-    assert.deepEqual(runner.snapshotWorld(), { orders: { '42': { status: 'refunded' } } });
+    // 世界恒带 `clock.now`（固定起点）—— 时间是世界的一部分，不是特殊通道
+    assert.deepEqual(runner.snapshotWorld(), {
+      clock: { now: '2026-01-01T00:00:00.000Z' },
+      orders: { '42': { status: 'refunded' } },
+    });
   });
 
   it('没有工具桩却写了 expect_effects ⇒ 加载期就拒绝，不跑成一片红', async () => {

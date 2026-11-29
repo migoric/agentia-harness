@@ -7,6 +7,7 @@ import type { RunOutcome } from '../run/runner.js';
 import { mergeTraces } from '../run/trace-merge.js';
 import { combineAbort } from '../util/abort.js';
 import { check, effectReadings } from './check.js';
+import { type JudgeRecord, judgeOnce } from './judge.js';
 import { struggleField } from './struggle.js';
 import type { CaseResult, EvalCase } from './types.js';
 
@@ -38,6 +39,14 @@ export interface OneShotOptions {
   /** 只对「run 抛出」或 `stopReason=error` 重试的次数（缺省 0） */
   readonly retries?: number | undefined;
   readonly signal?: AbortSignal | undefined;
+  /** 判官（`--judge`）。给了才会去打分；缺席时 `judge` 清单只被记录为「没跑」 */
+  readonly judge?: JudgeExec | undefined;
+}
+
+/** 判官的执行上下文：客户端与模型由整轮共享（校准与打分必须是同一个端点） */
+export interface JudgeExec {
+  readonly client: ModelClient;
+  readonly model: string;
 }
 
 /** 没有 `runTurns` 的 runner（远程）遇到多轮用例时必须炸，不能只跑第一轮 */
@@ -69,11 +78,15 @@ export async function runOne(
     try {
       // 记忆**每个尝试各造一个**：上一次尝试写到黑板上的键若留下来，重试就不是
       // 「同样条件再来一次」，而是「带着上次的残留再跑」—— 那会让重试看起来像运气，
-      // 而重试的语义必须和首跑一致，否则 `--retries` 会静默改变被测对象
+      // 而重试的语义必须和首跑一致，否则 `--retries` 会静默改变被测对象。
+      //
+      // 种子也要每次重放：它是**起点**，不是「首跑额外给的一次性便宜」。只种第一次的话，
+      // 第 2 次采样是在第 1 次写过的记忆上跑的 —— 那正是「同一条用例两次跑结果不同」
+      // 被错误归因成模型抖动的来源之一。
       const memory =
         c.memoryKeys === undefined || c.memoryKeys.length === 0
           ? undefined
-          : { store: new InMemoryMemoryStore(), keys: c.memoryKeys };
+          : { store: seededStore(c.memorySeed), keys: c.memoryKeys };
       const runOpts = {
         ...(opts.client !== undefined ? { client: opts.client } : {}),
         ...(gate.signal !== undefined ? { signal: gate.signal } : {}),
@@ -152,6 +165,9 @@ export async function runOne(
       split: c.split,
       ...(c.phase === undefined ? {} : { phase: c.phase }),
       ...(c.tags === undefined ? {} : { tags: c.tags }),
+      ...(c.memoryKeys === undefined || c.memoryKeys.length === 0
+        ? {}
+        : { memoryKeys: c.memoryKeys }),
       passed: false,
       failures: [
         `${timedOut ? '用例超时' : 'run 抛出'}${failedTurn === undefined ? '' : `（第 ${failedTurn} 轮）`}${done}: ${
@@ -194,6 +210,12 @@ export async function runOne(
   const world = runner.snapshotWorld?.();
   const failures = check(c, out, world);
   if (timedOut) failures.unshift(`用例超时（${opts.timeoutMs}ms）`);
+  // 判官在规则式判定之后跑，**从不**把失败的用例救回来（只做否决）：一条断言没过的
+  // 用例，话术再好也不该通过 —— 那是把「说得好」当成「做对了」
+  const judged = await judgeMaybe(c, out.text, opts);
+  if (judged !== undefined && judged.gate) {
+    failures.push(...judgeFailures(judged, c.judgeMin ?? 1));
+  }
   const bs = runSummary(out.trace);
   return {
     name: c.name,
@@ -201,6 +223,9 @@ export async function runOne(
     split: c.split,
     ...(c.phase === undefined ? {} : { phase: c.phase }),
     ...(c.tags === undefined ? {} : { tags: c.tags }),
+    ...(c.memoryKeys === undefined || c.memoryKeys.length === 0
+      ? {}
+      : { memoryKeys: c.memoryKeys }),
     passed: failures.length === 0,
     failures,
     tokens: out.tokens,
@@ -216,6 +241,7 @@ export async function runOne(
     stopReason: out.stopReason,
     excerpt: out.text.slice(0, 400),
     ...(c.expect.effects === undefined ? {} : { effects: effectReadings(c, world) }),
+    ...(judged === undefined ? {} : { judge: judged }),
     traceId: out.trace.traceId,
     skills: out.skills,
     subagents: out.subagents,
@@ -238,4 +264,60 @@ export async function runOne(
 function turnsOf(c: EvalCase): number | undefined {
   const extra = c.followUps?.length ?? 0;
   return extra === 0 ? undefined : extra + 1;
+}
+
+/**
+ * 有清单、也开了判官，才去打分。
+ *
+ * 判的是**最终文本**：多轮用例只看到最后一轮的回答 —— 判官读不到过程（那是 trace 的
+ * 事，而清单问的是「话说得对不对」）。这条限制写在文档里，不在这里假装解决了。
+ */
+async function judgeMaybe(
+  c: EvalCase,
+  text: string,
+  opts: OneShotOptions,
+): Promise<JudgeRecord | undefined> {
+  if (c.judgeRubric === undefined || opts.judge === undefined) return undefined;
+  return judgeOnce({
+    client: opts.judge.client,
+    model: opts.judge.model,
+    rubric: c.judgeRubric,
+    min: c.judgeMin ?? 1,
+    gate: c.judgeGate === true,
+    task: c.task,
+    text,
+    ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+  });
+}
+
+/**
+ * 判官参与的用例：它**只能**加失败，不能减。
+ *
+ * 「判官没跑成」也算失败 —— 否则格式错误的判官等于这条用例免检，而那正是最该被
+ * 拦下的一类静默放过。
+ */
+function judgeFailures(r: JudgeRecord, min: number): string[] {
+  if (r.error !== undefined) {
+    return [`判官没有给出结论（${r.error}）：这条用例的判定依赖它，不能当作通过`];
+  }
+  if (!r.failed) return [];
+  const miss = r.misses.length === 0 ? '' : `；不合格项：${r.misses.join(' / ')}`;
+  return [`判官判定不合格：${r.yes}/${r.total} 条满足，门槛 ${min}${miss}`];
+}
+
+/**
+ * 建一个带起始内容的记忆 store。
+ *
+ * `save` 而不是「包装一个只读 map」：被测 agent 自己也会往记忆里写（`memory.save`），
+ * 而验收常常要断言「它有没有记住这次投诉」。只读种子会让那类断言直接抛错。
+ *
+ * 种子的值原样写进去，不做解析 —— 它与 `seed`（工具桩世界）不是一套口径：那边是
+ * `path=value` 文本（世界值只有标量），这边是任意 JSON（记忆天然是结构化的）。
+ */
+export function seededStore(
+  seed: Readonly<Record<string, unknown>> | undefined,
+): InMemoryMemoryStore {
+  const store = new InMemoryMemoryStore();
+  if (seed !== undefined && Object.keys(seed).length > 0) store.save(seed);
+  return store;
 }

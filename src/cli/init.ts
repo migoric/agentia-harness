@@ -77,7 +77,11 @@ expect_max_tokens: 20000
 
   // 锁一次到位：新工程的 `lock --check` 立刻就是绿的
   const config = loadConfig(root);
-  const assets = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });
+  const assets = discoverAssets({
+    skills: config.skillsDir,
+    agents: config.agentsDir,
+    tools: config.toolsDir,
+  });
   const lock = buildLock(assets);
   writeLock(config.lockPath, lock);
   say(`写入: harness.lock.json（${Object.keys(lock.assets).length} 个资产）`);

@@ -118,7 +118,7 @@ export function commitAccept(
     renderFile(asset.path, proposal.patch.after, patchedHead(proposal.patch)),
   );
   // ③ lock 与 journal：lock 是「磁盘现状」的派生数据，journal 才是审计依据
-  const after = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir });
+  const after = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir, tools: p.toolsDir });
   writeLock(join(p.root, 'harness.lock.json'), buildLock(after));
   const entry = entryOf(intent, after.fingerprint);
   appendJournal(p, entry);
@@ -251,7 +251,7 @@ export function classifyAcceptRecovery(p: WorkspacePaths): AcceptRecoveryState {
   const intent = readAcceptIntent(p);
   if (intent === undefined) return { kind: 'none' };
 
-  const current = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir });
+  const current = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir, tools: p.toolsDir });
   const asset = findAsset(current, intent.target);
   if (asset === undefined) {
     return {
@@ -285,7 +285,7 @@ export function recoverAccept(p: WorkspacePaths): string | undefined {
     );
   }
 
-  const current = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir });
+  const current = discoverAssets({ skills: p.skillsDir, agents: p.agentsDir, tools: p.toolsDir });
   if (state.kind === 'after') {
     const journal = readJournal(p);
     const recorded = journal.some(

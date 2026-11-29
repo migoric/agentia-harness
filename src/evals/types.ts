@@ -17,6 +17,7 @@
 
 import { fingerprint } from '../util/hash.js';
 import type { Assignment as KvAssignment } from '../util/kv.js';
+import { type JudgeRecord, type Rubric, rubricFingerprint } from './judge.js';
 import type { StruggleSummary } from './struggle.js';
 
 export interface ToolArgExpect {
@@ -123,10 +124,20 @@ export interface EvalCase {
    * 用例不声明它走不走记忆，评测与线上到底测的是不是同一个东西就无从判断 ——
    * 而这件事只能由用例自己说，因为「该带哪些键」是任务语义，不是全局配置。
    *
-   * 种子刻意只支持「空 store + 这些键」：预置内容需要一个格式（JSON？md 旁挂？），
-   * 那要等业务框架的记忆形态定下来再定，现在猜一个格式只会提前锁死设计。
+   * 只有键没有内容时，从空 store 水合出来的仍是空 —— 要带历史就配 `memorySeed`
+   * （frontmatter `memory_seed: memory.json`，格式见 `evals/memory-seed.ts`）。
    */
   readonly memoryKeys?: readonly string[] | undefined;
+  /**
+   * 记忆种子（frontmatter `memory_seed`，相对用例文件的 JSON 路径）。
+   *
+   * 顶层键 = 记忆键，值 = 任意 JSON，原样存进 store 再水合。缺省不写 `memory_keys`
+   * 时，水合的键就是种子的全部顶层键（写了一条记忆却忘了声明水合，等于没写）。
+   *
+   * 它**进** `caseSetFingerprint`：换了种子就是换了起点，两份报告不再可比 ——
+   * 而这比「少了几个字的提示词」更容易被忽略，症状也更像模型退化。
+   */
+  readonly memorySeed?: Readonly<Record<string, unknown>> | undefined;
   /**
    * 业务域标签（frontmatter `tags`）。**一个用例可以属于多个域**。
    *
@@ -164,6 +175,22 @@ export interface EvalCase {
    * 一批独立用例。
    */
   readonly variants?: string | undefined;
+  /**
+   * 评分清单（frontmatter `judge: rubrics/refund.md`，加载期读成 `Rubric`）。
+   *
+   * 清单是逐条问句，判官只答 yes/no，聚合是算术（见 `evals/judge.ts`）。默认只留读数、
+   * 不进 `passed`；要它参与判定得写 `judgeGate` 并先过校准。清单内容进指纹 —— 改一条
+   * 问句就是改判定标准。
+   */
+  readonly judgeRubric?: Rubric | undefined;
+  /** 清单里「满足」的最低比例（frontmatter `judge_min`，缺省 1 —— 缺省不许打折） */
+  readonly judgeMin?: number | undefined;
+  /**
+   * 判官是否参与判定（frontmatter `judge_gate: true`）。要求 `evals/judge-gold.json`
+   * 的校准样本 ≥ 8 条且一致率 ≥ 0.85，否则**跑之前**就拒绝 —— 没校准的判官
+   * 拦下的东西将近一半是它自己看错。
+   */
+  readonly judgeGate?: boolean | undefined;
   /** 来源文件（报错定位） */
   readonly path: string;
 }
@@ -266,6 +293,14 @@ export interface CaseResult {
    */
   readonly tags?: readonly string[] | undefined;
   /**
+   * 这条用例**实际水合了**哪些记忆键（运行时决定：`memory_keys` 或种子的顶层键）。
+   *
+   * 与 `expectRoute` 同一个理由：报告要能自证条件。`memory_keys` 在用例里、
+   * 而报告要跨轮比对 —— 上一轮的用例定义已经不在手里，只有报告能把它带回来。
+   * 缺席 = 这条没接记忆（裸 agent），不是「不知道」。
+   */
+  readonly memoryKeys?: readonly string[] | undefined;
+  /**
    * 留出集的批次号（由 `runOne` 从用例透传）。缺席 = 未分期或不属于留出集。
    *
    * 报告必须带上它：`splitReport` 之后「哪一批被用掉了」只能从这一处读出来，
@@ -280,6 +315,11 @@ export interface CaseResult {
    * 永远通过的死用例，而它对 RSI 是负资产（会掩盖真回归）。
    */
   readonly effects?: readonly EffectReading[] | undefined;
+  /**
+   * 判官读数（用例配了 `judge` 且这一轮开了 `--judge` 才有）。见 `evals/judge.ts`。
+   * 默认不进 `passed`：只有 `gate: true`（写了 `judge_gate` 且校准通过）时判坏才算失败。
+   */
+  readonly judge?: JudgeRecord | undefined;
   /** 本次实际调用过的技能（去重）—— RSI 据此判断「该改哪个文件」 */
   readonly skills: readonly string[];
   /** 本次实际委派过的子 agent（去重） */
@@ -338,6 +378,20 @@ export function caseSetFingerprint(cases: readonly EvalCase[]): string {
       // 既有报告立刻变成「用例集变了」，那不是判定标准变了，只是我们换了个写法
       ...(c.memoryKeys !== undefined && c.memoryKeys.length > 0
         ? { memoryKeys: c.memoryKeys }
+        : {}),
+      // 起点也是判定标准的一部分：`seed` 与 `memorySeed` 换了，测的就不是同一个场景。
+      // 不进指纹的后果是「改了前置状态」被读成「模型退步」—— 而这类改动通常只改一行，
+      // 没人会想到要去查用例集指纹。同样只在有值时进（老用例不必改写）。
+      ...(c.seed !== undefined && c.seed.length > 0 ? { seed: c.seed } : {}),
+      ...(c.memorySeed !== undefined ? { memorySeed: c.memorySeed } : {}),
+      // 评分清单同理：改一条问句就是改判定标准，而清单是**另一个文件**，
+      // 不把它折进指纹的话「同一批用例集」会在清单被改后仍然显得可比
+      ...(c.judgeRubric !== undefined
+        ? {
+            judge: rubricFingerprint(c.judgeRubric),
+            judgeMin: c.judgeMin ?? 1,
+            judgeGate: c.judgeGate === true,
+          }
         : {}),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));

@@ -26,5 +26,13 @@ export interface CliContext {
 }
 
 export function assetsOf(ctx: CliContext): AssetSet {
-  return discoverAssets({ skills: ctx.config.skillsDir, agents: ctx.config.agentsDir });
+  // `tools` 必须一起扫：工具桩是**环境**（订单库、库存），少了它，一条写了
+  // `expect_effects` 的用例在 CLI 上会被判成「工程里没有桩」而拒绝 —— 而桩就在
+  // `tools/*.json` 里，人只会以为自己写错了。RSI 两侧（扫/改后重扫）走的都是这里，
+  // 所以指纹也一致
+  return discoverAssets({
+    skills: ctx.config.skillsDir,
+    agents: ctx.config.agentsDir,
+    tools: ctx.config.toolsDir,
+  });
 }
