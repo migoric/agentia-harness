@@ -236,6 +236,7 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 - [命令与退出码][doc-cli] —— 全量参数、退出码、未知字段纪律
 - [运维面][doc-ops] —— 端点、HTTP 服务、L2 代码补丁、已知边界、测试
 - [设计不变量][doc-inv] —— 九条不能妥协的约束
+- [存储设计][doc-storage] —— 资产留文件、读数进库的分界与 schema（提案，未实现）
 - [`AGENTS.md`][repo-agents] —— 编码约定，同时是 AI 助手的权威入口
 - [`CONTRIBUTING.md`][repo-contrib] —— 人的流程：装依赖、提交前跑什么、几条会红的硬约定
 
@@ -257,6 +258,7 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 [doc-cli]: https://github.com/migoric/agentia-harness/blob/main/docs/cli.md
 [doc-ops]: https://github.com/migoric/agentia-harness/blob/main/docs/operations.md
 [doc-inv]: https://github.com/migoric/agentia-harness/blob/main/docs/invariants.md
+[doc-storage]: https://github.com/migoric/agentia-harness/blob/main/docs/storage.md
 [repo-agents]: https://github.com/migoric/agentia-harness/blob/main/AGENTS.md
 [repo-contrib]: https://github.com/migoric/agentia-harness/blob/main/CONTRIBUTING.md
 [repo-license]: https://github.com/migoric/agentia-harness/blob/main/LICENSE
