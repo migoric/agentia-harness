@@ -3,6 +3,8 @@ import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import type { GateOptions } from '../evals/gate.js';
+import type { JudgeSettings } from '../evals/judge-gate.js';
+import { pickTuning } from '../evals/run.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { runCycle } from './loop.js';
 import type { Proposer } from './propose.js';
@@ -50,17 +52,18 @@ export interface RunRoundsOptions {
   readonly maxTokens?: number | undefined;
   readonly dryRun?: boolean | undefined;
   readonly gateOptions?: GateOptions | undefined;
+  /**
+   * 跨轮必须**同一个**调优（超时 / 并发 / 重试 / 采样次数 / 判官）。
+   *
+   * 只在第 1 轮采 1 次、第 2 轮采 3 次时，两轮的通过率不在同一个噪声水平上，`gate`
+   * 会拿一个更稳的读数去比一个更抖的读数 —— 那让「本轮变好了」变成采样次数的函数。
+   * 判官同理，而且更隐蔽：一轮有判官、一轮没有，差的是一个判官的口味。
+   */
   readonly timeoutMs?: number | undefined;
   readonly concurrency?: number | undefined;
   readonly retries?: number | undefined;
-  /**
-   * 每条用例重复采样几次（见 `SuiteTuning.repeat`）。
-   *
-   * 跨轮必须**同一个值**：第 1 轮采 1 次、第 2 轮采 3 次时，两轮的通过率不在同一个
-   * 噪声水平上，`gate` 会拿一个更稳的读数去比一个更抖的读数 —— 那让「本轮变好了」
-   * 变成采样次数的函数。
-   */
   readonly repeat?: number | undefined;
+  readonly judge?: JudgeSettings | undefined;
   /** 净简化配额的阈值（每轮现算状态，不跨轮维护游标） */
   readonly shrinkPolicy?: ShrinkPolicy | undefined;
   /** 消融对照开关与旋钮（见 `CycleOptions.ablate` / `maxAblate` / `ablateMinGain`） */
@@ -150,10 +153,8 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       ...(priorTokens > 0 ? { priorTokens } : {}),
       ...(opts.dryRun !== undefined ? { dryRun: opts.dryRun } : {}),
       ...(opts.gateOptions !== undefined ? { gateOptions: opts.gateOptions } : {}),
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-      ...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
-      ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
-      ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
+      // 调优（含判官）只在这一处展开：漏传一项就等于基线与候选跑在两个世界里
+      ...pickTuning(opts),
       ...(opts.shrinkPolicy !== undefined ? { shrinkPolicy: opts.shrinkPolicy } : {}),
       ...(opts.ablate !== undefined ? { ablate: opts.ablate } : {}),
       ...(opts.maxAblate !== undefined ? { maxAblate: opts.maxAblate } : {}),

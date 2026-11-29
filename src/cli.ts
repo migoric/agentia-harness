@@ -178,6 +178,11 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'until',
     // 远程验证：候选会写到服务读的那个文件里（`remote` 段给映射，`allowStaging` 签字）
     'remote',
+    // 远程副作用断言：声明「服务会在 A2A metadata 里带回世界快照」
+    'remote-world',
+    // 判官：基线 / 候选 / 留出集 / regress 必须用**同一个**判官，否则两边的
+    // 通过率差里混着判官的口味（调优里的 `judge` 见 `tuningOf`）
+    'judge',
     // 预检发现「本地与远端不一致」时，显式用本地覆盖远端
     'sync-remote',
   ],
