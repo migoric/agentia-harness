@@ -39,7 +39,7 @@ export const BOARD_VIEWS = `
         return c;
       }
       card('最新通过率', last ? pct(last.passRate) : '—',
-        last ? last.passed + ' / ' + last.total + ' 条用例' : '还没有评测记录',
+        last ? passLabel(last) : '还没有评测记录',
         last ? (last.passRate >= 1 ? 'ok' : last.passRate >= 0.6 ? 'warn' : 'bad') : '');
       card('评测报告', o.counts.reports, o.counts.evals + ' 条用例 · ' + o.workspace.backend);
       card('RSI 轮次', o.counts.cycles,
@@ -93,7 +93,7 @@ export const BOARD_VIEWS = `
         line.style.marginTop = '10px';
         line.appendChild(bar(last.passRate));
         pRuns.body.appendChild(line);
-        pRuns.body.appendChild(el('div', 'h', last.passed + ' / ' + last.total + ' 条通过 · ' + pct(last.passRate)));
+        pRuns.body.appendChild(el('div', 'h', passLine(last)));
         var btn = el('button', 'ghost', '看逐条用例 →');
         btn.style.marginTop = '10px';
         btn.onclick = function () { location.hash = '#/runs/' + encodeURIComponent(last.name); };
@@ -195,7 +195,10 @@ export const BOARD_VIEWS = `
         root.appendChild(warn2);
       }
 
-      var p = panel('评测报告', '新的在前 · 点一行看逐条用例');
+      // 有采样的报告通过率是样本级、用例列是用例级，同行并存不是算错，只是两个口径
+      var anySampled = data.reports.some(sampledRun);
+      var p = panel('评测报告',
+        '新的在前 · 点一行看逐条用例' + (anySampled ? ' · 有采样的报告按次数计率' : ''));
       if (data.reports.length === 0) {
         p.body.appendChild(emptyBox('没有匹配的报告',
           onlyFailed ? '所有报告都全过了 —— 这是好消息。' : '评测报告落在 .workspace/reports/',
@@ -212,7 +215,7 @@ export const BOARD_VIEWS = `
               { text: r.passed + '/' + r.total, cls: 'num' },
               { text: tok(r.tokens), cls: 'num' },
               { text: money(r.costUsd), cls: 'num' },
-              { text: (r.agent || '—') + ' · ' + (r.model || '—'), cls: 'muted' },
+              { text: (r.agent || '—') + ' · ' + (r.model || '—'), cls: 'muted spread' },
               { text: when(r.finishedAt), cls: 'num muted' }
             ];
           }),
@@ -262,7 +265,9 @@ export const BOARD_VIEWS = `
         if (h) c.appendChild(el('div', 'h', h));
         cards.appendChild(c);
       }
-      card('通过率', pct(r.passRate), r.passed + ' / ' + r.total, r.passRate >= 1 ? 'ok' : r.passRate >= 0.6 ? 'warn' : 'bad');
+      // 明细在手，直接给精确的样本级分子分母，比在摘要上猜"有没有采样"准
+      card('通过率', pct(r.passRate), passFit(r),
+        r.passRate >= 1 ? 'ok' : r.passRate >= 0.6 ? 'warn' : 'bad');
       card('token', tok(r.tokens), '整轮累计');
       card('成本', money(r.costUsd), r.costKnown ? null : '模型未定价 —— 这是「不知道」不是 0');
       card('路由准确率', r.routeAccuracy === undefined ? '—' : pct(r.routeAccuracy), r.routeCases === undefined ? null : r.routeCases + ' 条声明了 route');

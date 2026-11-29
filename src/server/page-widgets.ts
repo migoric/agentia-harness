@@ -34,6 +34,54 @@ export const BOARD_WIDGETS = `
     t.appendChild(body);
     return t;
   }
+  /* ── 两个通过率的口径 ────────────────────────────────────── */
+  /*
+   * 报告里有两个都叫「通过」的数，分母不同：
+   *
+   * - passed / total —— **用例级**，一条用例过半样本通过才算这条过；
+   * - passRate —— **采样级**微平均，分子分母都是样本次数（见 evals/report.ts）。
+   *
+   * samples === 1 时两者逐位相同，并排写没事；样本多于一次时就会出现
+   * 「13 / 16 条通过 · 75.0%」这种看着像算错的组合（真值是 24 / 32 次）。
+   * 判据不读 samples 字段 —— 库后端没有这一列 —— 直接看 passRate × total
+   * 是否等于 passed：不等就说明有采样在分母里。
+   */
+  function sampledRun(r) {
+    return r && r.total > 0 && Math.abs(r.passRate * r.total - r.passed) > 0.5;
+  }
+  /* 卡片副标题（不带百分比，别和卡片上那个大数重复） */
+  function passLabel(r) {
+    return sampledRun(r)
+      ? r.total + ' 条用例 · 率按采样次数算'
+      : r.passed + ' / ' + r.total + ' 条用例';
+  }
+  /* 一行里既要说通过数又要说百分比时用它，两个口径分开写 */
+  function passLine(r) {
+    return sampledRun(r)
+      ? r.total + ' 条用例 · ' + pct(r.passRate) + '（按采样次数算）'
+      : r.passed + ' / ' + r.total + ' 条通过 · ' + pct(r.passRate);
+  }
+  /*
+   * 明细在手时给精确的样本级分子分母。老报告没写 passedSamples 就退回用例级
+   * 说法 —— 拿「passed ? 1 : 0」顶替会编出一个既不是样本级也不是用例级的数。
+   */
+  function passFit(r) {
+    var total = 0, passed = 0, any = false, complete = true;
+    (r.cases || []).forEach(function (c) {
+      var n = c.samples || 1;
+      if (n > 1) any = true;
+      total += n;
+      if (c.passedSamples === undefined) {
+        if (n > 1) complete = false;
+        passed += c.passed ? 1 : 0;
+      } else {
+        passed += c.passedSamples;
+      }
+    });
+    return any && complete
+      ? passed + ' / ' + total + ' 次通过 · ' + r.total + ' 条用例'
+      : r.passed + ' / ' + r.total + ' 条用例';
+  }
   function kv(pairs) {
     var d = el('div', 'kv');
     pairs.forEach(function (p) {

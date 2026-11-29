@@ -134,6 +134,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:12px}
    三个只放一个 40px 的标记，中间全是空白 */
 .tbl.flip th:first-child{width:100%}
 .tbl.flip td{white-space:nowrap}
+/* 数字表：让**某一个文字列**吃掉剩余宽度，其余列缩到内容宽。
+   不加这句时 auto 布局把余量均摊给每一列，短列之间会裂出几十像素的洞 ——
+   一行数据被拉成散落的几段，读起来像没对齐。标在哪一列，洞就落在那一列里 */
+.tbl .spread{width:100%}
 
 /* 状态标记：方角、等宽、只染字色 —— 不做彩色药丸 */
 .pill{display:inline-flex;align-items:center;gap:4px;border-radius:2px;padding:0 5px;

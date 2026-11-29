@@ -291,6 +291,29 @@ describe('只读面', () => {
     });
   });
 
+  it('看板源码里不许出现反引号（模板字面量会被当场截断）', async () => {
+    await withServer(async (base) => {
+      // 内联脚本整体活在一个模板字面量里，注释里写一个反引号就会把字符串截断，
+      // 而 tsc 报的是一串「Module declaration names may only use ' or " quoted
+      // strings」—— 看不出根因。这条测试把「编辑时的一秒」换成「CI 里的一行」。
+      const html = await (await fetch(`${base}/`)).text();
+      const at = html.indexOf('`');
+      assert.equal(at, -1, `看板 HTML 第 ${at} 个字符处出现反引号`);
+    });
+  });
+
+  it('两个通过率口径分开写（采样级 vs 用例级不同分母）', async () => {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      // samples > 1 时 passRate 按样本次数算、passed/total 按用例算，
+      // 并排写会变成「13 / 16 条通过 · 75.0%」。页面必须走这两个包装函数。
+      assert.match(html, /function sampledRun\(/);
+      assert.match(html, /function passLabel\(/);
+      assert.match(html, /function passFit\(/);
+      assert.ok(!/' 条通过 · ' \+\s*pct\(last\.passRate\)/.test(html), '别再把用例数与采样率并排拼');
+    });
+  });
+
   it('回归：GET /v1/run 仍是 405（只读面没把写入口吞掉）', async () => {
     await withServer(async (base) => {
       // 只验 GET：POST 会真的去调模型（这个测试没有注入 client）。

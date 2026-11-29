@@ -86,8 +86,8 @@ export const BOARD_VIEWS_EXTRA = `
               { text: c.cycleId + (c.dryRun ? ' · dry-run' : ''), cls: 'name' },
               { text: when(c.at), cls: 'num muted' },
               { text: c.verified, cls: 'num' },
-              { text: c.accepted, cls: 'num' + (c.accepted > 0 ? ' ok' : '') },
-              { text: c.targets.join(', ') || '—', cls: 'muted' },
+              { text: c.accepted, cls: 'num' + (c.accepted > 0 ? ' ok' : ' muted') },
+              { text: c.targets.join(', ') || '—', cls: 'muted spread' },
               { text: c.tokens === undefined || c.tokens === null ? '—' : tok(c.tokens), cls: 'num' },
               { text: c.costUsd === undefined || c.costUsd === null ? '—' : money(c.costUsd), cls: 'num' }
             ];
