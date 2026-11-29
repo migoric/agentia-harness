@@ -123,6 +123,36 @@ describe('discoverAssets', () => {
     assert.equal(set.agents.length, 0);
   });
 
+  // 跨仓格式锚点：这份夹具与 agentia-service `tests/prompt-file.test.ts` 里的是**同一份
+  // 文本、同一个期望正文**。两仓各有一份 frontmatter 解析器（刻意不引转换层），保真的
+  // 机制就是这组钉死的「同一文件 ⇒ 同一正文」。改切分规则（分隔行、trim 口径）前先看
+  // 另一侧是否也改了。
+  it('与服务侧读同一份文件 ⇒ 同样的正文（跨仓格式锚点）', () => {
+    const root = workspace();
+    write(
+      root,
+      'agents/report.md',
+      '---\n' +
+        'name: report\n' +
+        'version: 2\n' +
+        'description: 报告助手\n' +
+        'tools: [search, edit]\n' +
+        'maxIterations: 5\n' +
+        '---\n' +
+        '\n' +
+        '你是报告助手。\n' +
+        '\n' +
+        '## 步骤\n' +
+        '先想后写。\n',
+    );
+    const set = discoverAssets({ skills: join(root, 'skills'), agents: join(root, 'agents') });
+    assert.equal(
+      set.agents[0]?.body,
+      '你是报告助手。\n\n## 步骤\n先想后写。',
+      '正文抽取口径必须与服务侧 prompt-file.ts 一致',
+    );
+  });
+
   it('改一个字全体指纹就变（RSI 的归因前提）', () => {
     const root = workspace();
     const p = write(root, 'skills/s.md', '---\ndescription: 描述\n---\n原始正文\n');

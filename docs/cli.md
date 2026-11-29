@@ -81,7 +81,8 @@ harness rsi accept --from <json>   手写提案也过完整验证门才采纳
 
 ```
   --remote <url>        远程跑轮次（覆盖配置里的 remote.url）
-  --sync-remote         预检发现「本地与远端不一致」时，用本地覆盖远端（写文件 + 重载）
+  --sync-remote         预检发现「harness 资产 / 映射文件 / 服务」三方不一致时，
+                        用本地资产覆盖映射文件并重载，随后再复核一次
 ```
 
 `--remote` 也适用于 `rsi regress`（只读，不需要 `allowStaging`）与 `rsi accept`（要跑同一套门，

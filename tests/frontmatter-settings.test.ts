@@ -43,6 +43,8 @@ function agent(over: Partial<AgentAsset> = {}): AgentAsset {
     maxCostUsd: undefined,
     subagents: [],
     policyFields: {},
+    retired: false,
+    referencesOnDemand: false,
     ...over,
   };
 }
@@ -60,6 +62,8 @@ function skill(over: Partial<SkillAsset> = {}): SkillAsset {
     toolsDeclared: false,
     maxIterations: undefined,
     policyFields: {},
+    retired: false,
+    referencesOnDemand: false,
     ...over,
   };
 }

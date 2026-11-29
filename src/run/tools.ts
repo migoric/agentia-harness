@@ -7,6 +7,7 @@ import {
 } from '@migor/agentia';
 import type { AgentAsset, AssetSet, SkillAsset } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
+import { REFERENCE_TOOL, referenceTool, splitReferences } from './references.js';
 
 /**
  * 子循环没指定模型时的兜底 —— 取本工程**实际生效**的模型（`config.model ??
@@ -62,7 +63,7 @@ export function buildSkillTools(
   skills: readonly SkillAsset[],
   defaults: SubloopDefaults = {},
 ): AgentTool[] {
-  assertNoCycles(skills);
+  assertNoCycles(skills.filter((s) => !s.retired));
   const byName = new Map(skills.map((s) => [s.name, s]));
   const built = new Map<string, AgentTool>();
 
@@ -74,6 +75,20 @@ export function buildSkillTools(
       throw new HarnessError(
         'asset.missing',
         `技能引用不存在的能力 "${name}"（可用: ${[...byName.keys()].sort().join(', ') || '无'}）`,
+      );
+    }
+    // 第三层：参考段按需加载（见 references.ts）。装配期就切好并查重名 ——
+    // 留到运行期才炸，症状是「某次调用莫名其妙多了个同名工具」。
+    const split = asset.referencesOnDemand
+      ? splitReferences(asset.body)
+      : { system: asset.body, references: [] };
+    if (
+      split.references.length > 0 &&
+      (asset.name === REFERENCE_TOOL || asset.tools.includes(REFERENCE_TOOL))
+    ) {
+      throw new HarnessError(
+        'asset.invalid',
+        `技能 "${asset.name}" 开了 references: on-demand，但它或它的 tools 里已有名为 "${REFERENCE_TOOL}" 的工具 —— 重名会让模型随机选`,
       );
     }
     const tool: AgentTool = {
@@ -89,13 +104,17 @@ export function buildSkillTools(
           );
         }
         const { task } = input as SkillInput;
-        const subTools = asset.tools.map((n) => build(n));
+        // 退役的技能从工具表里静默消失（消融采纳后的状态）；引用它的技能照常装配
+        const subTools = [
+          ...asset.tools.filter((n) => byName.get(n)?.retired !== true).map((n) => build(n)),
+          ...(split.references.length > 0 ? [referenceTool(split.references)] : []),
+        ];
         const model = asset.model ?? defaults.model;
         const maxIterations = asset.maxIterations ?? defaults.maxIterations;
         const r = await runCapabilityLoop(ctx, {
           name: asset.name,
           input: task,
-          system: asset.body,
+          system: split.system,
           ...(subTools.length > 0 ? { tools: subTools } : {}),
           ...(model !== undefined ? { model } : {}),
           ...(maxIterations !== undefined ? { maxIterations } : {}),
@@ -111,7 +130,7 @@ export function buildSkillTools(
     return tool;
   };
 
-  return skills.map((s) => build(s.name));
+  return skills.filter((s) => !s.retired).map((s) => build(s.name));
 }
 
 interface SkillInput {
@@ -140,13 +159,16 @@ export function buildTools(
   set: AssetSet,
   defaults: SubloopDefaults = {},
 ): AgentTool[] {
+  const active = set.skills.filter((s) => !s.retired);
   const skillByName = new Map(buildSkillTools(set.skills, defaults).map((t) => [t.name, t]));
   const agentByName = new Map(set.agents.map((a) => [a.name, a]));
   const built = new Map<string, AgentTool>();
-  const allSkills = set.skills.map((s) => s.name);
+  const activeNames = new Set(active.map((s) => s.name));
+  const allSkills = active.map((s) => s.name);
 
-  /** 未声明 = 全部（见上）；声明了就严格按清单 */
-  const skillsOf = (a: AgentAsset): readonly string[] => (a.toolsDeclared ? a.tools : allSkills);
+  /** 未声明 = 全部（见上）；声明了就严格按清单；退役的不论声明与否都不挂 */
+  const skillsOf = (a: AgentAsset): readonly string[] =>
+    (a.toolsDeclared ? a.tools : allSkills).filter((n) => activeNames.has(n));
 
   const requireSkill = (name: string): AgentTool => {
     const t = skillByName.get(name);

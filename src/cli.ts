@@ -76,6 +76,9 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --max-cost <usd>      整次运行的成本上限（--rounds 下跨轮共享；覆盖配置 maxCostUsd）
     --max-tokens <n>      整次运行的 token 上限（模型没定价时美元闸读不出数，靠它兜底）
     --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
+    --ablate              消融对照：对被调用过的技能各提一条「整份退役」提案（机械提案，不走模型）
+    --max-ablate <n>      本轮最多验证几条消融提案（缺省 1，不占 --max-verify）
+    --ablate-min-gain <x> 消融采纳的降幅下限（成本或 token，缺省 0.1）
     --watch               常驻推进：一轮一改、串行、有节流与停手条件（D9：写权限只在进程里）
     --every <s>           轮与轮之间的间隔秒数（缺省 900）
     --max-rounds <n>      最多跑几轮
@@ -143,6 +146,9 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'max-tokens',
     'rounds',
     'shrink-every',
+    'ablate',
+    'max-ablate',
+    'ablate-min-gain',
     'revert',
     'from',
     'timeout',

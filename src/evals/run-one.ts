@@ -7,6 +7,7 @@ import type { RunOutcome } from '../run/runner.js';
 import { mergeTraces } from '../run/trace-merge.js';
 import { combineAbort } from '../util/abort.js';
 import { check } from './check.js';
+import { struggleField } from './struggle.js';
 import type { CaseResult, EvalCase } from './types.js';
 
 /**
@@ -169,6 +170,7 @@ export async function runOne(
             compactions: bs.compactions,
             toolCalls: bs.toolCalls,
           }),
+      ...(spent === undefined ? {} : struggleField(spent)),
       ...(plannedTurns === undefined ? {} : { turns: plannedTurns }),
       ...(failedTurn === undefined ? {} : { failedTurn }),
       // 期望路由随结果落盘（见 `CaseResult.expectRoute`）：基线报告可能是上一版用例写的，
@@ -197,6 +199,8 @@ export async function runOne(
     peakContextTokens: bs.peakContextTokens,
     compactions: bs.compactions,
     toolCalls: bs.toolCalls,
+    // 挣扎信号：断言过了也可能很费劲（见 evals/struggle.ts）
+    ...struggleField(out.trace),
     durationMs: out.durationMs,
     stopReason: out.stopReason,
     excerpt: out.text.slice(0, 400),

@@ -183,11 +183,14 @@ export function revertLast(config: WorkspacePaths, id?: string): RevertResult {
     throw new HarnessError('asset.missing', `回滚目标 "${last.target}" 已不存在`);
   }
   // 回滚同时恢复 frontmatter：把采纳前的原值写回，删掉采纳时新增的字段行。
+  // 消融采纳只写过 `retired: true`，回滚就是删掉这一行（技能重新上架）。
   const settingsBefore = last.settingsBefore ?? {};
-  const removeKeys =
-    last.settings === undefined
+  const removeKeys = [
+    ...(last.settings === undefined
       ? []
-      : Object.keys(last.settings).filter((k) => !(k in settingsBefore));
+      : Object.keys(last.settings).filter((k) => !(k in settingsBefore))),
+    ...(last.ablated === true ? ['retired'] : []),
+  ];
   atomicWrite(asset.path, renderFile(asset.path, last.before, settingsBefore, removeKeys));
 
   const restored = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });

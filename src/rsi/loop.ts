@@ -4,10 +4,11 @@ import type { CycleOptions } from './cycle-options.js';
 export type { CycleOptions } from './cycle-options.js';
 
 import { splitReport } from '../evals/split.js';
+import { type AblateQueue, ablateQueue, DEFAULT_ABLATE_GAIN } from './ablate.js';
 import { acceptProposal } from './accept.js';
-import { proposeAlternate } from './alternate.js';
 import { attribute, collectFailures } from './attribute.js';
 import { audienceFrom } from './audience.js';
+import { alternateFrom, proposeFrom, verifyWith } from './cycle-calls.js';
 import { makeSink } from './cycle-sink.js';
 import { makeCycleId } from './cycles.js';
 import { runHoldoutStage } from './holdout-stage.js';
@@ -16,7 +17,10 @@ import { DEFAULT_SHRINK_POLICY, partitionForShrink, shrinkState } from './shrink
 import { Spender } from './spender.js';
 import { filterTargets } from './target-filter.js';
 import type { CycleReport, Proposal, VerifyOutcome } from './types.js';
-import { isWorthAccepting, verifyProposal } from './verify.js';
+import { whyNotWorthAccepting } from './verify.js';
+
+/** 「没有任何用例变好」的原话 —— 简化轮在这句上换成简化轮的说法 */
+const NOT_BETTER = '没有任何用例变好（仅"没变差"，不值得改动资产）';
 
 /**
  * 一轮 RSI —— 五步编排。
@@ -105,18 +109,13 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
 
   await spending.charge(fullBaseline.costUsd, fullBaseline.costKnown, fullBaseline.tokens);
 
-  // 预算闸：基线就跑完闸就关了，直接收工。此时连提案都不提 —— 提案那一步要再调一次
-  // 模型，在「已经超预算」的前提下继续花钱是最没道理的。
-  //
-  // 这里同时覆盖 `blind`（设了美元上限但成本读不出、又没给 token 兜底）：那种情况下
-  // 闸是瞎的，继续跑等于在一个看不见的账上烧钱。停下来并把原因写进报告（`stoppedBy`），
-  // 比事后从账单上发现「--max-cost 从来没生效过」便宜得多。
-  //
-  // 但「瞎」有两种，只有一种是绝境：**能读余额的端点**上，刚才那一步已经用真实扣费
-  // 对过账了（`reconcile`），`blind` 自然消失，闸按账单判 —— 这才是 `--max-cost`
-  // 对未定价模型应有的行为。读不到余额时才退回停机。
-  if (spending.exceeded()) {
-    return finish(() => ({
+  // 预算闸：基线跑完闸就关了，连提案都不必提（那一步也烧钱）。「瞎」有两种：能读余额的
+  // 端点上 reconcile 已对过账，闸按账单判；读不到才退回停机（`blind`）—— 在看不见的
+  // 账上继续烧，比事后从账单发现「--max-cost 从未生效」贵得多。
+  /** 提案之前就收工也落一份空轮记录（含 dryRun：这是 RSI 可审计的唯一物理依据）。
+   *  没有 historyConsulted：这条路径根本没走到提案那一步（见 CycleReport 的三态说明）。 */
+  const bail = (over: boolean) =>
+    finish(() => ({
       modes: [],
       proposals: [],
       verified: [],
@@ -126,50 +125,53 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
       dryRun,
       costUsd: spending.spentUsd,
       costKnown: spending.costKnown,
-      budget: spending.snapshot(true),
+      budget: spending.snapshot(over),
       shrink: shrinkFacts,
-      // 没有 historyConsulted：这条路径根本没走到提案那一步（见 CycleReport 的三态说明）
     }));
-  }
+
+  if (spending.exceeded()) return bail(true);
+
+  // 消融（`--ablate`）：「整份退役会不会更好」的对照实验，机械提案、不走模型
+  // （规则与判据都在 `ablate.ts`）。简化轮不做；零失败不再是收工条件。
+  const ablateOn = opts.ablate === true && !shrink.required;
+  const ablateMinGain = opts.ablateMinGain ?? DEFAULT_ABLATE_GAIN;
+  const maxAblate = opts.maxAblate ?? 1;
 
   const samples = collectFailures(baseline);
-  if (samples.length === 0) {
-    return finish(() => ({
-      modes: [],
-      proposals: [],
-      verified: [],
-      accepted: [],
-      rejected: [],
-      baseline: fullBaseline,
-      dryRun,
-      costUsd: spending.spentUsd,
-      costKnown: spending.costKnown,
-      budget: spending.snapshot(false),
-      shrink: shrinkFacts,
-      // 同上：没有失败模式就没有提案，也就没有「参考了几条历史」
-    }));
-  }
+  if (samples.length === 0 && !ablateOn) return bail(false);
 
   const modes = attribute(samples);
+  // 「这次绿灯证明不了什么」的事实只有编排层知道（它手里有 split 与成本读数），提案器不猜
+  const manifestFacts = {
+    holdout: holdoutBaseline !== undefined,
+    repeat: opts.repeat ?? 1,
+    costKnown: fullBaseline.costKnown,
+  };
+  /** 带理由的采纳判据：门放行只是「没变坏」，还得有一项可机械核对的收益 */
+  const whyReject = (o: VerifyOutcome, p: Proposal): string | undefined => {
+    const mode = modes.find((m) => m.id === p.modeId);
+    return whyNotWorthAccepting(o, {
+      shrink: shrink.required,
+      minReduction,
+      ...(mode !== undefined ? { mode } : {}),
+      ablateMinGain,
+    });
+  };
   // 「这个资产还被哪些用例用着」—— 让提案者提前知道回归门会拿哪一批用例比。
   // 不给它，模型只会盯着失败的那一条改，然后弄坏另一条（真机上连续两轮都是这样）
   const audience = audienceFrom(baseline);
-  const proposed = await opts.proposer.propose({
+  const proposed = await proposeFrom(opts, {
     modes,
-    assets: opts.assets,
-    config: opts.config,
-    ...(opts.client !== undefined ? { client: opts.client } : {}),
-    ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
-    ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-    history: lessons,
+    lessons,
     audience,
-    // 只说"请简化"不够 —— 必须给出目标字数（`renderShrink`），否则模型交出的
-    // 是措辞层面的微调，长度几乎不变，然后被配额判据一条条拒掉
-    ...(shrink.required && shrink.reason !== undefined
-      ? { shrink: { reason: shrink.reason, minReduction } }
-      : {}),
+    // 只说"请简化"不够 —— 必须给出目标字数（`renderShrink`）
+    shrink:
+      shrink.required && shrink.reason !== undefined
+        ? { reason: shrink.reason, minReduction }
+        : undefined,
+    manifestFacts,
   });
-  // 可变：备用目标会往里追加一条（见下面的「备用目标」段），记录里要能看见它
+  // 可变：消融与备用目标会往里追加（见下面两段），记录里要能看见它们
   const proposals: Proposal[] = [...proposed.proposals];
   // 提案也烧钱，且发生在预算闸第一次检查之前 —— 只记基线与候选时 `--max-cost`
   // 是系统性偏低的（真模型上一轮提案器可能比一条用例还贵）。成本与产出同一次返回，
@@ -194,6 +196,16 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     minReduction,
   );
   rejected.push(...blocked);
+  // 消融提案的排队规则（按调用次数排序 / 上限 / 目标过滤）都在 `ablate.ts` —— 这里只收结果
+  const ablating: AblateQueue = ablateOn
+    ? ablateQueue(baseline, opts.assets, {
+        maxAblate,
+        facts: manifestFacts,
+        ...(opts.allowedTargets !== undefined ? { allowedTargets: opts.allowedTargets } : {}),
+      })
+    : { verify: [], skipped: 0, rejected: [] };
+  rejected.push(...ablating.rejected);
+  proposals.push(...ablating.verify);
 
   /**
    * 验一个提案；通过就记成赢家。
@@ -217,20 +229,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     }
     let outcome: VerifyOutcome;
     try {
-      outcome = await verifyProposal({
-        config: opts.config,
-        assets: opts.assets,
-        baseline,
-        proposal,
-        ...(opts.stage !== undefined ? { stage: opts.stage } : {}),
-        ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
-        ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
-        ...(opts.client !== undefined ? { client: opts.client } : {}),
-        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-        ...(opts.gateOptions !== undefined ? { gateOptions: opts.gateOptions } : {}),
-        ...pickTuning(opts),
-        only: views.trainCases,
-      });
+      outcome = await verifyWith(opts, baseline, proposal, views.trainCases);
     } catch (e) {
       // 验证本身失败（补丁过期、装配错）不该让整轮崩掉：记下来，下一个提案继续
       rejected.push({
@@ -250,14 +249,14 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
       rejected.push({ proposal, reason: outcome.gate.reason });
       return;
     }
-    if (!isWorthAccepting(outcome, { shrink: shrink.required, minReduction })) {
-      // 门放行但没有任何用例变好：这只是「没变坏」，不值得落盘（会污染 git 历史）。
-      // 简化轮是唯一例外 —— 那一轮想要的正是「不变差但更小」
+    const why = whyReject(outcome, proposal);
+    if (why !== undefined) {
       rejected.push({
         proposal,
-        reason: shrink.required
-          ? '没有用例变好，且补丁没有真正变小（简化轮要求净减少）'
-          : '没有任何用例变好（仅"没变差"，不值得改动资产）',
+        reason:
+          shrink.required && why === NOT_BETTER
+            ? '没有用例变好，且补丁没有真正变小（简化轮要求净减少）'
+            : why,
       });
       return;
     }
@@ -273,31 +272,23 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     rejected.push({ proposal, reason: `超过本轮验证上限（${maxVerify}），本次不验证` });
   }
 
+  // 消融排在备用目标**之前**：它不花模型调用，先成了就省下那一次；没成，备用逻辑不变
+  for (const proposal of ablating.verify) await consider(proposal);
+
   /**
    * 备用目标 —— 首选全被否之后，换另一个资产再提一次案。
    *
-   * 决策全在 `alternate.ts`（换谁、还能不能换、不遵守排除列表时怎么办），这里只负责
-   * 记账、把它交给同一套判定。三条边界（简化轮不做 / 每轮一次 / 不占 maxVerify）
-   * 也写在那里 —— 编排读起来该像流水线，而不是一份判据清单。
-   *
-   * `proposals.length > 0` 是必要前提：一条提案都没有说明模型自己说了「改不出来」，
-   * 这时换目标再问一遍，`avoidTargets` 是空的、它会选同一个目标、给出同一个答案 ——
-   * 花一次调用买一个已知结果。
+   * 决策（换谁、还能不能换）都在 `alternate.ts`。`proposals.length > 0` 是必要前提：
+   * 一条提案都没有说明模型自己说了「改不出来」，再问一遍只会买到同一个已知答案。
    */
   let alternate: CycleReport['alternate'];
   if (winner === undefined && !shrink.required && !spending.exceeded() && proposals.length > 0) {
-    const attempt = await proposeAlternate({
+    const attempt = await alternateFrom(opts, {
       modes,
-      assets: opts.assets,
-      config: opts.config,
-      proposer: opts.proposer,
-      avoided: proposals.map((p) => p.patch.target),
-      history: lessons,
+      lessons,
       audience,
-      ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
-      ...(opts.client !== undefined ? { client: opts.client } : {}),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      ...(opts.allowedTargets !== undefined ? { allowedTargets: opts.allowedTargets } : {}),
+      avoided: proposals.map((p) => p.patch.target),
+      manifestFacts,
     });
     if (attempt !== undefined) {
       // 这一次提案也花钱，且发生在预算闸之后 —— 不记它，`--max-cost` 会偏低
@@ -337,15 +328,14 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
       if (i >= 0) verified[i] = winner;
     }
   }
-  if (
-    winner !== undefined &&
-    !isWorthAccepting(winner, { shrink: shrink.required, minReduction })
-  ) {
-    rejected.push({
-      proposal: winner.proposal,
-      reason: `留出集未通过：${winner.holdout?.gate.reason ?? '未知原因'}`,
-    });
-    winner = undefined;
+  // 走到这一步只可能新失败在留出集上（train 侧的判据进赢家前已经过了）；
+  // `whyNotWorthAccepting` 的理由已带「留出集未通过」前缀，直接用、不再叠一层
+  if (winner !== undefined) {
+    const why = whyReject(winner, winner.proposal);
+    if (why !== undefined) {
+      rejected.push({ proposal: winner.proposal, reason: why });
+      winner = undefined;
+    }
   }
   if (winner !== undefined) {
     if (!dryRun) {
@@ -382,6 +372,16 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     shrink: shrinkFacts,
     ...(holdoutBatch === undefined ? {} : { holdoutBatch }),
     ...(alternate === undefined ? {} : { alternate }),
+    // 三态：缺席 = 没开消融；开了就落盘（哪怕零条），分清「没试」与「试了、技能确实有用」
+    ...(ablateOn
+      ? {
+          ablate: {
+            proposed: ablating.verify.length,
+            skipped: ablating.skipped,
+            minGain: ablateMinGain,
+          },
+        }
+      : {}),
   }));
 }
 

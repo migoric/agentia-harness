@@ -1,4 +1,5 @@
 import { type AgentStopReason, isSuccessStopReason } from '@migor/agentia';
+import { describeStruggle, struggleKinds, struggleScore } from '../evals/struggle.js';
 import type { EvalReport } from '../evals/types.js';
 import { fingerprint } from '../util/hash.js';
 import type { FailureKind, FailureMode, FailureSample, TargetHint } from './types.js';
@@ -14,11 +15,13 @@ import type { FailureKind, FailureMode, FailureSample, TargetHint } from './type
  * 数据来源，丢了它提案就只能猜第一个 agent。
  */
 export function collectFailures(report: EvalReport): FailureSample[] {
+  // 两种样本：断言失败的；断言过了但 trace 里有挣扎信号的（见 evals/struggle.ts）。
+  // 后者的 failures 是一句机械描述，classify 据此判成 struggle。
   return report.cases
-    .filter((c) => !c.passed)
+    .filter((c) => !c.passed || (struggleScore(c.struggle) ?? 0) > 0)
     .map((c) => ({
       case: c.name,
-      failures: c.failures,
+      failures: c.passed ? [`过程挣扎：${describeStruggle(c.struggle!)}`] : c.failures,
       stopReason: c.stopReason,
       tokens: c.tokens,
       iterations: c.iterations,
@@ -27,6 +30,7 @@ export function collectFailures(report: EvalReport): FailureSample[] {
       ...(c.peakContextTokens !== undefined ? { peakContextTokens: c.peakContextTokens } : {}),
       ...(c.compactions !== undefined ? { compactions: c.compactions } : {}),
       ...(c.toolCalls !== undefined ? { toolCalls: c.toolCalls } : {}),
+      ...(c.struggle === undefined ? {} : { struggle: c.struggle }),
       excerpt: c.excerpt,
       ...(c.traceId !== undefined ? { traceId: c.traceId } : {}),
       skills: c.skills,
@@ -128,6 +132,13 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
     return 'unknown';
   })();
 
+  // 挣扎样本：断言过了、只有机械描述的失败条目 ⇒ 它不是结果失败，是过程浪费。
+  // 放在硬分类之后、四维之前：若同一条用例既有真实断言失败又有挣扎，真实失败优先
+  // （修好结果比省 token 紧要），挣扎读数仍进签名档位。
+  if (kind === 'unknown' && pats.length > 0 && pats.every((p) => p.startsWith('过程挣扎'))) {
+    kind = 'struggle';
+  }
+
   // 四维归因：只在「结果不对」这一类里用行为读数细分，不抢上面更硬的分类
   // （budget / 工具错 / 抛错 / 绕圈 / 非正常收尾各有明确修法，不该被读数改写）。
   // 两条证据都要求字段**有值**（缺席 = 没 trace = 不知道，绝不当 0 用）：
@@ -153,7 +164,13 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
   if (s.toolCalls !== undefined && s.toolCalls > 0) dims.push(`tools${s.toolCalls}`);
   if (s.iterations >= 5) dims.push(`iter${bucket(s.iterations)}`);
   const tag = dims.length === 0 ? '' : ` [${dims.join(' ')}]`;
-  const base = joined === '' ? `${s.stopReason}` : joined;
+  // 挣扎模式按信号**种类**聚（精确计数留在样本的 failures 里给提案器看）
+  const base =
+    kind === 'struggle' && s.struggle !== undefined
+      ? struggleKinds(s.struggle)
+      : joined === ''
+        ? `${s.stopReason}`
+        : joined;
   return { kind, signature: base + tag };
 }
 

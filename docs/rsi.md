@@ -329,6 +329,29 @@ RRSI 的对照组就是这么长成 3.80M tokens / 更低 OOD 的。
 `remote-call`、`watch-resilience`、`spend-ledger`、`rsi-doctor`），门禁
 `npm run check` 全绿。
 
+## 远程链路的四处静默失效（2026-11-29）
+
+`rsi --remote` / `eval --remote` 走 HTTP 调服务的 A2A。下面四处都不会报错，只会让报告
+在**看不出来**的地方失真 —— 而错误结论比没有结论贵得多。
+
+| # | 缺口 | 旧行为 | 现在 |
+|---|---|---|---|
+| 1 | A2A 调用没有幂等与重试 | 一次 429/502/503/504 就让整轮失败；消息没有 `messageId`，重发就是第二个任务 | 每个逻辑请求带稳定 `messageId`（`contextId:turn:正文指纹`，重试复用）；对 429/502/503/504 退避重试 3 次（200/600/1500ms + 抖动），4xx 与 500 不重试，用尽后报「试过几次」 |
+| 2 | blocking 回非终态直接判失败 | 服务在自己的等待窗口内没等到终态时回 `working` / `submitted`（意图层回 `accepted`），harness 把「还在跑」记成退化 | 拿 taskId 走 `tasks/get` 等到终态（上限 = 调用超时，缺省 5 分钟），再按同一个 `okOf` / `stopReasonOf` 判；超时报错带 taskId 供继续查 |
+| 3 | usage / toolCalls 缺失时静默记 0 | 意图入口只报 router 自己那次 run 的 usage、没有 toolCalls，报告里 token 偏低、技能为空 | 有 taskId 且缺读数时用 `tasks/get` 补一次（读 task.metadata 的同名字段）；补不到就是 `undefined`（报告 `costKnown:false` / `costNote:'unreported'`），**不填 0** |
+| 4 | 预检只对账「映射文件 vs 服务」 | 映射指向仓库外的一份提示词时，服务与映射文件一致但评测的不是 `agents/<id>.md` | 三方对账（服务 = 映射文件 = harness 资产），正文口径（frontmatter 之后的 sha256 前 12 位）；不一致拒绝开跑，`--sync-remote` 推完再复核一次 |
+
+两条口径值得单独记住：
+
+- **意图入口的 usage 不能当这条用例的成本**。它只覆盖 router 的派单判断，任务本体的
+  花费在 task.metadata 里。拿前者当读数会系统性低估，而低估会让成本门放过「贵了一倍」。
+- **「任务已终态」不等于「读数齐全」**。终态只说明任务结束；usage / toolCalls 仍可能
+  缺席，所以补查的判据是字段缺失，不是状态。
+
+验证面：`tests/remote-runner.test.ts`（messageId 稳定性、四种状态码的退避、退避用尽、
+working/submitted/accepted 的轮询、补查成功/失败）与 `tests/remote-stage.test.ts`
+（三方对账、harness 资产缺位、正文口径固定向量）。
+
 ## 真模型跑出来的两个口径问题（2026-11-28）
 
 用 DeepSeek 真端点跑完整闭环时暴露的，mock 下都看不见 —— 假端点的输出长度几乎恒定。
@@ -467,7 +490,7 @@ RSI 的一轮是「改资产 → 用改过的资产重跑 → 比较」。本地
 ### 一轮里的顺序（顺序本身就是安全性）
 
 ```
-回收旧 pending  →  allowStaging  →  预检本地/远端 digest 一致
+回收旧 pending  →  allowStaging  →  预检三方 digest 一致
    →  proposer  →  stage(写盘 + reload)  →  跑远程评测  →  restore(写回 + reload)  →  门
 ```
 
@@ -476,10 +499,14 @@ RSI 的一轮是「改资产 → 用改过的资产重跑 → 比较」。本地
 1. **回收排在最前面**，哪怕 `allowStaging` 已经关掉：上一轮崩在「写盘之后」时，盘上留着
    一个没被验证过的提示词，还原是安全动作，不该被开关挡住。
 2. **预检不一致就拒绝开跑**，除非显式 `--sync-remote`。不一致意味着基线不是当前资产跑
-   出来的，于是「通过率涨了」可能只是远端本来就不一样。实测报错长这样：
+   出来的，于是「通过率涨了」可能只是远端本来就不一样。预检比的是**三方**：
+   服务 `/admin/prompts` 报的 digest、`remote.prompts` 指向文件的正文 digest、
+   harness 资产（`agents/<id>.md`）的正文 digest —— 前两者一致而第三者不一致时，
+   被评测的根本不是 RSI 要改的那份。实测报错长这样：
 
    ```
-   agent:report: 本地 a1743d33afbd / 远端 4c8dfb0f0857
+   agent:report: 映射文件 a1743d33afbd / 服务 4c8dfb0f0857
+   agent:report: harness 资产 9be0c1d2a4f7 / 映射文件 a1743d33afbd
    ```
 
 3. **restore 之后必须 reload**。只把文件写回去而不重载，服务仍跑着未验证的候选 ——

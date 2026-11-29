@@ -14,8 +14,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import type { AssetSet } from '../assets/types.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { type AssetSet, findAsset } from '../assets/types.js';
 import type { HarnessConfig, RemoteConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { atomicWrite } from './journal.js';
@@ -61,8 +62,16 @@ export interface PreflightRow {
   readonly target: string;
   readonly agent: string;
   readonly file: string;
+  /** `remote.prompts` 指向的那个文件的正文 digest（服务实际会加载的那份） */
   readonly local: string;
+  /** 服务 `/admin/prompts` 报的 digest */
   readonly remote: string | undefined;
+  /**
+   * harness 资产（`agents/<id>.md` 或已发现的 `AssetSet`）**正文** digest。
+   * `undefined` = harness 里根本没有这个 agent —— 映射指向了仓库外的另一份提示词。
+   */
+  readonly asset: string | undefined;
+  /** 两步对账都过：服务 = 映射文件 **且** 映射文件 = harness 资产 */
   readonly ok: boolean;
 }
 
@@ -117,12 +126,18 @@ export class RemoteStager {
   }
 
   /**
-   * 预检：远端每个 agent 的 digest 必须与本地文件一致。
+   * 预检：**三方对账** —— 服务报的 digest = `remote.prompts` 指向的文件 = harness 资产。
    *
-   * 不一致意味着「远端跑的不是你以为的那份」—— 在这种状态下开始一轮 RSI，基线本身就
-   * 是个谎：提案是通过率变化算出来的，而基线不是当前资产跑出来的。
+   * 只比前两者是不够的：`remote.prompts` 完全可以指向仓库外的另一份提示词（或一份忘了
+   * 同步的旧副本），那时「服务 = 映射文件」成立，但被评测的正文根本不是 `agents/<id>.md`
+   * 里那一份 —— 于是 RSI 改 A、评 B，通过率变化与提案无关。这种状态下开始一轮 RSI，
+   * 基线本身就是个谎。
+   *
+   * @param assets 已发现的资产集（CLI 手里就有）。不给时退化成读 `agents/<id>.md`；
+   *   那条路径只认最朴素的文件布局（`agents/<dir>/AGENT.md` 不在其中），所以生产调用点
+   *   一律传 assets。
    */
-  async preflight(): Promise<PreflightResult> {
+  async preflight(assets?: AssetSet): Promise<PreflightResult> {
     // GET 是幂等的：一次 502 / 连接重置不该让整轮 RSI 直接失败
     const res = await this.#call<PromptsResponse>(this.#remote.promptsPath, {
       method: 'GET',
@@ -136,11 +151,36 @@ export class RemoteStager {
     const rows: PreflightRow[] = [];
     for (const [target, file] of Object.entries(this.#remote.prompts)) {
       const agent = target.slice('agent:'.length);
+      // 两份本地文件都用**正文**口径：服务端算的是 frontmatter 之后的正文，
+      // `util/hash.ts` 的整文件指纹在这里会把「只是 frontmatter 不同」误报成漂移
       const local = bodyDigest(readBody(file));
       const remote = remoteDigests.get(agent);
-      rows.push({ target, agent, file, local, remote, ok: remote === local });
+      const asset = this.#assetDigest(assets, target, agent);
+      rows.push({
+        target,
+        agent,
+        file,
+        local,
+        remote,
+        asset,
+        ok: remote === local && asset === local,
+      });
     }
     return { ok: rows.every((r) => r.ok), rows };
+  }
+
+  /**
+   * harness 资产的**正文** digest；资产集与 `agents/<agent>.md` 都没有 ⇒ undefined。
+   *
+   * 先按 `agent:<id>` 在资产集里找（资产名优先，`agents/<dir>/AGENT.md` 这类布局也在内）；
+   * 找不到再按文件名兜底 —— frontmatter 里的 `name` 与文件名不同时，资产集里是另一个
+   * 键，而「服务读的那个文件」仍叫 `agents/<id>.md`。
+   */
+  #assetDigest(assets: AssetSet | undefined, target: string, agent: string): string | undefined {
+    const found = assets === undefined ? undefined : findAsset(assets, target);
+    if (found !== undefined) return bodyDigest(found.body);
+    const file = join(this.#config.agentsDir, `${agent}.md`);
+    return existsSync(file) ? bodyDigest(readBody(file)) : undefined;
   }
 
   /**

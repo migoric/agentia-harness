@@ -1,5 +1,10 @@
 # 评测：断言、旋钮、多轮
 
+> **与 agentia 自带 `eval/` 的分工**：这里的用例是 **Markdown 资产**（跟随提示词工程目录，
+> 是 RSI 的验证地基）；agentia 的 `defineEval` 用例是 **TypeScript 代码**（跟随应用仓库，
+> 能断言结构化产物）。两边的 `harvest` 同理：这里收 Markdown 用例，agentia 收 TS 用例骨架。
+> 评测台（本站）管「提示词资产改没改好」；`defineEval` 管「应用代码改没改坏」。
+
 ## 断言只能来自 trace 与最终文本
 
 不用 LLM 当裁判 —— 裁判自己不确定，RSI 就会把随机波动当进步。

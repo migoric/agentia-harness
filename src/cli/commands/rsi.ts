@@ -104,6 +104,10 @@ async function runCycleCommand(
   // 只开放 every：`maxGrowth` 与 `minReduction` 改的是判据的语义，不该由命令行随手调
   const shrinkEvery = numFlag(ctx.flags, 'shrink-every');
   const dryRun = boolFlag(ctx.flags, 'dry-run');
+  // 消融三件套：开关 + 每轮上限 + 降幅下限（语义见 rsi/ablate.ts；简化轮内部会自己关掉）
+  const ablate = boolFlag(ctx.flags, 'ablate');
+  const maxAblate = numFlag(ctx.flags, 'max-ablate');
+  const ablateMinGain = numFlag(ctx.flags, 'ablate-min-gain');
   // `--max-cost` 覆盖配置：CI 里想临时收紧预算不必改文件
   const maxCost = numFlag(ctx.flags, 'max-cost') ?? ctx.config.maxCostUsd;
   // 美元闸在「模型没定价」时读不出数（见 `budget.ts`）—— 开跑前就确认它到底有没有闸，
@@ -152,6 +156,9 @@ async function runCycleCommand(
     ...(maxCost !== undefined ? { maxCostUsd: maxCost } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(shrinkEvery !== undefined ? { shrinkPolicy: { every: shrinkEvery } } : {}),
+    ...(ablate ? { ablate: true } : {}),
+    ...(maxAblate !== undefined ? { maxAblate } : {}),
+    ...(ablateMinGain !== undefined ? { ablateMinGain } : {}),
     ...(dryRun ? { dryRun: true } : {}),
     ...(remote !== undefined
       ? {

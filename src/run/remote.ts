@@ -2,7 +2,8 @@ import type { Trace } from '@migor/agentia';
 import { HarnessError } from '../errors.js';
 import type { CaseRunner } from './case-runner.js';
 import { costOf } from './cost.js';
-import { type A2AResult, capabilitiesOf } from './remote-metadata.js';
+import { A2AClient, isPending, messageIdOf } from './remote-a2a.js';
+import { type A2AResult, capabilitiesOf, pollTaskIdOf, readingsOf } from './remote-metadata.js';
 import type { CostNote, RunOutcome } from './runner.js';
 import { mergeTraces } from './trace-merge.js';
 
@@ -17,12 +18,19 @@ import { mergeTraces } from './trace-merge.js';
  *
  * 1. **只走 A2A，不走服务的内部 API**。A2A 是对外契约（`message/send` + artifacts +
  *    metadata），评测读它才等于读「客户端能看到的那一面」。
- * 2. **`tokens` / `costUsd` 只从对方报的 `metadata.usage` 拿**。拿不到就如实是 `undefined`
- *    或 0 —— 绝不用本地估算补一个数，那会让「远程这条用例很贵」变成看不见的事。
+ * 2. **`tokens` / `costUsd` 只从对方报的 `metadata.usage`（或补查回来的 task 读数）拿**。
+ *    拿不到就是 `undefined` + `costNote: 'unreported'`（报告里 `costKnown: false`）——
+ *    绝不用本地估算补一个数，那会让「远程这条用例很贵」变成看不见的事。
  * 3. **`iterations` 报 0 而不是猜**。轮次不是 A2A 的字段；服务若在 metadata 里给了
  *    `iterations` 就用它，没给就 0（报告里「0 轮」是一个明确的缺失信号，不是一个读数）。
  * 4. **多轮直接拒绝**（`runTurns` 抛错）。静默按单轮跑会让多轮用例只测了第一轮，
  *    而报告里看不出任何异常 —— 那种"绿"比红更危险。
+ * 5. **重试必须幂等**。每次 `message/send` 都带 `messageId`（同一逻辑请求重试时不变），
+ *    429/502/503/504 才退避重发；blocking 回了 `working` / `submitted` 不代表失败，
+ *    要拿 taskId 走 `tasks/get` 等到终态（见 `remote-a2a.ts`）。
+ * 6. **缺读数就去要一次，要不到就标未知**。意图入口只报 router 自己的 `usage`、也不报
+ *    `toolCalls`；有 taskId 时用 `tasks/get` 补，补不到就是 `undefined`（`costKnown:false`），
+ *    绝不填一个 0 —— 那个 0 会让成本门静默失效。
  */
 export interface RemoteRunnerOptions {
   /** 服务根地址，如 `http://192.168.31.112:18080` */
@@ -42,10 +50,12 @@ export interface RemoteRunnerOptions {
    * 名字归属只有持有资产清单的这一侧说得清。不给时全部按技能记（见 `capabilitiesOf`）。
    */
   readonly skillNames?: ReadonlySet<string> | undefined;
-  /** 单请求超时（毫秒），缺省 5 分钟 */
+  /** 一次调用的总预算（毫秒，缺省 5 分钟）：含退避重试与 tasks/get 轮询，不是每个请求一份 */
   readonly timeoutMs?: number | undefined;
   /** 测试注入 */
   readonly fetchImpl?: typeof fetch | undefined;
+  /** 测试注入：让退避与轮询不真的等（缺省 setTimeout） */
+  readonly sleepImpl?: ((ms: number) => Promise<void>) | undefined;
 }
 
 const EMPTY_TRACE: Trace = {
@@ -129,7 +139,7 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
       return seen.model;
     },
     run(task, runOpts) {
-      return sendOnce(task, newContextId(), runOpts?.signal);
+      return sendOnce(task, newContextId(), 1, runOpts?.signal);
     },
     /**
      * 多轮：**同一个 contextId** 连续发。
@@ -154,7 +164,7 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
       for (const [i, task] of turns.entries()) {
         let out: RunOutcome;
         try {
-          out = await sendOnce(task, contextId, runOpts?.signal);
+          out = await sendOnce(task, contextId, i + 1, runOpts?.signal);
         } catch (e) {
           threwAt = i;
           thrown = { type: 'remote', message: e instanceof Error ? e.message : String(e) };
@@ -202,65 +212,78 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
     },
   };
 
-  /** 发一轮。多轮靠 `contextId` 串成一段会话，单轮每次新起一个 */
+  /**
+   * 发一轮。
+   *
+   * `turn` 从 1 起，进 `messageId` —— 服务端只认那个 id 做幂等（见 `messageIdOf`）。
+   * 重试 / 轮询 / 超时全在 `remote-a2a.ts`；这里只负责「把对方的读数翻译成本地口径」。
+   */
   async function sendOnce(
     task: string,
     contextId: string,
+    turn: number,
     signal: AbortSignal | undefined,
   ): Promise<RunOutcome> {
-    {
-      const started = Date.now();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      const onAbort = (): void => controller.abort();
-      signal?.addEventListener('abort', onAbort, { once: true });
-      let body: { result?: A2AResult; error?: { code?: number; message?: string } };
-      try {
-        const res = await fetchImpl(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${opts.token}` },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: `harness-${started}`,
-            method: 'message/send',
-            params: {
-              // 评测要结果，不要「已受理」：blocking:true 让服务等任务落终态再回
-              configuration: { blocking: true },
-              message: {
-                role: 'user',
-                parts: [{ kind: 'text', text: task }],
-                contextId,
-              },
-            },
-          }),
-          signal: controller.signal,
-        });
-        const text = await res.text();
-        if (!res.ok) {
-          throw new HarnessError(
-            'run.failed',
-            `远程 ${url} 回 HTTP ${res.status}：${text.slice(0, 200)}`,
-          );
-        }
-        body = JSON.parse(text) as typeof body;
-      } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-      }
+    const started = Date.now();
+    const client = new A2AClient({
+      url,
+      token: opts.token,
+      fetchImpl,
+      timeoutMs,
+      ...(signal !== undefined ? { externalSignal: signal } : {}),
+      ...(opts.sleepImpl !== undefined ? { sleep: opts.sleepImpl } : {}),
+    });
+    try {
+      const first = await client.send({
+        contextId,
+        text: task,
+        messageId: messageIdOf(contextId, turn, task),
+        rpcId: `harness-${started}`,
+      });
+      const md = first.metadata ?? {};
+      /**
+       * blocking 也可能回**非终态**：服务只在自己的等待窗口内阻塞（意图入口等超时后回
+       * `dispatch.status = accepted` + taskId）。那不是失败，只是「还在跑」—— 直接判失败
+       * 会把一个正在变长的正常任务记成退化。拿 taskId 等到终态，再按同一个 `okOf` 口径判。
+       */
+      const pollId = pollTaskIdOf(first);
+      const stillRunning = isPending(first.status?.state) || md.dispatch?.status === 'accepted';
+      const polled =
+        pollId !== undefined && stillRunning ? await client.waitTerminal(pollId) : undefined;
+      const r = polled ?? first;
+      // 派单状态描述的是「意图层那一等的结果」，轮询到终态后已经过期（`accepted` 会让
+      // 已完成的任务被判失败）—— 有终态 task 时不再看它，成败只看 task 状态
+      const dispatchStatus = polled === undefined ? md.dispatch?.status : undefined;
 
-      if (body.error !== undefined) {
-        throw new HarnessError(
-          'run.failed',
-          `远程 JSON-RPC 错误 ${String(body.error.code)}：${body.error.message ?? ''}`,
-        );
-      }
-      const r = body.result ?? {};
-      const md = r.metadata ?? {};
-      if (md.model !== undefined) seen.model = md.model;
+      /**
+       * 意图入口的 Message 只带 router 自己那次 run 的 usage、也不带 toolCalls：缺读数时
+       * 用 taskId 补一次 `tasks/get`。直连模式的 blocking 结果本身就是完整的 A2A task，
+       * 不重复请求。
+       *
+       * 补查失败不改变这一轮的成败（任务已经跑完了），读数如实记为未知 —— 绝不填 0：
+       * 那个 0 会让「没读数」和「真的免费」在报告里变成同一个数。
+       */
+      const supplyId = md.taskId ?? md.dispatch?.taskId;
+      const needsSupply =
+        polled === undefined && (md.usage === undefined || md.toolCalls === undefined);
+      const supplied =
+        polled?.metadata ??
+        (needsSupply && supplyId !== undefined
+          ? await client.getTask(supplyId).then(
+              (t) => t.metadata,
+              () => undefined,
+            )
+          : undefined);
 
-      const caps = capabilitiesOf(md, opts.skillNames);
+      const readings = readingsOf(md, supplied);
+      if (readings.model !== undefined) seen.model = readings.model;
 
-      const u = md.usage;
+      const caps = capabilitiesOf(
+        readings.toolCalls !== undefined ? { toolCalls: readings.toolCalls } : {},
+        opts.skillNames,
+      );
+
+      const u = readings.usage;
       const total =
         u?.totalTokens ??
         (u?.inputTokens ?? 0) +
@@ -281,24 +304,25 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
       };
       const costNote: CostNote | undefined =
         u === undefined ? 'unreported' : u.costUsd === undefined ? 'unpriced' : undefined;
+      const ok = okOf(r.status?.state, dispatchStatus);
 
       return {
         text: textOf(r),
-        ok: okOf(r.status?.state, md.dispatch?.status),
-        stopReason: stopReasonOf(r.status?.state, md.dispatch?.status),
-        iterations: md.iterations ?? 0,
+        ok,
+        stopReason: stopReasonOf(r.status?.state, dispatchStatus),
+        iterations: readings.iterations ?? 0,
         trace,
         tokens: total,
         costUsd: u?.costUsd,
         costNote,
         durationMs: Date.now() - started,
-        error: okOf(r.status?.state, md.dispatch?.status)
+        error: ok
           ? undefined
           : {
-              type: `remote:${md.dispatch?.status ?? r.status?.state ?? 'unknown'}`,
+              type: `remote:${dispatchStatus ?? r.status?.state ?? 'unknown'}`,
               message:
-                md.dispatch?.reason ??
-                `远程任务结束于 ${md.dispatch?.status ?? r.status?.state ?? '未知状态'}`,
+                (polled === undefined ? md.dispatch?.reason : undefined) ??
+                `远程任务结束于 ${dispatchStatus ?? r.status?.state ?? '未知状态'}`,
             },
         // 实际承接任务的 agent：这是 `routeAccuracy` 的唯一真值来源。
         // 优先 dispatch（意图层明确说派给了谁），其次 routedTo（老服务的字段名）
@@ -318,7 +342,7 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
          * 同构）。直连模式（`--agent`）下对方就是主 agent，报成 subagent 会让归因绕一圈。
          *
          * 技能这一层来自服务报的 `toolCalls`（服务从 trace 的 capability span 摘的）。
-         * 老服务不报它时是空数组 —— 那与「报了但一个都没调」在报告里长得一样，
+         * 补查不到时是空数组 —— 那与「报了但一个都没调」在报告里长得一样，
          * 但至少不会编：真读数缺失时宁可少说。
          */
         skills: caps.skills,
@@ -329,6 +353,8 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
               ? [md.dispatch.agentId]
               : [],
       };
+    } finally {
+      client.dispose();
     }
   }
 

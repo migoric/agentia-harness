@@ -88,6 +88,16 @@ export interface CycleOptions extends SuiteTuning {
    */
   readonly shrinkPolicy?: ShrinkPolicy | undefined;
   /**
+   * 消融对照（`--ablate`）：对基线里**被调用过**的每个技能提一条「整份退役」提案
+   * （机械提案，不走模型；规则与判据在 `ablate.ts`）。简化轮不做 —— 那一轮只许删与
+   * 合并，消融回答的是另一个问题。
+   */
+  readonly ablate?: boolean | undefined;
+  /** 消融采纳的降幅下限（成本或 token 代理，缺省 `DEFAULT_ABLATE_GAIN`） */
+  readonly ablateMinGain?: number | undefined;
+  /** 本轮最多验证几条消融提案（缺省 1；不占 `maxVerify` —— 两者管的不是一回事） */
+  readonly maxAblate?: number | undefined;
+  /**
    * 远程 stage 钩子（本地不传）。给了它就把候选写到远端服务读的文件里再跑。
    *
    * 与 `runner` 必须成对出现：只给 stage 不给 runner，等于把候选搬上台却仍然跑本地；
