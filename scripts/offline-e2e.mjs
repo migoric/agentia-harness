@@ -12,7 +12,15 @@
  * 用法：`node scripts/offline-e2e.mjs`（需先 `npm run build`）
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -82,9 +90,15 @@ function cli(args, { root, base, clean = false }) {
       const text = out.join('');
       let parsed;
       if (args.includes('--json')) {
-        // `--json` 是**美化过的多行** JSON（不是单行），所以从第一个 `{` 取到最后一个 `}`
-        const start = text.indexOf('{');
-        const end = text.lastIndexOf('}');
+        // `--json` 是**美化过的多行** JSON（不是单行），所以从第一个定界符取到最后一个。
+        // 数组要按 `[`/`]` 切：`rsi ledger --json` 返回的是数组，按 `{`/`}` 切会切出
+        // `{...}, {...}` 这种非法 JSON，解析失败后被静默吞成 undefined —— 断言于是
+        // 变成「账本是空的」，而账本其实是好的（这个坑踩过一次）
+        const open = text.indexOf('[');
+        const openObj = text.indexOf('{');
+        const isArray = open !== -1 && (openObj === -1 || open < openObj);
+        const start = isArray ? open : openObj;
+        const end = isArray ? text.lastIndexOf(']') : text.lastIndexOf('}');
         if (start !== -1 && end > start) {
           try {
             parsed = JSON.parse(text.slice(start, end + 1));
@@ -441,6 +455,93 @@ const root = await project();
   );
   fake.stop();
   rmSync(cycle, { recursive: true, force: true });
+}
+
+/**
+ * 跨轮闭环：第 2 轮必须真的用上第 1 轮采纳的资产。
+ *
+ * 上面那个闭环只证明「资产文件被改了」。但 RSI 的意义在于改动**影响下一轮评测** ——
+ * 这一步最容易断在「采纳写进了文件，而装配读的还是启动时的旧快照」：两处都对，
+ * 合起来却是假的。断在这里的症状极隐蔽：文件变了、journal 有记录、`rsi revert` 也能回滚，
+ * 只有复跑的通过率不动。
+ *
+ * 断言落在「第 2 轮的基线自己就过了」，而不是「第 2 轮又采纳了一个」—— 后者可以被
+ * 另一条无关的改动凑出来，前者只有一条解释：新资产进了 system。
+ */
+{
+  const cross = await project();
+  writeFileSync(
+    join(cross, 'evals', 'strict.md'),
+    [
+      '---',
+      'name: strict',
+      'expect_contains: 校准标记',
+      '---',
+      '',
+      '把这段话压成三条要点。',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  spawn(process.execPath, [CLI, 'lock', '--root', cross], { stdio: 'ignore' });
+
+  const fake = await startFake();
+  const cyclesOf = () => {
+    const dir = join(cross, '.workspace', 'rsi', 'cycles');
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .sort()
+      .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')));
+  };
+
+  const first = await cli(['rsi'], { root: cross, base: fake.url });
+  const acceptedAsset = readFileSync(join(cross, 'skills', 'example', 'SKILL.md'), 'utf8');
+  const [c1] = cyclesOf();
+  check(
+    '第 1 轮：基线确实有失败 → 采纳，且资产文件真的变了',
+    first.code === 0 &&
+      c1 !== undefined &&
+      c1.accepted.length === 1 &&
+      c1.baseline.passed < c1.baseline.total &&
+      acceptedAsset.includes('校准标记'),
+    `code=${first.code}\n基线 ${c1?.baseline.passed}/${c1?.baseline.total} 采纳=${c1?.accepted.length}\n${first.out}\n端点:\n${fake.log()}`,
+  );
+
+  const second = await cli(['rsi'], { root: cross, base: fake.url });
+  const cycles = cyclesOf();
+  const c2 = cycles[cycles.length - 1];
+  check(
+    '第 2 轮：同一条用例自己就通过了（新资产真的进了装配，不是只写进了文件）',
+    second.code === 0 &&
+      cycles.length === 2 &&
+      c2 !== undefined &&
+      c2.baseline.total > 0 &&
+      c2.baseline.passed === c2.baseline.total &&
+      c2.accepted.length === 0,
+    `轮次=${cycles.length} 第2轮 ${c2?.baseline.passed}/${c2?.baseline.total} 采纳=${c2?.accepted.length}\n${second.out}`,
+  );
+
+  // 账本的「兑现」是这条链的判决书：只看 status=accepted 会把「采纳了但没起作用」也算成功
+  const ledger = await cli(['rsi', 'ledger', '--json'], { root: cross });
+  const entries = Array.isArray(ledger.json) ? ledger.json : [];
+  const hit = entries.find((e) => e.status === 'accepted');
+  check(
+    '账本：这条决策标成「已兑现」（outcome=realized），不是只记「采纳过」',
+    ledger.code === 0 && hit !== undefined && hit.outcome === 'realized',
+    `code=${ledger.code}\n${JSON.stringify(entries.slice(0, 2), null, 1)}`,
+  );
+
+  const revert = await cli(['rsi', 'revert'], { root: cross });
+  check(
+    '回滚后资产逐字复原（两轮之后回滚，不能把第 2 轮的读数带走）',
+    revert.code === 0 &&
+      !readFileSync(join(cross, 'skills', 'example', 'SKILL.md'), 'utf8').includes('校准标记'),
+    `code=${revert.code}\n${revert.out}`,
+  );
+
+  fake.stop();
+  rmSync(cross, { recursive: true, force: true });
 }
 
 // 手写提案：来源可以变，**门不能变**。走真 HTTP 的两遍评测，不只是单测的脚本客户端
