@@ -310,7 +310,10 @@ describe('只读面', () => {
       assert.match(html, /function sampledRun\(/);
       assert.match(html, /function passLabel\(/);
       assert.match(html, /function passFit\(/);
-      assert.ok(!/' 条通过 · ' \+\s*pct\(last\.passRate\)/.test(html), '别再把用例数与采样率并排拼');
+      assert.ok(
+        !/' 条通过 · ' \+\s*pct\(last\.passRate\)/.test(html),
+        '别再把用例数与采样率并排拼',
+      );
     });
   });
 
