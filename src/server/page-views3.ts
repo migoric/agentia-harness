@@ -69,7 +69,7 @@ export const BOARD_VIEWS_COMPARE = `
 
       var p = panel('逐用例翻面', data.cases.length + ' 条用例，' + data.changed + ' 条结果变了');
       p.body.className = 'body flush';
-      var tb = el('table', 'tbl');
+      var tb = el('table', 'tbl flip');
       var thead = el('thead');
       var hr = el('tr');
       ['用例', 'A', 'B', '变化'].forEach(function (h) { hr.appendChild(el('th', '', h)); });
@@ -79,7 +79,9 @@ export const BOARD_VIEWS_COMPARE = `
       data.cases.forEach(function (c) {
         if (c.a === c.b) return;
         var tr = el('tr');
-        tr.appendChild(el('span') && (function () { var td = el('td'); td.appendChild(el('span', 'name', c.name)); return td; })());
+        var tdName = el('td');
+        tdName.appendChild(el('span', 'name', c.name));
+        tr.appendChild(tdName);
         function face(v) {
           var td = el('td');
           td.appendChild(v === null ? pill('缺席', 'warn') : pill(v ? '通过' : '失败', v ? 'ok' : 'bad'));

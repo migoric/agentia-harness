@@ -56,16 +56,16 @@ export const BOARD_VIEWS = `
         pTrend.body.appendChild(emptyBox('还没有可画的走势', '跑一次评测，这条线就出来了。', 'harness eval --save'));
       } else {
         pTrend.body.appendChild(spark(trend, function (t) { return t.passRate; }));
-        var legend = el('div', 'chips');
-        legend.style.marginTop = '8px';
         var first = trend[0];
         var lastP = trend[trend.length - 1];
-        legend.appendChild(pill('起点 ' + pct(first.passRate), 'accent'));
-        legend.appendChild(pill('现在 ' + pct(lastP.passRate), lastP.passRate >= first.passRate ? 'ok' : 'bad'));
         var delta = (lastP.passRate - first.passRate) * 100;
-        legend.appendChild(pill((delta >= 0 ? '+' : '') + delta.toFixed(1) + 'pt', delta >= 0 ? 'ok' : 'bad'));
-        legend.appendChild(pill('token 均值 ' + tok(Math.round(trend.reduce(function (s, t) { return s + t.tokens; }, 0) / trend.length)), ''));
-        pTrend.body.appendChild(legend);
+        var avg = Math.round(trend.reduce(function (s, t) { return s + t.tokens; }, 0) / trend.length);
+        pTrend.body.appendChild(readout([
+          ['起点', pct(first.passRate)],
+          ['现在', pct(lastP.passRate), lastP.passRate >= first.passRate ? 'ok' : 'bad'],
+          ['变化', (delta >= 0 ? '+' : '') + delta.toFixed(1) + 'pt', delta >= 0 ? 'ok' : 'bad'],
+          ['token 均值', tok(avg)]
+        ]));
       }
       root.appendChild(pTrend);
 
@@ -93,7 +93,7 @@ export const BOARD_VIEWS = `
         line.style.marginTop = '10px';
         line.appendChild(bar(last.passRate));
         pRuns.body.appendChild(line);
-        pRuns.body.appendChild(el('div', 'h', pct(last.passRate) + ' 通过 · ' + last.passed + '/' + last.total));
+        pRuns.body.appendChild(el('div', 'h', last.passed + ' / ' + last.total + ' 条通过 · ' + pct(last.passRate)));
         var btn = el('button', 'ghost', '看逐条用例 →');
         btn.style.marginTop = '10px';
         btn.onclick = function () { location.hash = '#/runs/' + encodeURIComponent(last.name); };
@@ -202,13 +202,13 @@ export const BOARD_VIEWS = `
           onlyFailed ? null : 'harness eval --save'));
       } else {
         var t = table(
-          [{ label: '报告' }, { label: '通过率' }, { label: '用例', cls: 'num' },
+          [{ label: '报告' }, { label: '通过率', cls: 'num' }, { label: '用例', cls: 'num' },
            { label: 'token', cls: 'num' }, { label: '成本', cls: 'num' },
            { label: 'agent / 模型' }, { label: '时间', cls: 'num' }],
           data.reports.map(function (r) {
             return [
               { text: r.name, cls: 'name' },
-              { text: pct(r.passRate) + (r.passRate >= 1 ? ' ✓' : ''), cls: r.passRate >= 1 ? 'ok' : r.passRate >= 0.6 ? '' : 'bad' },
+              { text: pct(r.passRate) + (r.passRate >= 1 ? ' ✓' : ''), cls: 'num ' + (r.passRate >= 1 ? 'ok' : r.passRate >= 0.6 ? '' : 'bad') },
               { text: r.passed + '/' + r.total, cls: 'num' },
               { text: tok(r.tokens), cls: 'num' },
               { text: money(r.costUsd), cls: 'num' },

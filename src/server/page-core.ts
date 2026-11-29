@@ -174,14 +174,18 @@ ${BOARD_WIDGETS}
     box.appendChild(el('p', '', '这个服务配了鉴权。key 只存在本标签页的 sessionStorage 里，不会发到别处。'));
     var input = document.createElement('input');
     input.type = 'password';
-    input.placeholder = 'authorization: Bearer …';
+    input.placeholder = '粘贴 key（只填 key，不含 Bearer）';
     var btn = el('button', '', '载入');
     btn.type = 'submit';
     var form = el('form');
     form.appendChild(input); form.appendChild(btn);
     form.onsubmit = function (e) {
       e.preventDefault();
-      sessionStorage.setItem('harness-key', input.value.trim());
+      // 占位提示以前写的是「authorization: Bearer …」，于是有人照着把整条 header
+      // 粘进来，请求头变成「Bearer Bearer xxx」，一律 401 —— 而这是唯一一种会失败的
+      // 填法。现在提示改了，同时把可能带进来的前缀剥掉：容忍两种粘法，别让人靠猜。
+      var v = input.value.trim().replace(/^Bearer\s+/i, '');
+      sessionStorage.setItem('harness-key', v);
       route();
     };
     box.appendChild(form);

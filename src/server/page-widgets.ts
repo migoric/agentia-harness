@@ -58,6 +58,18 @@ export const BOARD_WIDGETS = `
     p.head = h;
     return p;
   }
+  /* 一行读数：起点 / 现在 / 变化 / 代价 这类「同一句话的四个分句」。
+     拆成药丸会让人以为它们是四个独立指标，而这里要表达的是一段变化。 */
+  function readout(items) {
+    var d = el('div', 'stats');
+    items.forEach(function (it) {
+      var row = el('div');
+      row.appendChild(el('span', 'k', it[0]));
+      row.appendChild(el('span', 'v ' + (it[2] || ''), it[1]));
+      d.appendChild(row);
+    });
+    return d;
+  }
   function emptyBox(title, hint, cmd) {
     var b = el('div', 'empty');
     b.appendChild(el('div', 'big', title));
@@ -73,58 +85,75 @@ export const BOARD_WIDGETS = `
   }
 
   /* ── 迷你图：通过率走势 ──────────────────────────────────── */
+  /*
+   * 无填充、无阴影、无每点圆标。理由不是审美：面积填充会把「0 到 100%」整块涂成
+   * 强调色，读的人会以为那是"得分密度"；每个点画圆则让 30 个点变成一串珠子，
+   * 真正的信息（拐点在哪、最后落在哪）被淹没。只留 3 条水平参考线 + 末端一个点。
+   *
+   * 悬停提示仍要保留，所以每个点仍建一个 r=7 的透明圈接事件 —— 看得见的是线，
+   * 摸得到的是点。
+   */
   function spark(points, pick) {
     var NS = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'spark');
-    svg.setAttribute('viewBox', '0 0 640 124');
+    svg.setAttribute('viewBox', '0 0 640 132');
     svg.setAttribute('preserveAspectRatio', 'none');
-    var W = 640, H = 124, L = 30, R = 8, T = 10, B = 22;
+    var W = 640, H = 128, L = 28, R = 6, T = 8, B = 26;
     var iw = W - L - R, ih = H - T - B;
     var n = points.length;
     if (n === 0) return svg;
     var vals = points.map(pick);
-    var lo = 0, hi = 1;
-    var v = function (val) { return T + ih - ((val - lo) / (hi - lo)) * ih; };
-    [0, 0.25, 0.5, 0.75, 1].forEach(function (g) {
+    var v = function (val) { return T + ih - val * ih; };
+    [0, 0.5, 1].forEach(function (g) {
       var y = v(g);
       var line = document.createElementNS(NS, 'line');
-      line.setAttribute('class', 'grid');
+      line.setAttribute('class', g === 0 ? 'base' : 'grid');
       line.setAttribute('x1', L); line.setAttribute('x2', W - R);
       line.setAttribute('y1', y); line.setAttribute('y2', y);
       svg.appendChild(line);
       var tx = document.createElementNS(NS, 'text');
-      tx.setAttribute('x', 2); tx.setAttribute('y', y + 3);
+      tx.setAttribute('x', 0); tx.setAttribute('y', y + 3);
       tx.textContent = Math.round(g * 100) + '%';
       svg.appendChild(tx);
     });
     var step = n > 1 ? iw / (n - 1) : 0;
     var d = '';
-    var area = '';
     vals.forEach(function (val, i) {
-      var x = L + step * i;
-      var y = v(val);
-      d += (i === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1) + ' ';
+      d += (i === 0 ? 'M' : 'L') + (L + step * i).toFixed(1) + ' ' + v(val).toFixed(1) + ' ';
     });
-    area = d + 'L' + (L + step * (n - 1)).toFixed(1) + ' ' + (T + ih) + ' L' + L + ' ' + (T + ih) + ' Z';
-    var ap = document.createElementNS(NS, 'path');
-    ap.setAttribute('class', 'area');
-    ap.setAttribute('d', area);
-    svg.appendChild(ap);
     var lp = document.createElementNS(NS, 'path');
     lp.setAttribute('class', 'line');
     lp.setAttribute('d', d);
     svg.appendChild(lp);
     vals.forEach(function (val, i) {
-      var c = document.createElementNS(NS, 'circle');
-      c.setAttribute('class', 'pt ' + (val >= 1 ? 'ok' : val < 0.6 ? 'bad' : ''));
-      c.setAttribute('cx', (L + step * i).toFixed(1));
-      c.setAttribute('cy', v(val).toFixed(1));
-      c.setAttribute('r', n > 40 ? 1.6 : 2.6);
+      var cx = (L + step * i).toFixed(1);
+      var cy = v(val).toFixed(1);
+      var hit = document.createElementNS(NS, 'circle');
+      hit.setAttribute('class', 'hit');
+      hit.setAttribute('cx', cx); hit.setAttribute('cy', cy); hit.setAttribute('r', 7);
       var tip = document.createElementNS(NS, 'title');
       tip.textContent = points[i].name + ' · ' + pct(val);
-      c.appendChild(tip);
-      svg.appendChild(c);
+      hit.appendChild(tip);
+      svg.appendChild(hit);
+      if (i === n - 1) {
+        var c = document.createElementNS(NS, 'circle');
+        c.setAttribute('class', 'pt ' + (val >= 1 ? 'ok' : val < 0.6 ? 'bad' : ''));
+        c.setAttribute('cx', cx); c.setAttribute('cy', cy); c.setAttribute('r', 2.4);
+        svg.appendChild(c);
+      }
+    });
+    // 横向时间轴只标首尾：三十个刻度标全会变成一条糊掉的灰带，而这一屏要回答的
+    // 只是「跨度多长」。中间那段的顺序由连线本身表达。
+    [[points[0], 'start'], [points[n - 1], 'end']].forEach(function (pair) {
+      var pt = pair[0];
+      if (!pt || !pt.finishedAt) return;
+      var tx = document.createElementNS(NS, 'text');
+      tx.setAttribute('x', pair[1] === 'start' ? L : W - R);
+      tx.setAttribute('y', H - 6);
+      if (pair[1] === 'end') tx.setAttribute('text-anchor', 'end');
+      tx.textContent = when(pt.finishedAt);
+      svg.appendChild(tx);
     });
     return svg;
   }

@@ -34,7 +34,7 @@ export const BOARD_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%236ea8fe%22/><path d=%22M8 22V10m0 6h7m0-6v12m3-12h5a3 3 0 010 6h-5%22 stroke=%22%230a0d13%22 stroke-width=%222.4%22 fill=%22none%22/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%224%22 fill=%22%2315161a%22/><path d=%22M7 11h18M7 16h18M7 21h11%22 stroke=%22%23e6e7ea%22 stroke-width=%222%22/></svg>">
 <title>harness · 控制台</title>
 <style>
 ${BOARD_STYLE}
@@ -43,15 +43,15 @@ ${BOARD_STYLE}
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand"><span class="mark"></span><b>harness</b><span>console</span></div>
-    <div class="ws"><div class="k">workspace</div><div class="v" id="wsname">…</div></div>
+    <div class="brand"><b>harness</b><span>console</span></div>
+    <div class="ws"><div class="k">工作区</div><div class="v" id="wsname">…</div></div>
     <nav class="nav" id="nav">
-      <a href="#/overview" data-route="overview"><span class="ico">◧</span>总览</a>
-      <a href="#/runs" data-route="runs"><span class="ico">▤</span>评测</a>
-      <a href="#/compare" data-route="compare"><span class="ico">⇄</span>对比</a>
-      <a href="#/cycles" data-route="cycles"><span class="ico">↻</span>RSI 轮次</a>
-      <a href="#/ledger" data-route="ledger"><span class="ico">≡</span>决策账本</a>
-      <a href="#/system" data-route="system"><span class="ico">⚙</span>系统</a>
+      <a href="#/overview" data-route="overview">总览</a>
+      <a href="#/runs" data-route="runs">评测报告</a>
+      <a href="#/compare" data-route="compare">两份对比</a>
+      <a href="#/cycles" data-route="cycles">RSI 轮次</a>
+      <a href="#/ledger" data-route="ledger">决策账本</a>
+      <a href="#/system" data-route="system">系统信息</a>
     </nav>
     <div class="spacer"></div>
     <div class="foot">
