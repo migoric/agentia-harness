@@ -29,10 +29,10 @@ export { toolInvocations, toolSequence } from './tool-events.js';
  *    问题 —— 那样 RSI 会学到「多试几次就过了」，而不是「这条提示词要改」。
  */
 /**
- * 评测的调优旋钮 —— `runSuite` 与 `verifyProposal` 共用同一份形状。
+ * 评测的调优与判定口径 —— `runSuite` 与 `verifyProposal`、以及 RSI 的各条路径共用同一份形状。
  *
  * 抽出来是为了**不要两条口径**：RSI 的验证若比基线跑得更宽松（比如超时更长、
- * 重试更多），门比较的就不是同一个东西，采纳记录会变成噪声。
+ * 重试更多，或者换了一个判官模型），门比较的就不是同一个东西，采纳记录会变成噪声。
  */
 export interface SuiteTuning {
   /** 单条用例超时（毫秒）。超时按失败记，不中断整轮 */
@@ -54,6 +54,15 @@ export interface SuiteTuning {
    * （对断言结果采样，用来把噪声和真实变化分开）。
    */
   readonly repeat?: number | undefined;
+  /**
+   * 判官（`--judge`）。给了才会真的去打分；缺席时带 `judge` 的用例只留规则式判定，
+   * 而写了 `judge_gate: true` 的用例会**在开跑前**被拒绝（见 `ensureJudgeReady`）。
+   *
+   * 它放在这份形状里而不是只在 `RunSuiteOptions` 上：基线用判官、候选不用（或者反过来），
+   * 通过率的差里就混了一半是判官的口味，而报告上看起来完全正常。同一份调优被
+   * `pickTuning` 往下传，是让这件事**没有机会**发生的唯一做法。
+   */
+  readonly judge?: JudgeSettings | undefined;
 }
 
 /**
@@ -69,6 +78,7 @@ export function pickTuning(o: SuiteTuning): SuiteTuning {
     ...(o.concurrency !== undefined ? { concurrency: o.concurrency } : {}),
     ...(o.retries !== undefined ? { retries: o.retries } : {}),
     ...(o.repeat !== undefined ? { repeat: o.repeat } : {}),
+    ...(o.judge !== undefined ? { judge: o.judge } : {}),
   };
 }
 
@@ -95,11 +105,6 @@ export interface RunSuiteOptions extends SuiteTuning {
   readonly signal?: AbortSignal | undefined;
   /** 只跑这些用例（按名） */
   readonly only?: readonly string[] | undefined;
-  /**
-   * 判官（`--judge`）。给了才会真的去打分；缺席时带 `judge` 的用例只留规则式判定，
-   * 而写了 `judge_gate: true` 的用例会**在开跑前**被拒绝（见 `ensureJudgeReady`）。
-   */
-  readonly judge?: JudgeSettings | undefined;
 }
 
 /**

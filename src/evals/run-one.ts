@@ -213,7 +213,7 @@ export async function runOne(
   // 判官在规则式判定之后跑，**从不**把失败的用例救回来（只做否决）：一条断言没过的
   // 用例，话术再好也不该通过 —— 那是把「说得好」当成「做对了」
   const judged = await judgeMaybe(c, out.text, opts);
-  if (judged !== undefined && judged.gate) {
+  if (judged?.gate === true) {
     failures.push(...judgeFailures(judged, c.judgeMin ?? 1));
   }
   const bs = runSummary(out.trace);

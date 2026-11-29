@@ -9,7 +9,6 @@ import { discoverStubs, parseDurationMs } from '../src/assets/tool-stub.ts';
 import { loadConfig } from '../src/config.ts';
 import { loadEvalCases } from '../src/evals/load.ts';
 import { runSuite } from '../src/evals/run.ts';
-import { createRunner } from '../src/run/runner.ts';
 import { DEFAULT_NOW_MS, isoOf, StubWorld } from '../src/run/stub-world.ts';
 
 /**

@@ -4,7 +4,7 @@
 
 格式：`## [版本] - 日期`，每条都说清「改了什么」与「为什么」。
 
-## [Unreleased]
+## [0.6.0] - 2026-11-30
 
 ### 变更
 
@@ -82,6 +82,18 @@ orderId 返回 error，模型也可以什么都没调就回一句「已处理」
 主题切换要重画（canvas 不认 CSS 变量，颜色在 init 时固化进 option）、宽度变化要 resize。
 
 ### 修复
+
+**`--remote-world` 与 `--judge` 两侧各接了一半。** 前者只接进了 RSI 的远程通道
+（`remote-stage`），却只挂在了 `eval` 的旗标白名单上：`harness eval --remote --remote-world`
+解析得到、跑起来却被忽略（远程副作用断言依旧不放行），而 `harness rsi --remote-world`
+直接报「rsi 没有这个旗标」。后者更彻底 —— 判官只进了 `eval`，RSI 的基线、候选、留出集、
+regress 四段全都没传：工程里一旦写了 `judge_gate: true`，`harness rsi` 会在开跑前抛
+「需要 --judge」，而人手上明明给了。
+
+现在判官挂在**调优**上（与超时/重试同一个位置，`pickTuning` 统一往下传），
+`harness rsi --judge` 一次生效于全部四段 —— 这不是顺手：任一段少一个判官，两边的通过率
+差的就不只是 agent，还有判官的口味，而报告上看起来完全正常。顺带把 RSI 侧那些各自
+手抄的调优 spreads 收回 `pickTuning`（漏传一处的隐患正是它当初存在的理由）。
 
 **开并发评测时，两条用例会互相清掉对方的世界。** 工具桩的世界挂在 Runner 上（桩的闭包
 在装配期就绑定了它），而 `runSuite` 是全用例共享一个 Runner —— `--concurrency > 1` 时

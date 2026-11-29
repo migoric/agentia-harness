@@ -125,7 +125,7 @@ export async function regress(
     ...(remote !== undefined ? { runner: remote.runner } : {}),
     ...(client !== undefined ? { client } : {}),
     ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
-    ...tuningOf(ctx),
+    ...tuningOf(ctx, assetsOf(ctx)),
   });
   const assetsChanged = report.assetsNow !== report.assetsAtAccept;
   // 已知抖动的那些不算失败（与回归门 `case_regression_flaky` 同一口径）：

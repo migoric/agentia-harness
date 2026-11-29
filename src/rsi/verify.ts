@@ -6,7 +6,7 @@ import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { type GateOptions, gate } from '../evals/gate.js';
 import { flakyCases } from '../evals/history.js';
-import { runSuite, type SuiteTuning } from '../evals/run.js';
+import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { parseFrontmatter } from '../util/frontmatter.js';
@@ -150,10 +150,7 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
       ...(opts.client !== undefined ? { client: opts.client } : {}),
       ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       // 与基线**同一套**调优：否则门比较的不是同一个东西
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-      ...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
-      ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
-      ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
+      ...pickTuning(opts),
       ...(opts.only !== undefined ? { only: opts.only } : {}),
     }),
   );

@@ -118,15 +118,16 @@ function costSuffix(usd: number | undefined): string {
  * 两条命令合起来就是「改之前跑一次、改之后跑一次」的完整用法，不需要人工比对数字。
  */
 export async function evalCommand(ctx: CliContext): Promise<number> {
-  const tuning = tuningOf(ctx);
+  // 先扫资产、再解调优：判官的缺省模型要看被测 agent。顺序也有讲究 —— **命令行本身
+  // 不合法（`--timeout abc`）要先于工程的病报**，否则人拿着一条拼错的旗标去建用例。
+  const assets = assetsOf(ctx);
+  const tuning = tuningOf(ctx, assets);
   const only = csvFlag(ctx.flags, 'only');
   const remote = remoteRunnerOf(ctx);
   // 用例集为空是**工程的病**，先于「缺凭据」报：两者都要退出码 2，但一个人先看到
   // 「没有评测集」才知道该去建用例，而不是去配 key。
   assertCasesExist(ctx.config, only);
   if (remote === undefined) requireModel(ctx);
-  const assets = assetsOf(ctx);
-  const judge = judgeOf(ctx, assets);
   const report = await runSuite({
     config: ctx.config,
     assets,
@@ -134,7 +135,6 @@ export async function evalCommand(ctx: CliContext): Promise<number> {
     ...(only !== undefined ? { only } : {}),
     ...(boolFlag(ctx.flags, 'keep-traces') ? { keepTraces: true } : {}),
     ...(remote !== undefined ? { runner: remote } : {}),
-    ...(judge !== undefined ? { judge } : {}),
     ...tuning,
   });
 
@@ -218,16 +218,26 @@ function remoteRunnerOf(ctx: CliContext): CaseRunner | undefined {
   });
 }
 
-export function tuningOf(ctx: CliContext): SuiteTuning {
+/**
+ * 把 CLI 上的旋钮收成一份调优（含判官）。
+ *
+ * `assets` 是给判官的缺省模型用的（只写 `--judge` 时要拿被测 agent 的生效模型）。
+ * 判官放进这里而不是各命令自己传：`harness rsi` 的基线、候选、留出集、regress
+ * 四段跑的是同一份调优，**任一处漏传判官**，两边的通过率就差了一个判官的口味，
+ * 而报告上看起来完全正常。
+ */
+export function tuningOf(ctx: CliContext, assets: AssetSet): SuiteTuning {
   const timeoutMs = numFlag(ctx.flags, 'timeout');
   const concurrency = numFlag(ctx.flags, 'concurrency');
   const retries = numFlag(ctx.flags, 'retries');
   const repeat = numFlag(ctx.flags, 'repeat');
+  const judge = judgeOf(ctx, assets);
   return {
     ...(timeoutMs !== undefined ? { timeoutMs: positive(timeoutMs, '--timeout') } : {}),
     ...(concurrency !== undefined ? { concurrency: positive(concurrency, '--concurrency') } : {}),
     ...(retries !== undefined ? { retries: Math.max(0, Math.trunc(retries)) } : {}),
     ...(repeat !== undefined ? { repeat: positiveInt(repeat, '--repeat') } : {}),
+    ...(judge !== undefined ? { judge } : {}),
   };
 }
 

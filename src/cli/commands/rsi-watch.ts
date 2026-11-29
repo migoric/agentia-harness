@@ -146,7 +146,7 @@ export async function watchCommand(
           ...(maxTokens !== undefined ? { maxTokens } : {}),
           ...(priorCost > 0 ? { priorSpentUsd: priorCost } : {}),
           ...(priorTokens > 0 ? { priorTokens } : {}),
-          ...tuningOf(ctx),
+          ...tuningOf(ctx, assetsOf(ctx)),
         });
         const first = result.rounds[0];
         if (first === undefined) {

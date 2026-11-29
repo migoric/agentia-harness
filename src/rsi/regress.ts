@@ -4,7 +4,7 @@ import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { flakyCases } from '../evals/history.js';
-import { runSuite, type SuiteTuning } from '../evals/run.js';
+import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { type CycleRecord, readCycles } from './cycles.js';
@@ -92,10 +92,7 @@ export async function checkRegression(opts: RegressOptions): Promise<RegressRepo
     ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
     ...(opts.client !== undefined ? { client: opts.client } : {}),
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    ...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
-    ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
-    ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
+    ...pickTuning(opts),
   });
 
   // 全部用例都跑崩 ≠ 回归。缺凭据 / 端点挂掉时每条都是 error，若当成回归，

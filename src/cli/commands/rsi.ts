@@ -173,7 +173,7 @@ async function runCycleCommand(
           },
         }
       : {}),
-    ...tuningOf(ctx),
+    ...tuningOf(ctx, assetsOf(ctx)),
     ...(asJson
       ? {}
       : {

@@ -4,7 +4,7 @@ import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { type GateResult, gate } from '../evals/gate.js';
 import { flakyCases } from '../evals/history.js';
-import { runSuite, type SuiteTuning } from '../evals/run.js';
+import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
 import { HOLDOUT_GATE_OPTIONS } from '../evals/split.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
@@ -73,10 +73,7 @@ export async function validateHoldout(opts: HoldoutOptions): Promise<HoldoutResu
       ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
       ...(opts.client !== undefined ? { client: opts.client } : {}),
       ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-      ...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
-      ...(opts.retries !== undefined ? { retries: opts.retries } : {}),
-      ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
+      ...pickTuning(opts),
       only: opts.cases,
     }),
   );

@@ -70,7 +70,7 @@ export async function acceptFrom(
     ...(remote !== undefined ? { stage: remote.stage, runner: remote.runner } : {}),
     ...(client !== undefined ? { client } : {}),
     ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
-    ...tuningOf(ctx),
+    ...tuningOf(ctx, assets),
   };
   const fullBaseline = await runSuite(shared);
   const views = splitReport(fullBaseline);

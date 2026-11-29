@@ -34,6 +34,12 @@ harness eval            跑评测集；有失败退出码 1
                         本地不调模型，所以不需要本地模型凭据
   --token-env <NAME>    远程凭据所在的变量名（缺省 HARNESS_REMOTE_TOKEN）—— 只与环境变量配合，
                         不接受命令行明文（那会进 shell history 与进程列表）
+  --remote-world        声明服务会在 A2A metadata 里带回世界快照。带 expect_effects 的用例
+                        在远程模式下靠它才放行（不声明则预检拒绝，而不是跑成一片红）；
+                        声明了而某轮没报，那一条判失败 —— 「验不了」不是「验过了」
+  --judge [模型名]      开清单式判官（给用例的 judge 清单逐条判 yes/no）。默认只留读数、
+                        不进通过率；配 judge_gate 才参与判定，且必须先过校准。
+                        只写 --judge 不带值时用被测对象同一个模型（会有自偏好，报告记这笔代价）
 harness report <基线.json> <候选.json>   两份报告比一次并过门；门不过退出码 1
   --max-token-growth <r> / --max-cost-growth <r>   两种门阈值
   --allow-case-set-change  用例集不同时不拒绝，只比对同名用例（缺省拒绝）
@@ -54,6 +60,9 @@ harness rsi             跑一轮闭环
   --max-cost <usd>      整次运行的总预算（含提案、基线、候选；--rounds 下跨轮共享）
   --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
   --timeout/--concurrency/--retries   见 evals.md 的三个旋钮
+  --judge [模型名]      开判官。基线 / 候选 / 留出集 / regress 用的是同一份，所以
+                        一次给就处处生效 —— 只给一半会让两边差出「判官的口味」
+  --remote-world        远程轮次也带回世界快照（带 expect_effects 的用例要用）
 harness rsi doctor      开跑前体检：锁 / 采纳中间态 / 远程候选 / journal / 轮次 / 留出集 / 预算
                         （有阻塞项退出码 1；不花一分钱、不需要模型凭据）
 harness rsi status      采纳历史

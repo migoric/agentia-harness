@@ -8,7 +8,7 @@ import { discoverAssets } from '../src/assets/discover.ts';
 import { loadConfig } from '../src/config.ts';
 import { judgeOnce, readRubric } from '../src/evals/judge.ts';
 import { loadEvalCases } from '../src/evals/load.ts';
-import { runSuite } from '../src/evals/run.ts';
+import { pickTuning, runSuite } from '../src/evals/run.ts';
 import { caseSetFingerprint } from '../src/evals/types.ts';
 
 /**
@@ -410,5 +410,14 @@ describe('门控：判官默认无权改通过率', () => {
       caseSetFingerprint(loadEvalCases(join(a, 'evals'))),
       caseSetFingerprint(loadEvalCases(join(b, 'evals'))),
     );
+  });
+});
+
+describe('判官随调优一起往下传', () => {
+  it('pickTuning 带走 judge —— 基线与候选必须同一个判官', () => {
+    const t = pickTuning({ judge: { model: 'judge-x' }, timeoutMs: 1000 });
+    assert.deepEqual(t.judge, { model: 'judge-x' });
+    // 没给就不出现：显式 undefined 与「不传」是两件事，缺省值不同会让报告不可比
+    assert.equal('judge' in pickTuning({}), false);
   });
 });
