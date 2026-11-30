@@ -13,7 +13,6 @@
  * 就是候选**。`remote.allowStaging` 必须显式打开，就是为了让这件事成为有人签字的决定。
  */
 
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AssetSet, findAsset } from '../assets/types.js';
@@ -21,36 +20,22 @@ import type { HarnessConfig, RemoteConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { atomicWrite } from './journal.js';
 import { beginPending, finishPending, readPending, restoreFromPending } from './pending.js';
-import { callRemote, type FetchLike } from './remote-call.js';
+import {
+  assertLive,
+  bodyDigest,
+  type PromptsResponse,
+  type PromptWire,
+  putPrompt,
+  readBody,
+  remoteToken,
+} from './prompt-wire.js';
+import { callRemote, type FetchLike, type RemoteCallInit } from './remote-call.js';
 import type { Proposal } from './types.js';
 import { renderFile } from './verify.js';
 
-/**
- * 正文的指纹，与服务侧 `prompt-file.ts` 的 `digest` **必须是同一个算法**
- * （sha256(trim(body)) 前 12 位）。两边不一致的后果很讨厌：预检会一直报「本地与远端
- * 不一致」，于是这个功能看起来永远没配好。所以两边各有一个固定向量测试。
- */
-export function bodyDigest(text: string): string {
-  return createHash('sha256').update(text.trim()).digest('hex').slice(0, 12);
-}
-
-export function remoteToken(remote: RemoteConfig, env: NodeJS.ProcessEnv = process.env): string {
-  const token = env[remote.tokenEnv];
-  if (token === undefined || token.trim() === '') {
-    throw new HarnessError(
-      'config.invalid',
-      `远程需要凭据：设置环境变量 ${remote.tokenEnv}（服务端一把带 admin 角色的 key）。` +
-        '不放在配置里是刻意的 —— 配置文件会进仓库',
-    );
-  }
-  return token.trim();
-}
+export { bodyDigest, remoteToken } from './prompt-wire.js';
 
 /** 服务侧 `/admin/prompts` 的响应（只取用得到的字段） */
-interface PromptsResponse {
-  agents?: Array<{ agent?: string; prompt?: { digest?: string; bytes?: number; source?: string } }>;
-}
-
 interface ReloadResponse {
   ok?: boolean;
   changed?: Array<{ agent?: string; before?: string; after?: string }>;
@@ -184,10 +169,17 @@ export class RemoteStager {
   }
 
   /**
-   * 把候选写到盘上并重载。返回的 `restore` **必须**在 finally 里调用。
+   * 把候选写到盘上、推到远端并重载。返回的 `restore` **必须**在 finally 里调用。
    *
    * `patched` 里已经有补丁之后的正文（`applyPatch` 的产物），所以这里不再算补丁 ——
    * 只负责「把它变成远端能读到的东西」。
+   *
+   * 三个动作的顺序是有讲究的：**本地写**（作者副本，也是 pending 记录的锚点）→
+   * **推远端**（跨机部署下唯一能让服务看见候选的动作）→ **重载** → **核对 digest**。
+   * 最后那步是这里最贵的经验：只做前三步时，若 `remote.prompts` 指向的不是服务读的
+   * 那份文件（跨机部署的常态），重载会成功、服务会照旧跑旧提示词 —— 于是验证测的是
+   * 旧版本，涨点是噪声，而账本上写着「已采纳」。把「候选真的生效了」变成断言，
+   * 这种沉默失败就没法再冒充成功。
    */
   async stage(
     proposal: Proposal,
@@ -210,13 +202,18 @@ export class RemoteStager {
       file,
     });
 
+    let remoteWritten = false;
     try {
       // `renderFile` 复用目标文件自己的 frontmatter —— 远端文件可能带 description
       // 之类的字段，重写正文时把它们抹掉会让「只是改了措辞」变成「顺手删了元数据」
-      atomicWrite(file, renderFile(file, body));
+      const text = renderFile(file, body);
+      atomicWrite(file, text);
+      await this.#putPrompt(target, text);
+      remoteWritten = true;
       await this.#reload();
+      await this.#assertLive(target, bodyDigest(body));
     } catch (err) {
-      await this.#abortStage(stage);
+      await this.#abortStage(stage, remoteWritten);
       throw err;
     }
 
@@ -225,9 +222,12 @@ export class RemoteStager {
       after: bodyDigest(body),
       restore: async () => {
         restoreFromPending(stage);
-        // 顺序：先还原文件、再重载、最后删记录。删记录放最后，是为了「重载失败」时
-        // 下次启动还能再还原一次（幂等），而不是留下一个「记录没了、远端还是候选」的状态
+        // 顺序：先还原文件、再推回远端、重载、核对，最后删记录。删记录放最后，是为了
+        // 「重载失败」时下次启动还能再还原一次（幂等），而不是留下一个「记录没了、
+        // 远端还是候选」的状态
+        await this.#putPrompt(target, readFileSync(file, 'utf8'));
         await this.#reload();
+        await this.#assertLive(target, before);
         finishPending(this.#config, stage);
       },
     };
@@ -241,11 +241,11 @@ export class RemoteStager {
    * 服务跑着一份谁也没验证过、也不会被任何账本记录的组合。
    */
   async push(assets: AssetSet): Promise<void> {
-    const plans: { file: string; next: string; prev: string }[] = [];
+    const plans: { target: string; file: string; next: string; prev: string }[] = [];
     for (const [target, file] of Object.entries(this.#remote.prompts)) {
       const next = renderFile(file, bodyOf(assets, target));
       const prev = readFileSync(file, 'utf8');
-      if (next !== prev) plans.push({ file, next, prev });
+      if (next !== prev) plans.push({ target, file, next, prev });
     }
     if (plans.length === 0) return;
 
@@ -254,11 +254,13 @@ export class RemoteStager {
       for (const plan of plans) {
         atomicWrite(plan.file, plan.next);
         written.push(plan);
+        await this.#putPrompt(plan.target, plan.next);
       }
     } catch (err) {
       for (const plan of written.reverse()) {
         try {
           atomicWrite(plan.file, plan.prev);
+          await this.#putPrompt(plan.target, plan.prev);
         } catch {
           // 回滚失败只可能让情况更接近「全旧」，继续尝试剩下的
         }
@@ -272,6 +274,10 @@ export class RemoteStager {
       );
     }
     await this.#reload();
+    // 推送也算一次「远端应当变了」：同样核对，否则采纳记录会写着一个没上线的版本
+    for (const plan of plans) {
+      await this.#assertLive(plan.target, bodyDigest(bodyOf(assets, plan.target)));
+    }
   }
 
   /**
@@ -284,6 +290,7 @@ export class RemoteStager {
     if (stage === undefined) return undefined;
     restoreFromPending(stage);
     try {
+      await this.#putPrompt(stage.target, readFileSync(stage.file, 'utf8'));
       await this.#reload();
     } catch (err) {
       // 文件已还原但远端多半还跑着候选 —— 保留记录，下次再试。宁可每次都报错，
@@ -298,15 +305,43 @@ export class RemoteStager {
     return `回收了一个未完成验证的远程改动：${stage.target}（提案 ${stage.proposalId}）已还原并重载`;
   }
 
-  async #abortStage(stage: ReturnType<typeof beginPending>): Promise<void> {
+  /**
+   * @param remoteWritten 候选是否已经推到了远端。`false` 时远端从未改变 —— 那就没有
+   *   「还原远端」和「再重载一次」可做，而 pending 记录也该清掉：它存在的前提是
+   *   「远端可能停在候选上」，这里不成立。写反了会留下一条永远回收不掉的记录。
+   */
+  async #abortStage(stage: ReturnType<typeof beginPending>, remoteWritten: boolean): Promise<void> {
     try {
       restoreFromPending(stage);
-      await this.#reload();
+      if (remoteWritten) {
+        await this.#putPrompt(stage.target, readFileSync(stage.file, 'utf8'));
+        await this.#reload();
+      }
       finishPending(this.#config, stage);
     } catch {
       // 还原失败时**保留** pending 记录：下次启动会再试。这里吞掉是因为原始错误
       // （写盘/重载失败）才是调用方需要的；pending 的存在会在下一次 rsi 时报出来
     }
+  }
+
+  /**
+   * 提示词那两件事（写过去、确认生效）在 `prompt-wire.ts`：它们只依赖「能发请求」，
+   * 与这个类的锁 / pending / 重载计数无关。这里只搭一根线。
+   */
+  #wire(): PromptWire {
+    return {
+      remote: this.#remote,
+      retries: DEFAULT_RETRIES,
+      call: <T>(path: string, init: RemoteCallInit) => this.#call<T>(path, init),
+    };
+  }
+
+  async #putPrompt(target: string, text: string): Promise<void> {
+    await putPrompt(this.#wire(), target, text);
+  }
+
+  async #assertLive(target: string, expected: string | undefined): Promise<void> {
+    await assertLive(this.#wire(), target, expected);
   }
 
   async #reload(): Promise<void> {
@@ -320,7 +355,7 @@ export class RemoteStager {
   }
 
   /** 所有远程调用都走 `remote-call.ts`：超时/取消/按幂等性重试的判据只有一处 */
-  #call<T>(path: string, init: { method: string; retries?: number }): Promise<T> {
+  #call<T>(path: string, init: RemoteCallInit): Promise<T> {
     return callRemote<T>(
       {
         fetch: this.#fetch,
@@ -333,21 +368,6 @@ export class RemoteStager {
       init,
     );
   }
-}
-
-/** 读文件正文（去 frontmatter）—— 与服务侧 `loadPromptFile` 同一口径 */
-function readBody(file: string): string {
-  const text = readFileSync(file, 'utf8');
-  const lines = text.split(/\r?\n/);
-  if (lines[0]?.trim() !== '---') return text.trim();
-  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
-  if (end === -1) {
-    throw new HarnessError('config.invalid', `${file} 的 frontmatter 未闭合`);
-  }
-  return lines
-    .slice(end + 1)
-    .join('\n')
-    .trim();
 }
 
 /** 从资产集里取某个 target 的正文 */

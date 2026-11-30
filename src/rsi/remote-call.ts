@@ -25,6 +25,21 @@ export class RetriableRemoteError extends HarnessError {
   }
 }
 
+/**
+ * 带状态码的 4xx 失败 —— 让调用方能按**状态**分支，而不是按 message 里的数字分支。
+ *
+ * 目前唯一的用处是：`PUT /admin/prompts/:agent` 404 的含义是「服务端还没有这个接口」
+ * （版本太老），该给一句「去升级服务」；而 400 是「你发来的正文坏了」。两者都不是
+ * 重试能解决的，但处置完全不同。
+ */
+export class RemoteStatusError extends HarnessError {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super('config.invalid', message);
+    this.status = status;
+  }
+}
+
 export interface RemoteCallOptions {
   readonly fetch: FetchLike;
   /** Bearer token；惰性取（缺凭据要等到真要发请求时才报） */
@@ -36,6 +51,12 @@ export interface RemoteCallOptions {
 export interface RemoteCallInit {
   readonly method: string;
   readonly retries?: number | undefined;
+  /**
+   * 请求体（`PUT /admin/prompts/:agent` 用它送正文）。
+   *
+   * 不给时 POST 补一个 `{}`（Fastify 见到 content-type 却不给体会 400），其余方法不带体。
+   */
+  readonly body?: unknown;
 }
 
 export async function callRemote<T>(
@@ -49,7 +70,7 @@ export async function callRemote<T>(
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await once<T>(opts, target, path, init.method);
+      return await once<T>(opts, target, path, init);
     } catch (err) {
       lastError = err;
       if (!(err instanceof RetriableRemoteError) || i === attempts - 1) throw err;
@@ -78,15 +99,18 @@ async function once<T>(
   opts: RemoteCallOptions,
   url: string,
   path: string,
-  method: string,
+  init: RemoteCallInit,
 ): Promise<T> {
+  const method = init.method;
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal === undefined ? timeout : AbortSignal.any([timeout, opts.signal]);
+  // 带 content-type 却不给 body，Fastify 会直接 400
+  // （"Body cannot be empty when content-type is set to 'application/json'"）——
+  // 重载端点不需要请求体，所以 POST 补一个 `{}`
+  const body =
+    init.body !== undefined ? JSON.stringify(init.body) : method === 'POST' ? '{}' : undefined;
   let res: Response;
   try {
-    // 带 content-type 却不给 body，Fastify 会直接 400
-    // （"Body cannot be empty when content-type is set to 'application/json'"）——
-    // 重载端点不需要请求体，所以只有 POST 补一个 `{}`
     res = await opts.fetch(url, {
       method,
       headers: {
@@ -94,7 +118,7 @@ async function once<T>(
         'content-type': 'application/json',
       },
       signal,
-      ...(method === 'POST' ? { body: '{}' } : {}),
+      ...(body === undefined ? {} : { body }),
     });
   } catch (err) {
     if (opts.signal?.aborted === true) {
@@ -112,7 +136,7 @@ async function once<T>(
     const message = `${method} ${path} 返回 ${res.status}：${reasonOf(text)}`;
     // 5xx 是「服务端暂时不行」，值得退避重试；4xx 是「你发的东西不对」，重试无意义
     if (res.status >= 500) throw new RetriableRemoteError(message);
-    throw new HarnessError('config.invalid', message);
+    throw new RemoteStatusError(res.status, message);
   }
   try {
     return JSON.parse(text) as T;

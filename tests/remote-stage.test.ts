@@ -51,17 +51,27 @@ function remoteOf(file: string): RemoteConfig {
 function fakeRemote(file: string): {
   impl: (url: string, init?: RequestInit) => Promise<Response>;
   reloads: number;
+  puts: number;
   failReloadAfter?: number;
 } {
   const state = {
     reloads: 0,
+    puts: 0,
     failReloadAfter: undefined as number | undefined,
     impl: async (_url: string, init?: RequestInit): Promise<Response> => {
-      if ((init?.method ?? 'GET') === 'GET') {
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
         const digest = bodyDigest(readFileSync(file, 'utf8').split(/^---$/m).slice(2).join('---'));
         return new Response(JSON.stringify({ agents: [{ agent: 'main', prompt: { digest } }] }), {
           status: 200,
         });
+      }
+      // PUT 就是「把正文写进服务读的那份文件」—— 假服务如实落盘，digest 随之改变
+      if (method === 'PUT') {
+        state.puts += 1;
+        const body = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+        writeFileSync(file, body.text ?? '');
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
       state.reloads += 1;
       if (state.failReloadAfter !== undefined && state.reloads > state.failReloadAfter) {
@@ -78,6 +88,9 @@ function fakeRemote(file: string): {
     },
     get reloads() {
       return state.reloads;
+    },
+    get puts() {
+      return state.puts;
     },
     get failReloadAfter() {
       return state.failReloadAfter;
@@ -153,7 +166,8 @@ describe('远程舞台', () => {
     fake.failReloadAfter = 0; // 只有第一次（候选那次）失败
     let calls = 0;
     const flaky = async (url: string, init?: RequestInit): Promise<Response> => {
-      if ((init?.method ?? 'GET') === 'GET') return fake.impl(url, init);
+      const method = init?.method ?? 'GET';
+      if (method !== 'POST') return fake.impl(url, init);
       calls += 1;
       if (calls === 1) {
         return new Response(JSON.stringify({ error: '文件坏了' }), { status: 400 });
@@ -180,7 +194,14 @@ describe('远程舞台', () => {
     const stager = new RemoteStager({
       config: loadConfig(dir),
       remote: remoteOf(file),
-      fetchImpl: async () => new Response(JSON.stringify({ error: '起不来了' }), { status: 400 }),
+      // 写正文成功、重载永远失败：这才是「远端可能跑着候选、但没人确认」的状态。
+      // 若连写都失败（PUT 4xx），远端从未改变，pending 就该清掉 —— 见下面那条 404 用例
+      fetchImpl: async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        if (method === 'PUT') return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        if (method === 'GET') return fakeRemote(file).impl(url, init);
+        return new Response(JSON.stringify({ error: '起不来了' }), { status: 400 });
+      },
       env: { HARNESS_REMOTE_TOKEN: 'k' },
     });
 
@@ -276,6 +297,61 @@ describe('远程舞台', () => {
     assert.equal(pre.ok, false);
     assert.equal(pre.rows[0]?.remote, 'deadbeef0000');
     assert.equal(pre.rows[0]?.target, 'agent:main');
+  });
+
+  it('服务端没有写提示词的接口（PUT 404）⇒ 拒绝，而不是写本地那份就当成功', async () => {
+    const { dir, file } = project();
+    const stager = new RemoteStager({
+      config: loadConfig(dir),
+      remote: remoteOf(file),
+      fetchImpl: async (url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'PUT') {
+          return new Response(JSON.stringify({ error: '路径不存在' }), { status: 404 });
+        }
+        return fakeRemote(file).impl(url, init);
+      },
+      env: { HARNESS_REMOTE_TOKEN: 'k' },
+    });
+
+    // 只有「写本地文件 + 重载」的年代，这一步会静默通过：远端重读它自己那份没被改过的
+    // 文件，于是验证测的是旧提示词，涨点是噪声，而账本上写着「已采纳」
+    await assert.rejects(
+      () => stager.stage(proposalOf('旧正文。', '新正文。'), assetsWith('新正文。')),
+      /0\.2\.3/,
+    );
+    assert.equal(
+      readPending(loadConfig(dir)),
+      undefined,
+      '写都没写进去，不该留 pending —— 它表示「远端可能停在候选上」，这里不成立',
+    );
+  });
+
+  it('写完重载都成功、但服务报的 digest 还是旧的 ⇒ 判「候选没生效」并还原', async () => {
+    const { dir, file } = project();
+    const before = bodyDigest('旧正文。');
+    const stager = new RemoteStager({
+      config: loadConfig(dir),
+      remote: remoteOf(file),
+      fetchImpl: async (_url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        if (method === 'GET') {
+          // 跨机部署的真相：服务读的是它自己那份，永远报同一个 digest
+          return new Response(
+            JSON.stringify({ agents: [{ agent: 'main', prompt: { digest: before } }] }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      env: { HARNESS_REMOTE_TOKEN: 'k' },
+    });
+
+    await assert.rejects(
+      () => stager.stage(proposalOf('旧正文。', '新正文。'), assetsWith('新正文。')),
+      /没有真的生效/,
+    );
+    assert.match(readFileSync(file, 'utf8'), /旧正文/, '失败必须还原，不能让本地停在候选上');
+    assert.equal(readPending(loadConfig(dir)), undefined, '还原成功就该清记录');
   });
 });
 
