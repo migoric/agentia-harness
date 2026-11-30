@@ -268,14 +268,23 @@ export function applyPatch(assets: AssetSet, patch: AssetPatch): AssetSet {
 
   const skills = replace(assets.skills);
   const agents = replace(assets.agents);
-  return {
+  // 桩是**环境**，不是被补丁改的东西 —— 补丁只换掉一个 skill/agent 的正文与字段，
+  // 世界（订单库、库存）必须原样带过去。早先这里漏了 `stubs`，症状是候选侧一律被判
+  // 「工程里没有工具桩」：明明 `tools/*.json` 就在，基线也跑得通，只有**验证**这一步
+  // 说没有桩，于是每条带 expect_effects 的提案都被拒 —— 而拒绝理由是「去写一个桩」。
+  // 真机上跑一轮就撞到（2026-11-30，4 个提案全因此被拒）。
+  const stubs = assets.stubs ?? [];
+  const next: AssetSet = {
     skills,
     agents,
+    ...(assets.stubs !== undefined ? { stubs } : {}),
     fingerprint: setFingerprint(
       skills as readonly { name: string; fingerprint: string }[],
       agents as readonly { name: string; fingerprint: string }[],
+      stubs as readonly { name: string; fingerprint: string }[],
     ),
   };
+  return next;
 }
 
 /**

@@ -526,3 +526,52 @@ describe('renderFile 的 frontmatter 覆盖', () => {
     assert.match(out, /新正文/);
   });
 });
+
+describe('applyPatch 与环境（工具桩）', () => {
+  /**
+   * 桩不是补丁的目标，而是**环境**。补丁只换掉一个 skill/agent 的正文与字段，
+   * 世界必须原样过去。
+   *
+   * 这条曾经真的漏了：`applyPatch` 只返回 `{skills, agents, fingerprint}`，
+   * 候选侧的资产集里没有 `stubs`，于是每条带 `expect_effects` 的用例在**验证**这一步
+   * 被判「工程里没有工具桩（tools/*.json）」—— 而桩就在磁盘上、基线也跑得通。
+   * 表现是「4 个提案全被拒，理由全是让我去写一个已经存在的桩」（2026-11-30 真机）。
+   */
+  it('把工具桩原样带过去，且指纹按同一口径把桩算进去', () => {
+    const root = workspace();
+    mkdirSync(join(root, 'agents'), { recursive: true });
+    mkdirSync(join(root, 'tools'), { recursive: true });
+    writeFileSync(
+      join(root, 'agents', 'main.md'),
+      '---\nname: main\ndescription: 主 agent\nversion: 1\n---\n\n正文\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(root, 'tools', 'get_invoice.json'),
+      JSON.stringify({
+        name: 'get_invoice',
+        description: '查发票',
+        input: { invoiceId: 'string' },
+        returns: '发票 {{args.invoiceId}} 存在',
+      }),
+      'utf8',
+    );
+
+    const assets = discoverAssets({
+      skills: join(root, 'skills'),
+      agents: join(root, 'agents'),
+      tools: join(root, 'tools'),
+    });
+    assert.equal(assets.stubs?.length, 1, '前提：discoverAssets 扫到了桩');
+
+    const patched = applyPatch(assets, { target: 'agent:main', before: '正文', after: '正文改过' });
+    assert.equal(patched.stubs?.length, 1, '补丁不该把桩丢掉');
+    assert.equal(patched.stubs?.[0]?.name, 'get_invoice');
+    assert.notEqual(patched.fingerprint, assets.fingerprint, '正文变了，指纹必须变');
+
+    // 指纹口径：正文一字不改时，applyPatch 算出来的必须与 discoverAssets 一致。
+    // 不一致就意味着「同一套资产有两个指纹」，而报告里的指纹是唯一凭据。
+    const noop = applyPatch(assets, { target: 'agent:main', before: '正文', after: '正文' });
+    assert.equal(noop.fingerprint, assets.fingerprint);
+  });
+});

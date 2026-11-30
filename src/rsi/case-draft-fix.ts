@@ -76,5 +76,18 @@ export function assetsBeforeFix(assets: AssetSet, entry: JournalEntry): AssetSet
     );
   const skills = swap(assets.skills);
   const agents = swap(assets.agents);
-  return { ...assets, skills, agents, fingerprint: setFingerprint(skills, agents) };
+  // 指纹必须与 `discoverAssets` 同一口径（含桩）。少算桩的后果不是「算错了」而是
+  // 「同一套资产有两个指纹」，而红跑报告里那个指纹正是「这条 run 跑的是哪份资产」
+  // 的唯一凭据 —— 两个口径并存等于让凭据失去可比性。
+  const stubs = assets.stubs ?? [];
+  return {
+    ...assets,
+    skills,
+    agents,
+    fingerprint: setFingerprint(
+      skills as readonly { name: string; fingerprint: string }[],
+      agents as readonly { name: string; fingerprint: string }[],
+      stubs as readonly { name: string; fingerprint: string }[],
+    ),
+  };
 }
