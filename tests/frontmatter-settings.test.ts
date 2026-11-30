@@ -93,8 +93,14 @@ describe('frontmatter 白名单：parseProposalBody', () => {
       (e: unknown) =>
         e instanceof HarnessError && e.code === 'asset.invalid' && /非白名单/.test(e.message),
     );
+    // 结构旋钮没开时也一样整份拒，但理由更精确：**这一级没开**（不是「不认识这个字段」）。
+    // 两种拒都必须在，否则「悄悄忽略 tools」会让提案者以为减掉了
     assert.throws(
       () => parseProposalBody('---\ntools: [a]\n---\n新正文', agent(), 't'),
+      (e: unknown) => e instanceof HarnessError && /L2 结构旋钮/.test(e.message),
+    );
+    assert.throws(
+      () => parseProposalBody('---\nsubagents: [x]\n---\n新正文', agent(), 't'),
       (e: unknown) => e instanceof HarnessError && /非白名单/.test(e.message),
     );
   });
@@ -236,9 +242,12 @@ describe('frontmatter 白名单：提案提示词', () => {
   const base: PromptFacts = { mode, current: '正文', lessons: [], shrink: undefined };
 
   it('系统提示词写明可改策略字段，且点名非白名单字段会被整份拒', () => {
-    assert.match(PROPOSER_SYSTEM, /可改的策略字段/);
+    // 「只写那一节里列出的字段」是这条提示词的全部作用：它以前枚举了
+    // description / tools / model 作为反例，而 L1~L3 之后它们**可能**是允许的，
+    // 所以反例改成永远不许写的那些（name / version / subagents）
+    assert.match(PROPOSER_SYSTEM, /可改的字段/);
     assert.match(PROPOSER_SYSTEM, /整份提案被拒/);
-    assert.match(PROPOSER_SYSTEM, /name \/ version \/ description/);
+    assert.match(PROPOSER_SYSTEM, /name \/ version \/ subagents/);
   });
 
   it('renderPrompt 带「可改的策略字段」一节，含当前值与用途', () => {
@@ -249,13 +258,13 @@ describe('frontmatter 白名单：提案提示词', () => {
         { key: 'maxCostUsd', current: '2', hint: '美元上限' },
       ],
     });
-    assert.match(prompt, /可改的策略字段（只有这些能写进 frontmatter）/);
+    assert.match(prompt, /可改的字段（策略旋钮，只有这些能写进 frontmatter）/);
     assert.match(prompt, /`maxIterations`：当前 （未设置）/);
     assert.match(prompt, /`maxCostUsd`：当前 2/);
   });
 
   it('无 settings 时不出现那一节（skill 等无策略字段的资产不会被诱导写头）', () => {
-    assert.doesNotMatch(renderPrompt(base), /可改的策略字段/);
+    assert.doesNotMatch(renderPrompt(base), /可改的字段/);
   });
 
   it('失败证据带四维读数（峰值上下文 / 压缩 / 工具调用）', () => {

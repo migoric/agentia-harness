@@ -82,6 +82,23 @@ export interface SliceResult {
   readonly passRate: number;
 }
 
+/**
+ * 一条路由的读数（`expect_route` 相同的用例聚成一组）。
+ *
+ * 全局 `routeAccuracy` 只说「有没有变差」，这一条说「谁被抢了」—— 描述改动最常见的
+ * 坏形状是流量转移，而转移在总数上只掉一两个点，看起来像噪声。见 `route-slices.ts`。
+ */
+export interface RouteSlice {
+  /** 期望派到的 agentId */
+  readonly route: string;
+  /** 声明了这条路由的用例数 */
+  readonly cases: number;
+  /** 其中真的派对了的数量 */
+  readonly hit: number;
+  /** `hit / cases` */
+  readonly accuracy: number;
+}
+
 export interface EvalReport {
   /**
    * 报告结构版本（写侧恒为 `EVAL_REPORT_SCHEMA_VERSION`）。
@@ -188,6 +205,14 @@ export interface EvalReport {
   readonly routeAccuracy?: number | undefined;
   /** 参与路由计分的用例条数（分母）。缺席语义同 `routeAccuracy` */
   readonly routeCases?: number | undefined;
+  /**
+   * 按路由分片的准确率（逐条 `expect_route` 一组）。缺席 = 没有一条用例声明 `route`。
+   *
+   * 为什么必须随报告落盘：描述改动（`--knobs l1`）的前置条件就是「有路由用例」，
+   * 而比较是**跨轮**的 —— 上一轮的用例定义已经不在手里，只有报告能把它带回来。
+   * 与 `tags` 分片同一条纪律：只做可见性，不单独否决（否决仍看全局那一条）。
+   */
+  readonly routeSlices?: readonly RouteSlice[] | undefined;
   /** 本轮被用到的资产（按用例数降序）—— 提案选目标的数据来源 */
   readonly skillHits: readonly AssetHit[];
   /**

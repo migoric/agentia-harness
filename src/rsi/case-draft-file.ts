@@ -1,0 +1,219 @@
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { HarnessConfig } from '../config.js';
+import { HarnessError } from '../errors.js';
+import { loadCaseFile, loadEvalCases } from '../evals/load.js';
+import type { EvalCase, EvalExpect } from '../evals/types.js';
+import type { RunReading } from './case-draft.js';
+import { atomicWrite } from './journal.js';
+
+/**
+ * 草稿的**形态**：渲染、断言并集、读写、提升。
+ *
+ * 与 `case-draft.ts`（起草与判定）分开的理由不只是行数，是读者不同：那边回答
+ * 「这条断言该不该被采纳」，这边回答「一份草稿长什么样、放在哪、怎么进判定集」。
+ * 混在一起时，「提升一个文件」只能靠读完整条编排才看得懂。
+ */
+
+/** 草稿目录 —— `evals/` 下但没有 `CASE.md`，所以 `loadEvalCases` 扫不到它 */
+export function draftsDir(config: HarnessConfig): string {
+  return join(config.evalsDir, '_drafts');
+}
+
+export interface Sidecar {
+  readonly case: string;
+  readonly status: 'verified' | 'rejected';
+  readonly note: string;
+  readonly from: string;
+  readonly target: string;
+  readonly assertions: readonly string[];
+  readonly rationale: string;
+  readonly red: RunReading;
+  readonly green: RunReading;
+  readonly at: string;
+}
+
+/**
+ * 断言并集 —— 原断言一条都不能丢。
+ *
+ * 丢了的后果不是「少测一点」，而是**这条用例从「弱但有效」变成「只测新加的那条」**：
+ * 原来抓 A，现在只抓 B，A 从这里开始无人看守，而账本上写着「断言增强了」。
+ */
+export function mergeAssertions(
+  base: EvalExpect,
+  extra: readonly string[],
+): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = assertionsOf(base);
+  for (const line of extra) {
+    const colon = line.indexOf(':');
+    if (colon === -1) {
+      throw new HarnessError('eval.invalid', `断言 "${line}" 没有冒号 —— 应为 expect_xxx: 值`);
+    }
+    const key = line.slice(0, colon).trim();
+    const value = line.slice(colon + 1).trim();
+    if (value === '') throw new HarnessError('eval.invalid', `断言 "${line}" 的值为空`);
+    const prev = out[key] ?? [];
+    if (prev.includes(value)) continue;
+    // 标量键只允许一个值：`expect_matches` 写两个会让加载器报「应为标量」
+    if ((key === 'expect_matches' || key === 'expect_ok') && prev.length > 0) {
+      throw new HarnessError(
+        'eval.invalid',
+        `起草结果里有两条 ${key} —— 它是标量字段，一条用例只能有一个`,
+      );
+    }
+    out[key] = [...prev, value];
+  }
+  return out;
+}
+
+/** `EvalExpect` → 文件里的键值（与加载器同源；不认识的字段宁可炸也不静默丢） */
+function assertionsOf(expect: EvalExpect): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = {};
+  const put = (key: string, values: readonly string[]): void => {
+    if (values.length > 0) out[key] = values;
+  };
+  put('expect_contains', expect.contains ?? []);
+  put('expect_not_contains', expect.notContains ?? []);
+  put('expect_matches', expect.matches === undefined ? [] : [expect.matches]);
+  put('expect_tools', expect.tools ?? []);
+  put(
+    'expect_tool_counts',
+    Object.entries(expect.toolCounts ?? {}).map(([k, v]) => `${k}=${v}`),
+  );
+  put(
+    'expect_tool_args',
+    (expect.toolArgs ?? []).map((a) => `${a.tool}:${a.substring}`),
+  );
+  put(
+    'expect_effects',
+    (expect.effects ?? []).map((a) => `${a.path}=${String(a.value)}`),
+  );
+  put('expect_skills', expect.skills ?? []);
+  put('expect_stop', expect.stop ?? []);
+  put('expect_ok', expect.ok === undefined ? [] : [String(expect.ok)]);
+  return out;
+}
+
+/**
+ * 渲染一份草稿用例。
+ *
+ * `split: false` 用于红绿双跑（那时它只是**一组新断言**，判别力必须由它们自己成立）；
+ * `split: true` 是 promote 后的形态：并集断言 + `split: holdout` + 批次号。
+ * 两次渲染共用这一处，否则「跑的那份」与「留下来的那份」会悄悄不是同一个东西。
+ */
+export function renderDraft(
+  base: EvalCase,
+  extra: readonly string[],
+  mode: { split: false } | { split: true; phase: number },
+): string {
+  const name = `${base.name}--strict`;
+  const assertions = mode.split ? mergeAssertions(base.expect, extra) : mergeAssertions({}, extra);
+  const head: string[] = ['---', `name: ${name}`];
+  if (mode.split) {
+    head.push('split: holdout', `phase: ${mode.phase}`);
+    if (base.route !== undefined) head.push(`route: ${base.route}`);
+    if (base.tags !== undefined && base.tags.length > 0) {
+      head.push(`tags: [${base.tags.join(', ')}]`);
+    }
+    if (base.memoryKeys !== undefined && base.memoryKeys.length > 0) {
+      head.push(`memory_keys: [${base.memoryKeys.join(', ')}]`);
+    }
+  }
+  for (const [key, values] of Object.entries(assertions)) {
+    // 单值写标量、多值写块数组：行内数组按逗号切，而断言值里常有逗号
+    if (values.length === 1) head.push(`${key}: ${values[0]}`);
+    else head.push(`${key}:`, ...values.map((v) => `  - ${v}`));
+  }
+  head.push('---', '');
+  const turns =
+    base.followUps === undefined ? [] : base.followUps.flatMap((t) => ['', '<!-- turn -->', '', t]);
+  return `${[...head, base.task, ...turns].join('\n')}\n`;
+}
+
+/** 下一批留出集的批次号 —— 已用到的最大 phase + 1（没有分期就从 1 开始） */
+export function nextPhase(config: HarnessConfig): number {
+  const phases = loadEvalCases(config.evalsDir)
+    .map((c) => c.phase)
+    .filter((p): p is number => p !== undefined);
+  return phases.length === 0 ? 1 : Math.max(...phases) + 1;
+}
+
+export function sidecarPath(mdPath: string): string {
+  return mdPath.replace(/\.md$/, '.json');
+}
+
+export function writeSidecar(mdPath: string, data: Sidecar): void {
+  atomicWrite(sidecarPath(mdPath), `${JSON.stringify(data, null, 2)}\n`);
+}
+
+export interface DraftEntry {
+  readonly path: string;
+  readonly case: string;
+  readonly status: string;
+  readonly note: string;
+  readonly assertions: readonly string[];
+}
+
+/** `rsi case list` —— 读目录而不是读索引：索引会与文件脱节，而这里只有几十个文件 */
+export function listDrafts(config: HarnessConfig): DraftEntry[] {
+  const dir = draftsDir(config);
+  if (!existsSync(dir)) return [];
+  const out: DraftEntry[] = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.endsWith('.md')) continue;
+    const md = join(dir, name);
+    const side = sidecarPath(md);
+    if (!existsSync(side)) continue;
+    const data = JSON.parse(readFileSync(side, 'utf8')) as Sidecar;
+    out.push({
+      path: md,
+      case: data.case,
+      status: data.status,
+      note: data.note,
+      assertions: data.assertions,
+    });
+  }
+  return out;
+}
+
+export interface PromoteResult {
+  readonly from: string;
+  readonly to: string;
+  readonly phase: number;
+}
+
+/**
+ * 提升一份草稿：`_drafts/<name>.md` → `evals/<name>.md`，删掉 sidecar。
+ *
+ * 只认 `verified`。promote 不做「再验一次」：红绿是起草当时的事实，重验要再花两遍
+ * 评测钱，而它用的是**同一份**资产 —— 只会得到同一个结论。
+ */
+export function promoteDraft(config: HarnessConfig, name: string): PromoteResult {
+  const dir = draftsDir(config);
+  const from = join(dir, `${name}.md`);
+  if (!existsSync(from)) {
+    const have = listDrafts(config).map((d) => d.case);
+    throw new HarnessError(
+      'rsi.no_signal',
+      `没有草稿 "${name}"（现有：${have.length === 0 ? '无' : have.join(', ')}）`,
+    );
+  }
+  const side = sidecarPath(from);
+  if (!existsSync(side)) {
+    throw new HarnessError('rsi.no_signal', `${name} 没有 sidecar —— 不知道它验过没有，拒绝提升`);
+  }
+  const data = JSON.parse(readFileSync(side, 'utf8')) as Sidecar;
+  if (data.status !== 'verified') {
+    throw new HarnessError(
+      'rsi.gate_blocked',
+      `${name} 没通过红绿双跑（${data.note}）—— 只有 verified 的草稿能进留出集`,
+    );
+  }
+  const to = join(config.evalsDir, `${name}.md`);
+  if (existsSync(to)) {
+    throw new HarnessError('eval.invalid', `evals/${name}.md 已存在 —— 提升会覆盖它，拒绝`);
+  }
+  renameSync(from, to);
+  rmSync(side, { force: true });
+  return { from, to, phase: loadCaseFile(to).phase ?? 0 };
+}

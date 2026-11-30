@@ -145,6 +145,8 @@ function splitText(text) {
  *
  * 0. `system` 是提案器（含「提示词工程师」）⇒ 取当前正文、追加一行标记后原样返回
  *    —— 这是唯一能让 RSI 闭环**真的走完采纳**的办法：追加的那行会改变技能分支的判据
+ * 0b. `system` 是断言起草人（含「断言起草人」）⇒ 见 `draftReply`。两条分支，
+ *    分别对应「红绿双跑成立」与「照抄实际行为 ⇒ 必须被拒」这两条路
  * 1. 最后一条消息里有 `tool_result` ⇒ 工具已经回来了，给最终结论（结束本轮）
  * 2. `system` 是技能正文（含「摘要器」）⇒ 给技能该给的三条要点
  * 3. 其余 ⇒ 调第一个可用工具（走通 tool_use 往返）
@@ -153,18 +155,56 @@ function splitText(text) {
 // 用它当标记会让基线就已经「通过」，闭环永远走不到采纳
 const MARKER = '校准标记';
 
+/**
+ * 断言起草人的两种回答 —— 对应两条**必须都走通**的路。
+ *
+ * - 缺省：`expect_matches: 校准标记`。修前的回答里没有这个标记，修后技能正文要求
+ *   必须输出它 ⇒ 红跑失败、绿跑通过，红绿双跑成立（verified）。
+ *   刻意用 `expect_matches` 而不是重复用例里已有的 `expect_contains`：草稿只跑
+ *   **新断言**，重复的那条会让「新断言的判别力」被原断言顶着，验证不到真东西。
+ * - 用例名带 `coin`：抄「修前实际说了什么」（`已压缩完成` 是修前最终回答里的原话）——
+ *   这是起草人最容易犯的错，也是红绿双跑存在的理由。它必须在真端点上被拒一次，
+ *   否则「照抄实际行为的断言会被挡掉」只是单测里的一个 mock 结论。
+ *   注意抄的是**最终回答**，不是工具结果：技能正文里那句「要点一…」只出现在
+ *   `tool_result` 里，最终回答没有它 —— 抄错地方会落到「修后也红」那个分支上去。
+ */
+function draftReply(prompt) {
+  if (prompt.includes('名字：coin')) {
+    return {
+      text: 'expect_contains: 已压缩完成\n---\n修前它的最终回答里就有这句，我照着写的。',
+      stopReason: 'end_turn',
+    };
+  }
+  return {
+    text: `expect_matches: ${MARKER}\n---\n修前的回答里没有这个标记，修后技能正文要求必须输出它。`,
+    stopReason: 'end_turn',
+  };
+}
+
 function decide(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const system = systemText(body.system);
 
+  if (system.includes('断言起草人')) {
+    return draftReply(lastUserText(messages));
+  }
+
   if (system.includes('提示词工程师')) {
-    const body0 = currentBodyOf(lastUserText(messages));
+    const prompt = lastUserText(messages);
+    const body0 = currentBodyOf(prompt);
     if (body0 === null) return { text: 'NONE', stopReason: 'end_turn' };
     // 追加而不是重写：`assertSane` 会拒「没改动」与「超过 3 倍」，追加两行正好在中间
-    return {
-      text: `${body0}\n\n输出中必须出现「${MARKER}」这四个字。`,
-      stopReason: 'end_turn',
-    };
+    const body = `${body0}\n\n输出中必须出现「${MARKER}」这四个字。`;
+    // `--knobs l1` 及以上时提示词里会多出「结构旋钮」一节 ⇒ 顺带改 description。
+    // 这样「结构旋钮真的落到了 frontmatter」这件事是在真 HTTP 上验证的，而不是
+    // 只靠单测里手搓的提案文本相信它。
+    if (prompt.includes('结构旋钮')) {
+      return {
+        text: `---\ndescription: 示例技能 —— 把一段文字压缩成三条要点，并核对${MARKER}\n---\n\n${body}`,
+        stopReason: 'end_turn',
+      };
+    }
+    return { text: body, stopReason: 'end_turn' };
   }
 
   const last = messages[messages.length - 1];

@@ -2,6 +2,7 @@ import { DEFAULT_PER_USD } from '../../config-balance.js';
 import { HarnessError } from '../../errors.js';
 import { lowBalanceWarning } from '../../rsi/billing.js';
 import { assertBudgetEnforceable } from '../../rsi/budget-guard.js';
+import { parseKnobLevel } from '../../rsi/knobs.js';
 import { withRsiLock, withRsiLockAsync } from '../../rsi/lock-guard.js';
 import { LlmProposer } from '../../rsi/propose.js';
 import { type RoundStopReason, runRounds } from '../../rsi/rounds.js';
@@ -13,6 +14,7 @@ import { assetsOf, type CliContext } from '../context.js';
 import { json, say, warn } from '../output.js';
 import { maybeRemoteStage, type RemoteStage } from '../remote-stage.js';
 import { requireModel } from '../require-model.js';
+import { rsiCaseCommand } from './rsi-case.js';
 import { doctor } from './rsi-doctor.js';
 import { journal, ledger, regress, status } from './rsi-inspect.js';
 import { acceptFrom, proposeFrom, revert } from './rsi-manual.js';
@@ -25,6 +27,7 @@ export async function rsiCommand(
   ctx: CliContext,
   sub: string | undefined,
   argsId?: string,
+  argsId2?: string,
 ): Promise<number> {
   // `--remote` 只对「跑轮次」有意义：其余子命令各自只读/回滚，给它一个远程地址
   // 要么被静默忽略（人以为在测远程，其实在测本地），要么得为每个子命令想一套语义
@@ -58,6 +61,8 @@ export async function rsiCommand(
   }
   if (sub === 'journal') return journal(ctx);
   if (sub === 'propose') return proposeFrom(ctx);
+  // `rsi case` 自带三个动作（draft / list / promote），第三个词是草稿名
+  if (sub === 'case') return rsiCaseCommand(ctx, argsId, argsId2);
   if (sub === 'accept') {
     // 手写采纳同样改资产与 journal：与常驻 worker 并发时，两边都会以为自己是
     // 「最近一条采纳」，回滚基准随即错位。锁在远端装配之前拿 —— 那一步也会写文件。
@@ -70,7 +75,7 @@ export async function rsiCommand(
   if (sub !== undefined) {
     throw new HarnessError(
       'config.invalid',
-      `rsi 没有子命令 "${sub}"（可用: doctor, revert, status, ledger, regress, journal, propose, accept）`,
+      `rsi 没有子命令 "${sub}"（可用: doctor, revert, status, ledger, regress, journal, propose, accept, case）`,
     );
   }
   return cycle(ctx, () => maybeRemoteStage(ctx));
@@ -108,6 +113,8 @@ async function runCycleCommand(
   const ablate = boolFlag(ctx.flags, 'ablate');
   const maxAblate = numFlag(ctx.flags, 'max-ablate');
   const ablateMinGain = numFlag(ctx.flags, 'ablate-min-gain');
+  // 结构旋钮（`--knobs`）：0 = 不放开。缺省不带这个 flag 时行为与之前逐位一致
+  const knobLevel = parseKnobLevel(strFlag(ctx.flags, 'knobs'));
   // `--max-cost` 覆盖配置：CI 里想临时收紧预算不必改文件
   const maxCost = numFlag(ctx.flags, 'max-cost') ?? ctx.config.maxCostUsd;
   // 美元闸在「模型没定价」时读不出数（见 `budget.ts`）—— 开跑前就确认它到底有没有闸，
@@ -159,6 +166,7 @@ async function runCycleCommand(
     ...(ablate ? { ablate: true } : {}),
     ...(maxAblate !== undefined ? { maxAblate } : {}),
     ...(ablateMinGain !== undefined ? { ablateMinGain } : {}),
+    ...(knobLevel > 0 ? { knobLevel } : {}),
     ...(dryRun ? { dryRun: true } : {}),
     ...(remote !== undefined
       ? {

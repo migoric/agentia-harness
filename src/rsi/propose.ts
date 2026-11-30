@@ -11,6 +11,7 @@ import { HarnessError } from '../errors.js';
 import { effectiveModel } from '../run/app.js';
 import { costOf } from '../run/cost.js';
 import { ensureEndpointEnv } from '../run/endpoint.js';
+import type { KnobLevel } from './knobs.js';
 import { type ManifestFacts, manifestFor } from './manifest.js';
 import {
   type Audience,
@@ -18,10 +19,10 @@ import {
   maxAfterChars,
   PROPOSER_SYSTEM,
   renderPrompt,
-  type SettingFact,
   tightenPrompt,
 } from './propose-prompt.js';
-import { allowedSettings, parseProposalBody, type Settings } from './settings.js';
+import { settingFacts } from './setting-facts.js';
+import { parseProposalBody, type Settings } from './settings.js';
 import { targetCandidates } from './targets.js';
 import { toolkitOf } from './toolkit.js';
 import type { FailureMode, LessonEntry, Proposal } from './types.js';
@@ -34,6 +35,9 @@ import type { FailureMode, LessonEntry, Proposal } from './types.js';
  * 进了提示词）。换文件不该让调用方改 import。
  */
 export { maxAfterChars, renderShrink } from './propose-prompt.js';
+
+/** `settingFacts` 拆到 `setting-facts.ts`（400 行守卫），这里保持对外导入面不变 */
+export { settingFacts };
 
 /**
  * 提案 —— RSI 里唯一「需要创造力」的一步，因此也是唯一用 LLM 的一步。
@@ -101,6 +105,14 @@ export interface ProposeContext {
    * 缺席 = 调用方没给（老调用方 / 测试），清单里就不写这一节 —— 不猜。
    */
   readonly manifestFacts?: ManifestFacts | undefined;
+  /**
+   * 这一轮允许的最高结构旋钮级别（`--knobs`）。缺省 0 = 只改正文与数值策略 ——
+   * 与没有这个特性时的行为逐位一致。
+   *
+   * 它同时决定提示词里出现哪一节：**不列出来的字段写进去就是整份拒**。
+   * 所以「允许」与「告知」必须是同一个数，不能一处按 CLI、一处按资产类型各算一遍。
+   */
+  readonly knobLevel?: KnobLevel | undefined;
 }
 
 /** 提案这一步的产出与它自己的花费（两个都要，缺一个就得靠「先调再读属性」的时序约定） */
@@ -151,6 +163,7 @@ export class LlmProposer implements Proposer {
     this.known = true;
     const model = this.effectiveModel(ctx);
     const lessons = ctx.history ?? [];
+    const knobLevel = ctx.knobLevel ?? 0;
     let seq = 0;
     for (const mode of modes) {
       // 已经取消就别再开下一次模型调用：每个模式一次调用，而「说停还在花钱」
@@ -168,7 +181,7 @@ export class LlmProposer implements Proposer {
           lessons,
           audience: ctx.audience?.(target.key),
         };
-        let parsed = await this.ask(ask, target.asset);
+        let parsed = await this.ask(ask, target.asset, knobLevel);
         if (parsed === null) continue; // 模型明确说改不出
         // 超长不该一次机会都不给。真机实测（2026-11-28）：提示词里已明确写了上限，
         // 模型仍有 2/5 次写到上限的 1.2–1.8 倍 —— 直接丢弃等于白花一次调用，
@@ -176,7 +189,7 @@ export class LlmProposer implements Proposer {
         // 机器判据不动（上限还是那个上限），只是让失败可恢复。压缩只针对正文，
         // settings 在第一次就定下来了。
         if (parsed.body.trim().length > maxAfterChars(target.body)) {
-          const tighter = await this.ask({ ...ask, prev: parsed.body }, target.asset);
+          const tighter = await this.ask({ ...ask, prev: parsed.body }, target.asset, knobLevel);
           if (tighter !== null) parsed = { ...parsed, body: tighter.body };
         }
         this.assertSane(mode, target.body, parsed.body, target.key);
@@ -194,6 +207,8 @@ export class LlmProposer implements Proposer {
             after: parsed.body,
             ...(Object.keys(parsed.settings).length > 0 ? { settings: parsed.settings } : {}),
           },
+          // 声明随提案一起走：跑完之后要核对「说会变的菜单真的变了」
+          ...(parsed.expectMenuChange === true ? { expectMenuChange: true } : {}),
           layer: 'L1',
         });
       } catch (e) {
@@ -272,7 +287,12 @@ export class LlmProposer implements Proposer {
       prev?: string | undefined;
     },
     asset: Asset,
-  ): Promise<{ body: string; settings: Settings } | null> {
+    knobLevel: KnobLevel,
+  ): Promise<{
+    body: string;
+    settings: Settings;
+    expectMenuChange?: boolean | undefined;
+  } | null> {
     const { mode, current, ctx, model, lessons, prev, audience } = req;
     const app = new AgentApp({
       name: 'harness-proposer',
@@ -292,7 +312,8 @@ export class LlmProposer implements Proposer {
       // 工具边界是**事实**，不是建议：先前它只被一句「不许假设有新工具」约束着，
       // 于是模型会写出这个工程里根本不存在的工具名（2026-11-30 真机）
       toolkit: toolkitOf(ctx.assets, asset),
-      settings: settingFacts(asset),
+      settings: settingFacts(asset, knobLevel),
+      knobLevel,
     });
     const messages: MessageParam[] =
       prev === undefined
@@ -317,8 +338,15 @@ export class LlmProposer implements Proposer {
       stripFence(text),
       asset,
       `proposal:${asset.name} (${mode.id})`,
+      knobLevel,
     );
-    return { body: parsed.body, settings: parsed.settings };
+    return {
+      body: parsed.body,
+      settings: parsed.settings,
+      ...(parsed.expectMenuChange !== undefined
+        ? { expectMenuChange: parsed.expectMenuChange }
+        : {}),
+    };
   }
 
   /** 机器能查的合理性检查 —— 省掉一轮「提案本身就坏了」的昂贵评测 */
@@ -341,47 +369,6 @@ export class LlmProposer implements Proposer {
       throw new HarnessError('rsi.no_signal', `提案把 frontmatter 一起输出了（${target}）`);
     }
   }
-}
-
-/**
- * 当前资产可改的策略字段（给提案提示词用）。值从资产的解析字段取 —— 与
- * `parseProposalBody` 的白名单同源（allowedSettings），不在这里另列一份字段名。
- *
- * 每个字段必须从**自己的**来源取当前值：maxIterations / maxCostUsd 是 AgentApp 的
- * 顶层参数，contextBudgetTokens / retryMaxAttempts 在 policyFields 里。曾把后两者
- * 落到 maxCostUsd 分支，提示词于是把「当前 0.6 美元」当成上下文预算告诉模型 ——
- * 模型自然不会去改一个看起来已经很小、且名叫美元上限的旋钮。
- */
-export function settingFacts(asset: Asset): SettingFact[] {
-  return allowedSettings(asset).map((key) => {
-    if (key === 'maxIterations') {
-      return {
-        key,
-        current: asset.maxIterations === undefined ? '（未设置）' : String(asset.maxIterations),
-        hint: '主循环最大迭代次数，正整数；绕圈/超步数时可考虑下调，让 agent 更早收敛。',
-      };
-    }
-    if (key === 'maxCostUsd') {
-      const v = asset.kind === 'agent' ? asset.maxCostUsd : undefined;
-      return {
-        key,
-        current: v === undefined ? '（未设置）' : String(v),
-        hint: '整条 run 的美元硬上限，正数；成本失控时可考虑下调。',
-      };
-    }
-    if (key === 'contextBudgetTokens') {
-      return {
-        key,
-        current: asset.policyFields[key] ?? '（未设置）',
-        hint: '单轮上下文预算 token 数，正整数；反复压缩 / 上下文撑爆时可考虑下调。',
-      };
-    }
-    return {
-      key,
-      current: asset.policyFields[key] ?? '（未设置）',
-      hint: '失败重试次数上限，正整数；工具偶发失败可上调，绕圈重试可下调。',
-    };
-  });
 }
 
 /** 模型习惯包 ``` 围栏；剥掉它，否则正文里会混进 Markdown 代码块标记 */

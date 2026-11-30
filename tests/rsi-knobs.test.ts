@@ -1,0 +1,528 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, it } from 'node:test';
+import { discoverAssets } from '../src/assets/discover.ts';
+import type { AgentAsset, SkillAsset } from '../src/assets/types.ts';
+import { HarnessError } from '../src/errors.ts';
+import { summarize } from '../src/evals/report.ts';
+import type { CaseResult, EvalReport } from '../src/evals/types.ts';
+import {
+  applyKnob,
+  knobBlocked,
+  knobKeys,
+  knobUnconfirmed,
+  normalizeTools,
+  parseKnobLevel,
+  validateKnob,
+} from '../src/rsi/knobs.ts';
+import { applySettings, parseProposalBody, revertAsset } from '../src/rsi/settings.ts';
+import { applyPatch, renderFile, verifyProposal } from '../src/rsi/verify.ts';
+
+/**
+ * 结构旋钮（L1 description / L2 tools / L3 model）。
+ *
+ * 三条主题，每条都在防一种「看起来做了、其实没做」：
+ * 1. **级别**：没开这一级却写进提案 ⇒ 整份拒（不是忽略）。悄悄接受一半会让提案者
+ *    以为另一半也生效了。
+ * 2. **前置条件**：测不出来的改动不许提。改了 description 却没有路由用例，门只会
+ *    说「无变化」，而真实影响在下一批请求上才显形。
+ * 3. **声明兑现**：说「菜单会变」就必须真的变。菜单签名没变却采纳，等于把噪声当收益
+ *    写进账本。
+ */
+
+const dirs: string[] = [];
+function workspace(): string {
+  const d = mkdtempSync(join(tmpdir(), 'harness-knobs-'));
+  dirs.push(d);
+  return d;
+}
+after(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+function agent(over: Partial<AgentAsset> = {}): AgentAsset {
+  return {
+    kind: 'agent',
+    name: 'main',
+    version: '1',
+    description: '处理售后工单',
+    body: '正文',
+    fingerprint: 'f',
+    path: '/x/main.md',
+    model: undefined,
+    tools: ['lookup_order', 'issue_refund'],
+    toolsDeclared: true,
+    maxIterations: undefined,
+    maxCostUsd: undefined,
+    subagents: [],
+    policyFields: {},
+    retired: false,
+    referencesOnDemand: false,
+    ...over,
+  };
+}
+
+function skill(over: Partial<SkillAsset> = {}): SkillAsset {
+  return {
+    kind: 'skill',
+    name: 'triage',
+    version: '1',
+    description: '工单分类',
+    body: '正文',
+    fingerprint: 'f',
+    path: '/x/triage.md',
+    model: undefined,
+    tools: [],
+    toolsDeclared: false,
+    maxIterations: undefined,
+    policyFields: {},
+    retired: false,
+    referencesOnDemand: false,
+    ...over,
+  };
+}
+
+function row(over: Partial<CaseResult> & { name: string }): CaseResult {
+  return {
+    task: 't',
+    passed: true,
+    failures: [],
+    tokens: 10,
+    costUsd: 0.01,
+    iterations: 1,
+    durationMs: 5,
+    stopReason: 'end_turn',
+    excerpt: '',
+    skills: [],
+    subagents: [],
+    ...over,
+  };
+}
+
+function report(cases: readonly CaseResult[], over: Partial<EvalReport> = {}): EvalReport {
+  return { ...summarize(cases, 'fp', 'main'), ...over };
+}
+
+describe('级别解析', () => {
+  it('缺省 0：不带 --knobs 就是历史行为', () => {
+    assert.equal(parseKnobLevel(undefined), 0);
+  });
+
+  it('认 l1/l2/l3，也认裸数字', () => {
+    assert.equal(parseKnobLevel('l1'), 1);
+    assert.equal(parseKnobLevel('L3'), 3);
+    assert.equal(parseKnobLevel('2'), 2);
+  });
+
+  it('写错就炸，不回落成 0 —— 静默回落的症状是「我明明开了 l2」', () => {
+    assert.throws(() => parseKnobLevel('l4'), HarnessError);
+    assert.throws(() => parseKnobLevel('tools'), HarnessError);
+  });
+});
+
+describe('每一级放开哪些字段', () => {
+  it('agent：L0 无旋钮，逐级加 description → tools → model', () => {
+    assert.deepEqual(knobKeys(agent(), 0), []);
+    assert.deepEqual(knobKeys(agent(), 1), ['description']);
+    assert.deepEqual(knobKeys(agent(), 2), ['description', 'tools']);
+    assert.deepEqual(knobKeys(agent(), 3), ['description', 'tools', 'model']);
+  });
+
+  it('skill 没有 tools / model —— 它不是能被派活的那个', () => {
+    assert.deepEqual(knobKeys(skill(), 3), ['description']);
+  });
+});
+
+describe('tools 只许减', () => {
+  it('减一个是合法的，写成 [a, b] 规范形态', () => {
+    assert.equal(validateKnob('tools', 'lookup_order', agent(), 's'), '[lookup_order]');
+    assert.equal(
+      validateKnob('tools', '[lookup_order]', agent(), 's'),
+      '[lookup_order]',
+      '行内数组写法也要认（frontmatter 里就是它）',
+    );
+  });
+
+  it('加一个能力直接拒 —— 加能力要走代码通道', () => {
+    assert.throws(() => validateKnob('tools', 'new_tool', agent(), 's'), /只许减不许加/);
+  });
+
+  it('没声明过 tools 时不许减：那会把「跟随技能目录」换成一份固定清单', () => {
+    assert.throws(
+      () => validateKnob('tools', 'lookup_order', agent({ toolsDeclared: false }), 's'),
+      /没声明过 tools/,
+    );
+  });
+
+  it('一个都没减掉 ⇒ 拒（没有改动就没有可验证的东西）', () => {
+    assert.throws(
+      () => validateKnob('tools', '[lookup_order, issue_refund]', agent(), 's'),
+      /完全相同/,
+    );
+  });
+
+  it('重复项是写错了，不是「减两次」', () => {
+    assert.throws(
+      () => validateKnob('tools', '[lookup_order, lookup_order]', agent(), 's'),
+      /重复/,
+    );
+  });
+
+  it('skill 没有 tools 字段', () => {
+    assert.throws(() => validateKnob('tools', 'x', skill(), 's'), /只有 agent 有/);
+  });
+});
+
+describe('description', () => {
+  it('一句话可以，段落不行', () => {
+    assert.equal(validateKnob('description', ' 处理退款 ', agent(), 's'), '处理退款');
+    assert.throws(() => validateKnob('description', 'a\nb', agent(), 's'), /单行/);
+    assert.throws(() => validateKnob('description', '   ', agent(), 's'), /不能为空/);
+  });
+
+  it('过长会与装配层的截断不一致 —— 提案以为改了 A，模型看到的是 B', () => {
+    assert.throws(() => validateKnob('description', 'x'.repeat(161), agent(), 's'), /过长/);
+  });
+
+  it('与现值相同 ⇒ 拒', () => {
+    assert.throws(() => validateKnob('description', '处理售后工单', agent(), 's'), /没有改动/);
+  });
+});
+
+describe('model', () => {
+  it('写错的模型名要在这里挡住，而不是等第一次请求', () => {
+    assert.throws(() => validateKnob('model', 'claude sonnet', agent(), 's'), /空白|特殊字符/);
+    assert.throws(() => validateKnob('model', '', agent(), 's'), /不能为空/);
+  });
+
+  it('与现值相同 ⇒ 拒', () => {
+    assert.throws(() => validateKnob('model', 'm-1', agent({ model: 'm-1' }), 's'), /没有改动/);
+  });
+
+  it('只对 agent 有效', () => {
+    assert.throws(() => validateKnob('model', 'm-2', skill(), 's'), /只有 agent/);
+  });
+});
+
+describe('提案 frontmatter：级别不够就整份拒', () => {
+  const withDesc = '---\ndescription: 处理退款工单\ntools: [lookup_order]\n---\n正文';
+
+  it('L0 下写 description ⇒ 拒，并说清要开哪一级', () => {
+    assert.throws(() => parseProposalBody(withDesc, agent(), 's'), /L1 结构旋钮/);
+  });
+
+  it('L1 只放开 description，tools 仍然拒', () => {
+    assert.throws(() => parseProposalBody(withDesc, agent(), 's', 1), /L2 结构旋钮/);
+  });
+
+  it('L2 下两者都能写，tools 被规范化成数组形态', () => {
+    const p = parseProposalBody(withDesc, agent(), 's', 2);
+    assert.equal(p.settings.description, '处理退款工单');
+    assert.equal(p.settings.tools, '[lookup_order]');
+  });
+
+  it('expect_menu_change 是提案元数据，不落进资产；没有 tools 时声明它是假的', () => {
+    const p = parseProposalBody(
+      '---\ntools: [lookup_order]\nexpect_menu_change: true\n---\n正文',
+      agent(),
+      's',
+      2,
+    );
+    assert.equal(p.expectMenuChange, true);
+    assert.equal(p.settings.expect_menu_change, undefined);
+    assert.throws(
+      () =>
+        parseProposalBody(
+          '---\ndescription: 另一个描述\nexpect_menu_change: true\n---\n正文',
+          agent(),
+          's',
+          2,
+        ),
+      /没改 tools/,
+    );
+  });
+
+  it('非白名单字段的纪律没被放松（name / subagents 仍然整份拒）', () => {
+    assert.throws(
+      () => parseProposalBody('---\nsubagents: [x]\n---\n正文', agent(), 's', 3),
+      /非白名单字段/,
+    );
+  });
+
+  it('L0 的数值策略照旧（不许因为加旋钮把老路挡死）', () => {
+    const p = parseProposalBody('---\nmaxIterations: 7\n---\n正文', agent(), 's');
+    assert.equal(p.settings.maxIterations, '7');
+  });
+
+  it('块数组形态的 tools 也能读（人写的提案会长这样）', () => {
+    const p = parseProposalBody('---\ntools:\n  - lookup_order\n---\n正文', agent(), 's', 2);
+    assert.equal(p.settings.tools, '[lookup_order]');
+  });
+});
+
+describe('前置条件：测不出来的改动不许提', () => {
+  const base = (over: Partial<EvalReport> = {}): EvalReport => report([row({ name: 'a' })], over);
+
+  it('agent 的 description：没有 route 用例 ⇒ 拒（改了也没人看得见）', () => {
+    const reason = knobBlocked(
+      { description: '新描述' },
+      {
+        target: 'agent:main',
+        asset: agent(),
+        baseline: base(),
+        repeat: 1,
+        expectMenuChange: undefined,
+      },
+    );
+    assert.match(reason ?? '', /没有一条用例声明 route/);
+  });
+
+  it('agent 的 description：有 route 用例 ⇒ 放行', () => {
+    const b = base({
+      routeCases: 2,
+      routeAccuracy: 1,
+      routeSlices: [{ route: 'main', cases: 2, hit: 2, accuracy: 1 }],
+    });
+    assert.equal(
+      knobBlocked(
+        { description: '新描述' },
+        {
+          target: 'agent:main',
+          asset: agent(),
+          baseline: b,
+          repeat: 1,
+          expectMenuChange: undefined,
+        },
+      ),
+      undefined,
+    );
+  });
+
+  it('skill 的 description：这一轮一次没被调用 ⇒ 拒', () => {
+    const reason = knobBlocked(
+      { description: '新描述' },
+      {
+        target: 'skill:triage',
+        asset: skill(),
+        baseline: base({ skillHits: [] }),
+        repeat: 1,
+        expectMenuChange: undefined,
+      },
+    );
+    assert.match(reason ?? '', /一次都没被调用/);
+  });
+
+  it('skill 的 description：被调用过 ⇒ 放行', () => {
+    const b = base({ skillHits: [{ target: 'skill:triage', cases: ['a'] }] });
+    assert.equal(
+      knobBlocked(
+        { description: '新描述' },
+        {
+          target: 'skill:triage',
+          asset: skill(),
+          baseline: b,
+          repeat: 1,
+          expectMenuChange: undefined,
+        },
+      ),
+      undefined,
+    );
+  });
+
+  it('tools：没声明 expect_menu_change ⇒ 拒', () => {
+    const reason = knobBlocked(
+      { tools: '[lookup_order]' },
+      {
+        target: 'agent:main',
+        asset: agent(),
+        baseline: base({ menuHashes: ['h1'] }),
+        repeat: 1,
+        expectMenuChange: undefined,
+      },
+    );
+    assert.match(reason ?? '', /expect_menu_change/);
+  });
+
+  it('tools：基线没有菜单签名 ⇒ 拒（改完没法确认生效）', () => {
+    const reason = knobBlocked(
+      { tools: '[lookup_order]' },
+      {
+        target: 'agent:main',
+        asset: agent(),
+        baseline: base(),
+        repeat: 1,
+        expectMenuChange: true,
+      },
+    );
+    assert.match(reason ?? '', /菜单签名/);
+  });
+
+  it('model：--repeat 2 ⇒ 拒；3 ⇒ 放行（n=2 分不出模型差异与噪声）', () => {
+    const ctx = {
+      target: 'agent:main',
+      asset: agent(),
+      baseline: base(),
+      expectMenuChange: undefined,
+    };
+    assert.match(knobBlocked({ model: 'm-2' }, { ...ctx, repeat: 2 }) ?? '', /repeat ≥ 3/);
+    assert.equal(knobBlocked({ model: 'm-2' }, { ...ctx, repeat: 3 }), undefined);
+  });
+});
+
+describe('声明兑现：菜单签名必须真的变', () => {
+  const b = report([row({ name: 'a' })], { menuHashes: ['h1'] });
+
+  it('两份菜单一模一样 ⇒ 未兑现（这一轮的收益跟删除无关）', () => {
+    const c = report([row({ name: 'a' })], { menuHashes: ['h1'] });
+    assert.match(knobUnconfirmed({ tools: '[lookup_order]' }, b, c) ?? '', /完全相同/);
+  });
+
+  it('菜单变了 ⇒ 兑现', () => {
+    const c = report([row({ name: 'a' })], { menuHashes: ['h2'] });
+    assert.equal(knobUnconfirmed({ tools: '[lookup_order]' }, b, c), undefined);
+  });
+
+  it('候选没有菜单签名 ⇒ 不能确认（可能整批都没跑起来）', () => {
+    const c = report([row({ name: 'a' })]);
+    assert.match(knobUnconfirmed({ tools: '[lookup_order]' }, b, c) ?? '', /无法确认/);
+  });
+
+  it('没改 tools 就与菜单无关（不许把无关提案拒掉）', () => {
+    const c = report([row({ name: 'a' })], { menuHashes: ['h1'] });
+    assert.equal(knobUnconfirmed({ maxIterations: '3' }, b, c), undefined);
+  });
+});
+
+describe('落盘：内存 patched 资产与文件是同一份推导', () => {
+  it('旋钮改的是运行时字段，renderFile 写的是 frontmatter', () => {
+    const root = workspace();
+    mkdirSync(join(root, 'agents'), { recursive: true });
+    writeFileSync(
+      join(root, 'agents', 'main.md'),
+      ['---', 'name: main', 'version: 1', 'description: 旧描述', 'tools: [a, b]', '---', ''].join(
+        '\n',
+      ) + '正文\n',
+      'utf8',
+    );
+    const assets = discoverAssets({ skills: join(root, 'skills'), agents: join(root, 'agents') });
+    const patched = applyPatch(assets, {
+      target: 'agent:main',
+      before: '正文',
+      after: '正文改过',
+      settings: { description: '新描述', tools: '[a]' },
+    });
+    const a = patched.agents[0];
+    assert.equal(a?.description, '新描述');
+    assert.deepEqual(a?.tools, ['a']);
+    // 落盘与采纳同一条路径：`renderFile` 才是写文件的那一步（`applyPatch` 只用它算指纹）
+    writeFileSync(
+      join(root, 'agents', 'main.md'),
+      renderFile(join(root, 'agents', 'main.md'), '正文改过', {
+        description: '新描述',
+        tools: '[a]',
+      }),
+      'utf8',
+    );
+    const text = readFileSync(join(root, 'agents', 'main.md'), 'utf8');
+    assert.match(text, /description: 新描述/);
+    assert.match(text, /tools: \[a\]/);
+  });
+
+  it('resolve 的逆操作（revertAsset）把字段退回，包括「原来没写」的删掉', () => {
+    const before = agent({ description: '旧描述', model: undefined });
+    const after = applySettings(before, { description: '新描述', model: 'm-2' });
+    const back = revertAsset(
+      after,
+      { description: '新描述', model: 'm-2' },
+      { description: '旧描述' },
+    );
+    assert.equal(back.description, '旧描述');
+    assert.equal(back.model, undefined);
+  });
+
+  it('tools 原来是「未声明」时，退回也必须回到未声明（空数组是另一个意思）', () => {
+    const before = agent({ toolsDeclared: false, tools: [] });
+    const after = applySettings(before, { tools: '[lookup_order]' });
+    const back = revertAsset(after, { tools: '[lookup_order]' }, {});
+    assert.equal(back.toolsDeclared, false);
+    assert.deepEqual(back.tools, []);
+  });
+});
+
+describe('验证入口：前置条件不满足时连评测都不跑', () => {
+  it('L1 描述 + 没有路由用例 ⇒ verifyProposal 直接拒（不花钱）', async () => {
+    const root = workspace();
+    mkdirSync(join(root, 'agents'), { recursive: true });
+    writeFileSync(
+      join(root, 'agents', 'main.md'),
+      ['---', 'name: main', 'version: 1', 'description: 旧描述', 'tools: [a, b]', '---', ''].join(
+        '\n',
+      ) + '正文\n',
+      'utf8',
+    );
+    const assets = discoverAssets({ skills: join(root, 'skills'), agents: join(root, 'agents') });
+    await assert.rejects(
+      verifyProposal({
+        config: {
+          root,
+          evalsDir: join(root, 'evals'),
+          skillsDir: join(root, 'skills'),
+          agentsDir: join(root, 'agents'),
+          workspaceDir: join(root, '.workspace'),
+          pricing: {},
+        } as never,
+        assets,
+        baseline: report([row({ name: 'a' })]),
+        proposal: {
+          id: 'p1',
+          modeId: 'm',
+          kind: 'wrong_answer',
+          rationale: 'r',
+          layer: 'L1',
+          patch: {
+            target: 'agent:main',
+            before: '正文',
+            after: '正文',
+            settings: { description: '新描述' },
+          },
+        },
+      }),
+      /没有一条用例声明 route/,
+    );
+  });
+});
+
+describe('normalizeTools', () => {
+  it('三种写法都归一成 [a, b]', () => {
+    assert.equal(normalizeTools('a, b'), '[a, b]');
+    assert.equal(normalizeTools('[a b]'), '[a, b]');
+    assert.equal(normalizeTools(' a ,b '), '[a, b]');
+  });
+});
+
+describe('applyKnob 直接改资产字段', () => {
+  it('description / tools / model 都改到运行时字段上', () => {
+    const a = applyKnob(applyKnob(agent(), 'tools', '[lookup_order]'), 'model', 'm-3');
+    assert.deepEqual(a.tools, ['lookup_order']);
+    assert.equal(a.toolsDeclared, true);
+    assert.equal((a as AgentAsset).model, 'm-3');
+  });
+});
+
+describe('renderFile 的 frontmatter 覆盖', () => {
+  it('只改值那一行，其余行（含注释与顺序）逐字保留', () => {
+    const root = workspace();
+    const path = join(root, 'a.md');
+    writeFileSync(
+      path,
+      ['---', 'name: a', 'description: 旧 # 说明', 'version: 2', '---', '', '正文'].join('\n'),
+      'utf8',
+    );
+    const out = renderFile(path, '新正文', { description: '新' });
+    assert.match(out, /description: 新 # 说明/);
+    assert.match(out, /version: 2/);
+    assert.match(out, /新正文/);
+  });
+});

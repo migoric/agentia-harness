@@ -33,7 +33,10 @@ export interface ProposeArgs {
  * 买不到任何提案 —— 返回一份零成本、已知账的空结果，预算闸照常走。
  */
 export async function proposeFrom(
-  opts: Pick<CycleOptions, 'config' | 'assets' | 'agent' | 'client' | 'signal' | 'proposer'>,
+  opts: Pick<
+    CycleOptions,
+    'config' | 'assets' | 'agent' | 'client' | 'signal' | 'proposer' | 'knobLevel'
+  >,
   args: ProposeArgs,
 ): Promise<ProposeResult> {
   if (args.modes.length === 0) return { proposals: [], cost: { usd: 0, known: true } };
@@ -51,6 +54,7 @@ export async function proposeFrom(
     // 只说"请简化"不够 —— 必须给出目标字数（`renderShrink`），否则模型交出的
     // 是措辞层面的微调，长度几乎不变，然后被配额判据一条条拒掉
     ...(shrink !== undefined ? { shrink } : {}),
+    ...(opts.knobLevel !== undefined && opts.knobLevel > 0 ? { knobLevel: opts.knobLevel } : {}),
   });
 }
 
@@ -100,6 +104,7 @@ export function alternateFrom(
     ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
     ...(opts.client !== undefined ? { client: opts.client } : {}),
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+    ...(opts.knobLevel !== undefined ? { knobLevel: opts.knobLevel } : {}),
     ...(opts.allowedTargets !== undefined ? { allowedTargets: opts.allowedTargets } : {}),
   });
 }

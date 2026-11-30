@@ -105,6 +105,15 @@ export interface RunSuiteOptions extends SuiteTuning {
   readonly signal?: AbortSignal | undefined;
   /** 只跑这些用例（按名） */
   readonly only?: readonly string[] | undefined;
+  /**
+   * 额外要跑的用例（**不在** `evals/` 下的文件）。
+   *
+   * 目前唯一的使用者是 `rsi case draft`：草稿在 `evals/_drafts/`，它必须先被跑过
+   * 「修复前必红、修复后必绿」才准 promote。走同一条 `runSuite` 而不是另起一套
+   * 单例执行器，是为了让「判定一条草稿」与「判定一条正式用例」用的是同一份断言
+   * 实现、同一份报告汇总 —— 两套实现迟早在某个边上分叉（多轮、副作用、超时）。
+   */
+  readonly extraCases?: readonly EvalCase[] | undefined;
 }
 
 /**
@@ -127,7 +136,18 @@ export function assertCasesExist(config: HarnessConfig, only?: readonly string[]
 }
 
 export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
-  const all = loadEvalCases(opts.config.evalsDir);
+  const loaded = loadEvalCases(opts.config.evalsDir);
+  const extra = opts.extraCases ?? [];
+  // 重名立刻炸，不合并：同名两条会让 `--only` 一次跑两遍、报告里同名的两条互相覆盖，
+  // 而症状是「这条用例的读数在两次运行之间跳变」—— 一种查不出原因的不稳定
+  const clash = extra.find((e) => loaded.some((c) => c.name === e.name));
+  if (clash !== undefined) {
+    throw new HarnessError(
+      'eval.invalid',
+      `extraCases 里的 "${clash.name}" 与 evals/ 下的用例重名 —— 草稿必须换一个名字`,
+    );
+  }
+  const all = [...loaded, ...extra];
   if (all.length === 0) {
     throw new HarnessError(
       'eval.invalid',

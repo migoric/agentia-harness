@@ -697,6 +697,163 @@ const root = await project();
   rmSync(multi, { recursive: true, force: true });
 }
 
+// 自动产生判据：从「刚被修好的那条失败」里起草断言，红绿双跑决定去留。
+// 这里验的是**传输层之上的那条链**：起草请求真的发出去了、红绿两次评测真的跑了、
+// 判据真的写成了文件、promote 真的改了判定集。
+{
+  const dr = await project();
+  const caseFile = (name) =>
+    [
+      '---',
+      `name: ${name}`,
+      'expect_contains: 校准标记',
+      '---',
+      '',
+      '把这段话压成三条要点。',
+      '',
+    ].join('\n');
+  // 两条都在修复前失败（都要求同一个标记）。`strict` 用来产出被采纳的草稿；
+  // `coin` 用来验证「抄修前实际说了什么」的断言在真端点上确实被拒 ——
+  // 那是起草人最容易犯的错，也是红绿双跑存在的唯一理由。
+  for (const name of ['strict', 'coin'])
+    writeFileSync(join(dr, 'evals', `${name}.md`), caseFile(name), 'utf8');
+  spawn(process.execPath, [CLI, 'lock', '--root', dr], { stdio: 'ignore' });
+
+  const fix = await startFake();
+  const cycle = await cli(['rsi'], { root: dr, base: fix.url });
+  const journalPath = join(dr, '.workspace', 'rsi', 'journal.jsonl');
+  const journal = existsSync(journalPath) ? readFileSync(journalPath, 'utf8') : '';
+  check(
+    '起草前置：先有一轮被采纳的修复（草稿的起点要从 journal 推）',
+    cycle.code === 0 && journal.includes('"status":"accepted"'),
+    `code=${cycle.code}\n${cycle.out}\n端点日志:\n${fix.log()}`,
+  );
+
+  const drafted = await cli(['rsi', 'case', 'draft', '--case', 'strict,coin', '--json'], {
+    root: dr,
+    base: fix.url,
+  });
+  const outcomes = drafted.json?.outcomes ?? [];
+  const strict = outcomes.find((o) => o.case === 'strict');
+  const coin = outcomes.find((o) => o.case === 'coin');
+  check(
+    'rsi case draft：红绿双跑成立 ⇒ verified（修前 0/1、修后 1/1）',
+    drafted.code === 0 &&
+      strict?.status === 'verified' &&
+      strict?.red?.passed === 0 &&
+      strict?.green?.passed === 1,
+    `code=${drafted.code}\n${drafted.out}\n端点日志:\n${fix.log()}`,
+  );
+  check(
+    'rsi case draft：照抄「修前实际说了什么」的断言被拒（修前就绿 ⇒ 无判别力）',
+    coin?.status === 'rejected' && /修复前就通过/.test(String(coin?.note)),
+    `coin=${JSON.stringify(coin)}\n${drafted.out}`,
+  );
+
+  const list = await cli(['rsi', 'case', 'list'], { root: dr });
+  check(
+    'rsi case list：两种结论都看得见（verify 与 reject 都留下理由）',
+    /verified/.test(list.out) && /rejected/.test(list.out),
+    list.out,
+  );
+
+  // 草稿在 `evals/_drafts/` 下 —— 加载器跳过 `.` 开头的目录，所以它此刻**不参与判决**
+  const beforeSave = join(dr, 'before.json');
+  await cli(['eval', '--save', beforeSave], { root: dr, base: fix.url });
+  const beforeRep = JSON.parse(readFileSync(beforeSave, 'utf8'));
+  check(
+    '草稿不在判定集里：promote 之前 eval 仍然只有 3 条（drafts 目录被封存）',
+    beforeRep.total === 3 && beforeRep.passed === 3,
+    `total=${beforeRep.total} passed=${beforeRep.passed}`,
+  );
+
+  const noPromote = await cli(['rsi', 'case', 'promote', 'coin--strict'], { root: dr });
+  check(
+    'promote 只认 verified：被红绿双跑拒掉的草稿不许进判定集',
+    noPromote.code !== 0,
+    `code=${noPromote.code}\n${noPromote.out}`,
+  );
+
+  const promoted = await cli(['rsi', 'case', 'promote', 'strict--strict'], { root: dr });
+  const promotedText = existsSync(join(dr, 'evals', 'strict--strict.md'))
+    ? readFileSync(join(dr, 'evals', 'strict--strict.md'), 'utf8')
+    : '(没有生成)';
+  check(
+    'promote：进留出集 + 分配批次 + 断言并集（原断言一条都没丢）',
+    promoted.code === 0 &&
+      /split: holdout/.test(promotedText) &&
+      /phase: 1/.test(promotedText) &&
+      /expect_contains: 校准标记/.test(promotedText) &&
+      /expect_matches: 校准标记/.test(promotedText),
+    `code=${promoted.code}\n${promoted.out}\n文件:\n${promotedText}`,
+  );
+
+  const afterSave = join(dr, 'after.json');
+  await cli(['eval', '--save', afterSave], { root: dr, base: fix.url });
+  const afterRep = JSON.parse(readFileSync(afterSave, 'utf8'));
+  check(
+    'promote 之后它才参与判决：eval 变成 4 条且全过',
+    afterRep.total === 4 && afterRep.passed === 4,
+    `total=${afterRep.total} passed=${afterRep.passed}\n${(afterRep.cases ?? []).map((c) => `${c.name}:${c.passed}`).join(' ')}`,
+  );
+
+  const again = await cli(['rsi', 'case', 'promote', 'strict--strict'], { root: dr });
+  check(
+    'promote 拒绝覆盖同名（判定集不许被静默换掉）',
+    again.code !== 0,
+    `code=${again.code}\n${again.out}`,
+  );
+
+  fix.stop();
+  rmSync(dr, { recursive: true, force: true });
+}
+
+// 结构旋钮 L1：`--knobs l1` 让提案能改 description，并且这个改动真的落到 frontmatter。
+// 没有这一段，「结构旋钮」就只是 knobs.ts 里的单测结论 —— 从提示词到写盘那条链没跑过。
+{
+  const kn = await project();
+  writeFileSync(
+    join(kn, 'evals', 'strict.md'),
+    [
+      '---',
+      'name: strict',
+      'expect_contains: 校准标记',
+      '---',
+      '',
+      '把这段话压成三条要点。',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  spawn(process.execPath, [CLI, 'lock', '--root', kn], { stdio: 'ignore' });
+
+  const fake = await startFake();
+  const skillPath = join(kn, 'skills', 'example', 'SKILL.md');
+  const before = readFileSync(skillPath, 'utf8');
+  const r = await cli(['rsi', '--knobs', 'l1'], { root: kn, base: fake.url });
+  const after = readFileSync(skillPath, 'utf8');
+  check(
+    '结构旋钮 L1：提案能改 description，且真的写进了 frontmatter',
+    r.code === 0 &&
+      /采纳 1 个/.test(r.out) &&
+      after.includes('description: 示例技能') &&
+      after !== before &&
+      /并核对校准标记/.test(after),
+    `code=${r.code}\n${r.out}\n前:\n${before}\n后:\n${after}\n端点日志:\n${fake.log()}`,
+  );
+
+  const back = await cli(['rsi', 'revert'], { root: kn });
+  const restored = readFileSync(skillPath, 'utf8');
+  check(
+    '结构旋钮的改动能整份回滚（正文与 frontmatter 一起回到原样）',
+    back.code === 0 && restored === before,
+    `code=${back.code}\n${back.out}\n恢复后:\n${restored}`,
+  );
+
+  fake.stop();
+  rmSync(kn, { recursive: true, force: true });
+}
+
 rmSync(root, { recursive: true, force: true });
 
 const failed = results.filter((r) => !r.ok);

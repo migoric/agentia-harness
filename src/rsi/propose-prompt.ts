@@ -39,12 +39,12 @@ export const PROPOSER_SYSTEM = `你是一个 agent 提示词工程师。你的�
 
 硬约束（违反任意一条，你的输出会被直接丢弃）：
 1. 默认只输出**正文全文**。不要输出 diff，不要输出解释性前后缀。
-   唯一的例外：当下面有「可改的策略字段」一节、且你确信改它能修好这类失败时，
+   唯一的例外：当下面有「可改的字段」一节、且你确信改它能修好这类失败时，
    可以在正文前加一个 frontmatter 头（用 --- 包裹），**只写**那一节列出的字段。
-   写任何其它字段（name / version / description / tools / model / subagents 等）
-   会让**整份提案被拒** —— 不会只采纳你写对的那部分。
+   写任何**不在那一节里**的字段（name / version / subagents / version 等）会让
+   **整份提案被拒** —— 不会只采纳你写对的那部分。
 2. 不许假设有新的工具、新的技能、新的文件可读。你只能改措辞、结构、检查清单、输出格式要求，
-   以及上面那一节明确列出的策略字段。
+   以及上面那一节明确列出的字段。
 3. 不许删掉原文里已有的关键要求。默认的改动方向是**增补或收紧**，而不是缩减。
    唯一的例外是「简化轮」：那时正文里会明确写出来，按那一节的指令做。
 4. 正文必须自包含：它会被单独当作一次子运行的 system prompt 使用，看不到对话历史。
@@ -121,8 +121,16 @@ export interface PromptFacts {
    * 新工具」，却从没告诉它有哪些，模型只能凭想象。
    */
   readonly toolkit?: ToolkitFact | undefined;
-  /** 可改的白名单策略字段；缺省/空 = 这一类资产没有可改策略，那一节不出现 */
+  /** 可改的白名单字段；缺省/空 = 这一类资产没有可改字段，那一节不出现 */
   readonly settings?: readonly SettingFact[] | undefined;
+  /**
+   * 这一轮允许的最高结构旋钮级别（`--knobs`，0~3）。只影响那一节的措辞：
+   * 开了 L2 才提「改 tools 要声明菜单会变」，开了 L3 才提「换模型的门槛更高」。
+   *
+   * 不在提示词里凭空出现这些约束：没开的级别写进去就是整份拒，而模型只会以为
+   * 「先满足格式再说」，白烧一次调用。
+   */
+  readonly knobLevel?: number | undefined;
 }
 
 /**
@@ -147,21 +155,39 @@ ${names.length === 0 ? '清单为空 = 这个资产不挂任何工具：正文�
 }
 
 /**
- * 可改的策略字段 —— 让提案器知道「除了措辞，还能改旋钮」。
+ * 可改的字段 —— 让提案器知道「除了措辞，还能改旋钮」。
  *
- * 只列编排层给的字段（它按资产类型与白名单筛过），这里不自己造字段名 —— 造出来的
- * 名字会被 parseProposalBody 整份拒，等于白烧一次调用。给出当前值与用途，它才知道
- * 「现在是多少、往哪个方向拧」。
+ * 只列编排层给的字段（它按资产类型、白名单与 `--knobs` 筛过），这里不自己造字段名 ——
+ * 造出来的名字会被 parseProposalBody 整份拒，等于白烧一次调用。给出当前值与用途，
+ * 它才知道「现在是多少、往哪个方向拧」。
  */
-function renderSettings(settings: readonly SettingFact[] | undefined, kind: FailureKind): string {
+function renderSettings(
+  settings: readonly SettingFact[] | undefined,
+  kind: FailureKind,
+  level: number,
+): string {
   if (settings === undefined || settings.length === 0) return '';
   const lines = settings.map((s) => `- \`${s.key}\`：当前 ${s.current}。${s.hint}`);
   const runtime = kind === 'context_overflow' || kind === 'budget' || kind === 'loop';
+  const structural = level > 0;
+  const notes: string[] = [];
+  if (level >= 2) {
+    notes.push(
+      '改 `tools` 时头里还要写 `expect_menu_change: true` —— 它换掉的是工具表本身；' +
+        '不写这句，或者写了却没能让菜单真的变，都会被拒。',
+    );
+  }
+  if (level >= 3) {
+    notes.push(
+      '改 `model` 的验证门槛更高（需要 --repeat ≥ 3），因为换模型会让整条成本基准失效 ——' +
+        '只在「这个模型确实做不到」的证据很硬时才提。',
+    );
+  }
   return `
-## 可改的策略字段（只有这些能写进 frontmatter）
+## 可改的字段（${structural ? '策略旋钮 + 结构旋钮' : '策略旋钮'}，只有这些能写进 frontmatter）
 ${lines.join('\n')}
 ${runtime ? '本轮失败就是运行时行为问题（反复压缩 / 上下文撑爆 / 绕圈 / 成本失控）：正文里写「少调几次」是软约束，挡不住真实增长。**优先改这里**，正文只作辅助。' : '只在失败证据指向运行时行为（反复压缩 / 上下文撑爆 / 绕圈 / 成本失控）时才考虑改这里；结果类失败（结论不对 / 该调的工具没调）仍优先改正文。'}
-要改就在正文前加 \`---\` 头，只写上面列出的字段（整数 / 正数按提示写），其余 frontmatter 字段一个都不许出现。
+${notes.length > 0 ? `${notes.join('\n')}\n` : ''}要改就在正文前加 \`---\` 头，只写上面列出的字段（数值按提示写，\`description\` 是一句话，\`tools\` 写成 \`[a, b]\`），其余 frontmatter 字段一个都不许出现。
 
 `;
 }
@@ -188,7 +214,7 @@ export function renderPrompt(facts: PromptFacts): string {
 
 ## 失败证据
 ${evidence}
-${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderSettings(facts.settings, mode.kind)}${renderLessons(lessons)}${renderShrink(shrink, current)}
+${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderShrink(shrink, current)}
 ## 当前正文（你的输出将完整替换它）
 """
 ${current}

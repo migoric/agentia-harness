@@ -6,6 +6,7 @@ import type { GateOptions } from '../evals/gate.js';
 import type { JudgeSettings } from '../evals/judge-gate.js';
 import { pickTuning } from '../evals/run.js';
 import type { CaseRunner } from '../run/case-runner.js';
+import type { KnobLevel } from './knobs.js';
 import { runCycle } from './loop.js';
 import type { Proposer } from './propose.js';
 import type { ShrinkPolicy } from './shrink.js';
@@ -77,6 +78,8 @@ export interface RunRoundsOptions {
   readonly runner?: CaseRunner | undefined;
   /** 见 `CycleOptions.allowedTargets`（远程：只验证有文件映射的目标） */
   readonly allowedTargets?: ((target: string) => boolean) | undefined;
+  /** 见 `CycleOptions.knobLevel`（`--knobs`；跨轮不能变） */
+  readonly knobLevel?: KnobLevel | undefined;
   /**
    * 采纳之后把新资产交回调用方（远程模式用它把新提示词推到服务）。
    *
@@ -162,6 +165,7 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       ...(opts.stage !== undefined ? { stage: opts.stage } : {}),
       ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
       ...(opts.allowedTargets !== undefined ? { allowedTargets: opts.allowedTargets } : {}),
+      ...(opts.knobLevel !== undefined ? { knobLevel: opts.knobLevel } : {}),
     });
     reports.push(report);
     priorSpent += report.costUsd;

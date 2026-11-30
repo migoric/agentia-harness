@@ -314,7 +314,7 @@ export interface CaseResult {
 // 报告侧类型定义在 `report-types.ts`：本文件已到 400 行上限，而两者的变化原因不同 ——
 // 这里定义「一条用例长什么样」，那里定义「一轮跑分长什么样」。
 // 类型 re-export 保持既有导入面（`from './types.js'`）不变。
-export type { AssetHit, EvalReport, ReportEnv, SliceResult } from './report-types.js';
+export type { AssetHit, EvalReport, ReportEnv, RouteSlice, SliceResult } from './report-types.js';
 
 /**
  * 用例集指纹：名字 + 任务原文 + 后续轮次 + 断言 + 分组，按名字排序后取哈希。

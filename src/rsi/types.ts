@@ -175,7 +175,15 @@ export interface Proposal {
    * 读取侧不得把它当成「有预测」—— 没有就是没有，审计记录要如实。
    */
   readonly manifest?: ChangeManifest | undefined;
-  /** L1 = 只改文本资产。L2（改代码）刻意不在首版 */
+  /**
+   * 提案自己声明「这一改会换掉工具表」。
+   *
+   * 只对改了 `tools` 的提案有意义，也是 L2 的**前置条件**：菜单签名变了以后，
+   * 两份报告的 `menuHashes` 不再相等 —— 没有这句声明，读报告的人无法区分
+   * 「改动没生效」与「改动生效了、但结果不可比」。声明了就必须真的变，跑完会核。
+   */
+  readonly expectMenuChange?: true | undefined;
+  /** L1 = 只改文本资产（含 frontmatter 旋钮）。L2（改代码）走独立通道 */
   readonly layer: 'L1';
 }
 

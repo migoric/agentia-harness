@@ -59,6 +59,9 @@ harness rsi             跑一轮闭环
   --dry-run             只验证不落盘（记录仍写盘，供人审；不能与 --rounds 同用）
   --max-cost <usd>      整次运行的总预算（含提案、基线、候选；--rounds 下跨轮共享）
   --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
+  --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：l1 description、
+                        l2 再放开 tools（只许减）、l3 再放开 model。每级都有前置条件，
+                        不满足就在跑评测之前拒掉（见 rsi.md）
   --timeout/--concurrency/--retries   见 evals.md 的三个旋钮
   --judge [模型名]      开判官。基线 / 候选 / 留出集 / regress 用的是同一份，所以
                         一次给就处处生效 —— 只给一半会让两边差出「判官的口味」
@@ -80,6 +83,11 @@ harness rsi regress     采纳之后那些用例还通过吗（有回归退出�
                         而线上到底怎么样没人知道，报告却是一份绿）
   --revert              检测到回归就自动回滚（仍过指纹校验）
 harness rsi revert [id] 回滚最近一次采纳；给 id 可防期间插入了新采纳
+harness rsi case draft --case <名字>[,<名字>]   从最近一次采纳起草断言（红绿双跑：修前必红、修后必绿）
+  --from <id>           指定修复来源（缺省 = 最近一条仍生效的采纳）
+  --max-assertions <n>  一次最多几条（缺省 4；写多了红绿更容易碰巧成立）
+harness rsi case list                           看草稿与它们的红绿结论
+harness rsi case promote <名字>                  把 verified 的草稿提升成留出集（分配下一批 phase）
 harness rsi propose --from <json>  登记手写 L1 提案（不调模型）
 harness rsi accept --from <json>   手写提案也过完整验证门才采纳
 ```

@@ -1,5 +1,6 @@
 import { HarnessError } from '../../errors.js';
 import { assertBudgetEnforceable } from '../../rsi/budget-guard.js';
+import { parseKnobLevel } from '../../rsi/knobs.js';
 import { holdRsiLock } from '../../rsi/lock-guard.js';
 import { LlmProposer } from '../../rsi/propose.js';
 import { runRounds } from '../../rsi/rounds.js';
@@ -45,6 +46,8 @@ export async function watchCommand(
   const maxTokens = numFlag(ctx.flags, 'max-tokens');
   const maxVerify = numFlag(ctx.flags, 'max-verify');
   const maxModes = numFlag(ctx.flags, 'max-modes');
+  // 与一次性轮次同一个数：常驻形态不该有「换了个入口就能多改一种东西」
+  const knobLevel = parseKnobLevel(strFlag(ctx.flags, 'knobs'));
   const isRemote = strFlag(ctx.flags, 'remote') !== undefined;
 
   /**
@@ -146,6 +149,7 @@ export async function watchCommand(
           ...(maxTokens !== undefined ? { maxTokens } : {}),
           ...(priorCost > 0 ? { priorSpentUsd: priorCost } : {}),
           ...(priorTokens > 0 ? { priorTokens } : {}),
+          ...(knobLevel > 0 ? { knobLevel } : {}),
           ...tuningOf(ctx, assetsOf(ctx)),
         });
         const first = result.rounds[0];

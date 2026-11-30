@@ -6,12 +6,14 @@ import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { type GateOptions, gate } from '../evals/gate.js';
 import { flakyCases } from '../evals/history.js';
+import { routeDropNote } from '../evals/route-slices.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { parseFrontmatter } from '../util/frontmatter.js';
 import { fingerprint } from '../util/hash.js';
 import { ablateVerdict, isAblatePatch } from './ablate.js';
+import { knobBlocked, knobUnconfirmed, MAX_KNOB_LEVEL } from './knobs.js';
 import { allowedSettings, applySettings } from './settings.js';
 import { isShrinkPatch } from './shrink.js';
 import { withStage } from './stage.js';
@@ -76,7 +78,7 @@ export interface WorthAcceptingOptions {
 }
 
 /**
- * 门放行之后还要问的一句：**有没有用例真的变好？**
+ * 门放行之后还要问一句：**有没有用例真的变好？**
  *
  * `gate.ok` 只保证「没退步」：通过率不变、成本没涨时它也返回 true（reason 是
  * 「无变化」）。把它当采纳许可，git 历史会被一堆「改了提示词但没任何用例变好」的
@@ -116,9 +118,22 @@ export function whyNotWorthAccepting(
   // 路由不塌缩（判据 27）：通过率涨了、但路由准确率掉了同样不采纳。
   // 典型形状是「所有请求都被派给同一个 agent」—— 通过率可能微涨（那个 agent 确实
   // 也能答），而意图层与成本模型同时失效，单一 passRate 看不出来。
+  //
+  // 分片先判：一条路由掉了、另一条涨了，总额可能持平甚至更高 —— 那是**流量转移**，
+  // 而它对被抢的那个 agent 是硬损失。只报全局就永远看不见这件事。
+  const routeNote = routeDropNote(outcome.baseline.routeSlices, outcome.candidate.routeSlices);
+  if (routeNote !== undefined) return routeNote;
   const rb = outcome.baseline.routeAccuracy;
   const rc = outcome.candidate.routeAccuracy;
   if (rb !== undefined && rc !== undefined && rc < rb) return '路由准确率下降';
+  // 结构改动声明的效果**必须真的发生**：说「工具表会变」却两份菜单签名一模一样，
+  // 说明这一轮的通过率差跟那次删除无关 —— 采纳它会把噪声写进账本。
+  const unconfirmed = knobUnconfirmed(
+    outcome.proposal.patch.settings ?? {},
+    outcome.baseline,
+    outcome.candidate,
+  );
+  if (unconfirmed !== undefined) return unconfirmed;
   if (outcome.gate.fixedCases.length > 0 || outcome.gate.passRateDelta > 0) return undefined;
   if (isAblatePatch(outcome.proposal.patch)) {
     const v = ablateVerdict(outcome, opts.ablateMinGain);
@@ -139,6 +154,20 @@ export function whyNotWorthAccepting(
 
 export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome> {
   const patched = applyPatch(opts.assets, opts.proposal.patch);
+  // 结构旋钮的前置条件在这里判，而不是等跑完：条件不满足时，那一轮的报告
+  // **证明不了任何事**，而钱已经花了（`--repeat 3` 的基线+候选是整轮最贵的一步）。
+  const target = findAsset(opts.assets, opts.proposal.patch.target);
+  if (target === undefined) {
+    throw new HarnessError('asset.missing', `补丁指向不存在的资产 "${opts.proposal.patch.target}"`);
+  }
+  const blocked = knobBlocked(opts.proposal.patch.settings ?? {}, {
+    target: opts.proposal.patch.target,
+    asset: target,
+    baseline: opts.baseline,
+    repeat: opts.repeat ?? 1,
+    expectMenuChange: opts.proposal.expectMenuChange,
+  });
+  if (blocked !== undefined) throw new HarnessError('rsi.gate_blocked', blocked);
   // 远程：候选必须先写进服务读的那个文件才可能被看见。`withStage` 保证撤台执行，
   // 包括「跑评测抛错」与「预算中止」这两条非常规路径
   const candidate = await withStage(opts.stage, { proposal: opts.proposal, patched }, () =>
@@ -214,13 +243,15 @@ export function applyPatch(assets: AssetSet, patch: AssetPatch): AssetSet {
   }
 
   // 白名单守卫：settings 里的键必须都属于这个资产、值必须合法。任何非法字段 ⇒ 整份拒。
-  // 外部提案（手写 JSON）也走这里，没有绕过口。
+  // 外部提案（手写 JSON）也走这里，没有绕过口。级别用 `MAX_KNOB_LEVEL`：权限在提案
+  // 边界判过，写盘路径不该再按本轮 CLI 参数判一次（否则同一条补丁会有两个结论）。
   const settings = patch.settings ?? {};
+  const allowed = allowedSettings(asset, MAX_KNOB_LEVEL);
   for (const key of Object.keys(settings)) {
-    if (!allowedSettings(asset).includes(key)) {
+    if (!allowed.includes(key)) {
       throw new HarnessError(
         'asset.invalid',
-        `补丁给 ${patch.target} 塞了非白名单字段 "${key}"（只能是 ${allowedSettings(asset).join(' / ')}）—— 整份拒`,
+        `补丁给 ${patch.target} 塞了非白名单字段 "${key}"（只能是 ${allowed.join(' / ')}）—— 整份拒`,
       );
     }
   }

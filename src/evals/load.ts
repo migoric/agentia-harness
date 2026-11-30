@@ -101,8 +101,20 @@ export function loadEvalCases(dir: string): EvalCase[] {
   return cases.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 一目录一用例，或直接 `<name>.md`（与资产同一套布局口径） */
-function collect(dir: string): string[] {
+/**
+ * 只读一个文件 —— `rsi case draft` 用。
+ *
+ * 草稿落在 `evals/_drafts/`（不是 `evals/`），加载器扫不到它；而红/绿双跑必须先把
+ * 它当成一条**正式用例**判定（同一个解析器、同一套断言校验）。少走这一步的后果是
+ * 「草稿能写、跑起来才发现 expect_matches 是坏正则」。
+ */
+export function loadCaseFile(path: string): EvalCase {
+  return parseCase(path);
+}
+
+/** 一目录一用例，或直接 `<name>.md`（与资产同一套布局口径） */ function collect(
+  dir: string,
+): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir).sort()) {
     if (name.startsWith('.')) continue;

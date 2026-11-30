@@ -12,6 +12,7 @@ import type { GateOptions } from '../evals/gate.js';
 import type { SuiteTuning } from '../evals/run.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import type { CostMeter } from './billing.js';
+import type { KnobLevel } from './knobs.js';
 import type { Proposer } from './propose.js';
 import type { ShrinkPolicy } from './shrink.js';
 import type { StageHook } from './types.js';
@@ -24,6 +25,13 @@ export interface CycleOptions extends SuiteTuning {
   readonly signal?: AbortSignal | undefined;
   readonly proposer: Proposer;
   readonly gateOptions?: GateOptions | undefined;
+  /**
+   * 允许的最高结构旋钮级别（`--knobs`，0~3）。缺省 0 = 只改正文与数值策略。
+   *
+   * 放在轮次选项而不是提案器构造参数里：`--rounds` / `--watch` / `rsi accept`
+   * 三条路径都要拿到同一个数，否则同一份资产在不同入口上有不同的可改范围。
+   */
+  readonly knobLevel?: KnobLevel | undefined;
   /** 只验证不落盘（人审模式） */
   readonly dryRun?: boolean | undefined;
   /** 最多验证几个提案（超过的不跑评测，省成本） */

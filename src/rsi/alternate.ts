@@ -43,6 +43,8 @@ export interface AlternateOptions {
   readonly allowedTargets?: ((target: string) => boolean) | undefined;
   /** 见 `ProposeContext.manifestFacts`（清单的 unverified 一节，备用提案同样需要） */
   readonly manifestFacts?: ManifestFacts | undefined;
+  /** 见 `ProposeContext.knobLevel`（备用提案与首选走同一套允许范围） */
+  readonly knobLevel?: number | undefined;
 }
 
 export interface AlternateResult {
@@ -77,6 +79,9 @@ export async function proposeAlternate(
     history: opts.history,
     ...(opts.audience !== undefined ? { audience: opts.audience } : {}),
     ...(opts.manifestFacts !== undefined ? { manifestFacts: opts.manifestFacts } : {}),
+    ...(opts.knobLevel !== undefined && opts.knobLevel > 0
+      ? { knobLevel: opts.knobLevel as 1 | 2 | 3 }
+      : {}),
     avoidTargets: avoided,
   });
   return {

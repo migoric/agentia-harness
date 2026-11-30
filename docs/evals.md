@@ -471,3 +471,5 @@ expect_tool_counts: [read_file:2]
 trace 里**没有任务原文**（root span 只记模型与配置），所以必须给 `--task`，或用 `--from-report` 从那份报告按 traceId 反查（报告里带每条用例的 `task`）；前缀匹配到多条时拒绝，写文件不接受歧义。
 
 生成的断言只有 `expect_ok: true`，注释里列出观察到的工具、技能与收尾状态 —— trace 记的是**实际行为**，不是**正确行为**；把当时调过的工具固化成断言，等于把错误一起固化。结果类断言（`expect_contains` / `expect_matches`）要人补。已有的用例文件不会被覆盖。
+
+**人补这一步可以交给模型，但不能交给它自己判。** `harness rsi case draft --case <名字>` 从「刚被修好的那条失败」起草 1~4 条断言，采纳与否不看模型怎么说，只看**红绿双跑**：草稿在修复前的资产上必须失败、在修复后的资产上必须通过。它落在 `evals/_drafts/`（加载器跳过 `.` 开头的目录），所以此刻不参与判决；`harness rsi case promote <名字>` 才把它并进留出集，并分配下一个 `phase`。四条拒绝路径与「为什么不自动 promote」见 `docs/rsi.md`。

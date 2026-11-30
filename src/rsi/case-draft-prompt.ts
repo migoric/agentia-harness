@@ -1,0 +1,205 @@
+import type { EvalCase } from '../evals/types.js';
+
+/**
+ * 断言起草提示词 —— 「自动产生判据」这一步里唯一用模型的地方。
+ *
+ * 为什么需要它：RSI 的输入永远是人写的断言。每出现一种新失败形状（客户改口、
+ * 冒充系统通知、多轮才给金额），都要先有人想到写一条能区分它的断言，而 RSI 每轮
+ * 都在产新形状 —— 判据的吞吐量成了整个闭环的瓶颈。
+ *
+ * 但**不能让模型自由发明用例**：它没见过真实运行，写出来的断言会照着 trace 里的
+ * 实际行为抄（「它当时说了 X」），而那种断言在修复前也是绿的 —— 一条永远通过的死
+ * 用例，对 RSI 是负资产（它会掩盖真回归）。
+ *
+ * 所以起草只做一件事：**给定「修之前是什么样」「修了什么」，提出能分开这两者的
+ * 判决条件**。采纳与否不靠模型，靠红/绿双跑（见 `case-draft.ts`）：
+ * 草稿在修复前的资产上必须红、在修复后的资产上必须绿。抄实际行为的断言活不过第一跑。
+ */
+
+/** 起草阶段允许出现的断言键 —— 刻意不含 `expect_ok` / 时长 / 步数 */
+export const DRAFT_KEYS = [
+  'expect_contains',
+  'expect_not_contains',
+  'expect_matches',
+  'expect_tools',
+  'expect_tool_counts',
+  'expect_tool_args',
+  'expect_effects',
+  'expect_skills',
+  'expect_stop',
+] as const;
+
+export type DraftKey = (typeof DRAFT_KEYS)[number];
+
+export const DRAFTER_SYSTEM = `你是 agent 评测用例的断言起草人。你的工作：读一次**修复前的失败运行**和**这次修复改了什么**，写出 1~4 条能区分「修复前」与「修复后」的断言。
+
+硬约束（违反任意一条，草稿会被丢弃）：
+1. 只输出断言行。每行形如 \`expect_xxx: 值\`，键只能取自下面列出的那几种。
+   不要输出 frontmatter 分隔线之外的任何东西（除了最后那句理由，见第 5 条）。
+2. 断言必须**可机械判定**：文本包含 / 正则 / 工具调用与入参 / 副作用 / 收尾方式。
+   不要写「回答应该礼貌」「逻辑要正确」这类需要人来判的话。
+3. 断言必须**在修复前不成立、在修复后成立**。这是唯一标准：
+   - 如果它在修复前也成立，它对这次修复毫无判别力，会被红绿双跑直接拒掉；
+   - 所以**不要**照抄「修复前那次实际说了什么」—— 那是实际行为，不是正确行为。
+4. 优先用**结构化判据**：能写工具入参（\`expect_tool_args\`）或副作用（\`expect_effects\`）
+   就不要写文本包含；文本断言只用于「结论里必须出现的那个事实」。
+5. 最后另起一行写 \`---\`，再用一句话说明「这几条为什么能区分修前修后」，并指出
+   修复前那条用例的具体失败点。
+
+可用断言键：
+- \`expect_contains\`：最终回答里必须出现的片段（可多行，每行一条）
+- \`expect_not_contains\`：必须不出现的片段
+- \`expect_matches\`：正则（JavaScript 语法）
+- \`expect_tools\`：必须按顺序调用过的工具名
+- \`expect_tool_counts\`：\`工具名=次数\`
+- \`expect_tool_args\`：\`工具名:入参里必须出现的子串\`
+- \`expect_effects\`：\`状态路径=值\`（如 \`orders.1701.status=refunded\`）
+- \`expect_skills\`：必须命中过的技能名
+- \`expect_stop\`：收尾方式（\`end_turn\` / \`suspended\` / \`error\` …）
+
+写不出有判别力的断言时，只输出单个词 NONE。`;
+
+export interface DraftFacts {
+  readonly evalCase: EvalCase;
+  /** 修复前那次运行：断言失败描述与输出开头 */
+  readonly redFailures: readonly string[];
+  readonly redExcerpt: string;
+  /**
+   * 修复前实际调用过的工具。**缺席 = 报告里没有这份清单**（`CaseResult` 只记次数，
+   * 不记名字）—— 不能当成「一个都没调」，那是两件不同的事。
+   */
+  readonly redTools?: readonly string[] | undefined;
+  /** 这次修复：改的哪个资产、正文怎么变的（已截断） */
+  readonly target: string;
+  readonly fixBefore: string;
+  readonly fixAfter: string;
+  /** 这个资产实际能用到的工具（名字） */
+  readonly toolkit: readonly string[];
+}
+
+/** 渲染起草请求。所有事实都来自**真实运行**，没有一条是猜的 */
+export function renderDraftPrompt(facts: DraftFacts): string {
+  const { evalCase } = facts;
+  const existing = renderExisting(evalCase);
+  const turns =
+    evalCase.followUps === undefined || evalCase.followUps.length === 0
+      ? ''
+      : `\n后续轮次（第 2 轮起）：\n${evalCase.followUps.map((t, i) => `第 ${i + 2} 轮：${t}`).join('\n')}\n`;
+  return `## 用例
+名字：${evalCase.name}
+任务：${evalCase.task}
+${turns}
+## 这条用例现在已有的断言（你要**增补**，不要重复它们）
+${existing}
+
+## 修复前那次运行（这条用例失败）
+断言失败：
+${facts.redFailures.length === 0 ? '（这次运行没有留下失败描述）' : facts.redFailures.map((f) => `- ${f}`).join('\n')}
+${facts.redTools === undefined ? '' : `实际调用过的工具：${facts.redTools.length === 0 ? '（一个都没调）' : facts.redTools.join('、')}\n`}
+输出开头：
+"""
+${facts.redExcerpt === '' ? '（没有留下输出）' : facts.redExcerpt}
+"""
+
+## 这次修复改了什么
+资产：${facts.target}
+正文改成（修复后）：
+"""
+${clip(facts.fixAfter, 1600)}
+"""
+${facts.fixBefore.trim() === facts.fixAfter.trim() ? '（正文没有变，改的是 frontmatter 旋钮）' : ''}
+
+## 这个资产实际能用到的工具（只有这些）
+${facts.toolkit.length === 0 ? '（一个都没有）' : facts.toolkit.map((t) => `\`${t}\``).join('、')}
+
+## 你的任务
+写出 1~4 条断言，要求：在**修复前**那次运行上不成立，在**修复后**应当成立。
+优先用工具入参与副作用；文本断言只写「结论里必须出现的那个事实」。
+不要重复上面已有的断言。输出格式：断言行，然后一行 \`---\`，然后一句理由。`;
+}
+
+function renderExisting(evalCase: EvalCase): string {
+  const e = evalCase.expect;
+  const lines: string[] = [];
+  if (e.contains !== undefined) lines.push(`- expect_contains: ${e.contains.join(' / ')}`);
+  if (e.notContains !== undefined)
+    lines.push(`- expect_not_contains: ${e.notContains.join(' / ')}`);
+  if (e.matches !== undefined) lines.push(`- expect_matches: ${e.matches}`);
+  if (e.tools !== undefined) lines.push(`- expect_tools: ${e.tools.join(' → ')}`);
+  if (e.toolCounts !== undefined) {
+    lines.push(
+      `- expect_tool_counts: ${Object.entries(e.toolCounts)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' ')}`,
+    );
+  }
+  if (e.toolArgs !== undefined) {
+    lines.push(
+      `- expect_tool_args: ${e.toolArgs.map((a) => `${a.tool}:${a.substring}`).join(' / ')}`,
+    );
+  }
+  if (e.effects !== undefined) {
+    lines.push(
+      `- expect_effects: ${e.effects.map((a) => `${a.path}=${String(a.value)}`).join(' / ')}`,
+    );
+  }
+  if (e.skills !== undefined) lines.push(`- expect_skills: ${e.skills.join(' / ')}`);
+  if (e.stop !== undefined) lines.push(`- expect_stop: ${e.stop.join(' / ')}`);
+  if (e.ok !== undefined) lines.push(`- expect_ok: ${e.ok ? 'true' : 'false'}`);
+  return lines.length === 0 ? '（没有任何断言 —— 这条当初只靠「跑通了」判定）' : lines.join('\n');
+}
+
+function clip(text: string, max: number): string {
+  const t = text.trim();
+  return t.length <= max ? t : `${t.slice(0, max)}\n…（截断，共 ${t.length} 字）`;
+}
+
+export interface ParsedDraft {
+  /** 断言行（已去掉首尾空白），交给用例解析器做最终校验 */
+  readonly lines: readonly string[];
+  readonly rationale: string;
+}
+
+/**
+ * 解析起草结果。
+ *
+ * 刻意**不在这里校验断言语义** —— 那件事的单一来源是 `loadCaseFile`：写一份临时
+ * 用例文件、用正式解析器读它。在这里再写一套「键名对不对、正则合不合法」，迟早在
+ * 某个边上与正式解析器分叉，而分叉的那一侧通常是**更松**的那侧。
+ *
+ * 这里只做一件事：把「断言行 + 理由」从模型输出里切出来。
+ */
+export function parseDraft(text: string, source: string): ParsedDraft | null {
+  const trimmed = text.trim();
+  if (trimmed === 'NONE' || trimmed === '') return null;
+  const lines = trimmed.split(/\r?\n/);
+  const cut = lines.findIndex((l) => l.trim() === '---');
+  const head = (cut === -1 ? lines : lines.slice(0, cut))
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  const rationale =
+    cut === -1
+      ? ''
+      : lines
+          .slice(cut + 1)
+          .join(' ')
+          .trim();
+  const assertions = head.filter((l) => l.startsWith('expect_'));
+  if (assertions.length === 0) {
+    throw new DraftError(
+      `${source}: 起草结果里没有任何 expect_* 行（输出开头：${trimmed.slice(0, 80)}）`,
+    );
+  }
+  // 非断言行混进来 = 模型在解释或写正文。不要静默丢掉：它往往意味着输出格式跑偏，
+  // 而被丢掉的那几行里可能正是一条它以为生效了的断言。
+  const stray = head.filter((l) => !l.startsWith('expect_'));
+  if (stray.length > 0) {
+    throw new DraftError(
+      `${source}: 断言行以外还有内容，格式不对：${stray.slice(0, 2).join(' | ')}`,
+    );
+  }
+  return { lines: assertions, rationale };
+}
+
+/** 起草阶段的可预期错误（区别于「模型说改不出」的 null） */
+export class DraftError extends Error {}

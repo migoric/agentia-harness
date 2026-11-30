@@ -16,7 +16,7 @@ import type { GateResult } from '../src/evals/gate.ts';
 import { EVAL_REPORT_SCHEMA_VERSION, reportSchemaVersion, summarize } from '../src/evals/report.ts';
 import type { CaseResult, EvalReport } from '../src/evals/types.ts';
 import type { VerifyOutcome } from '../src/rsi/types.ts';
-import { isWorthAccepting } from '../src/rsi/verify.ts';
+import { isWorthAccepting, whyNotWorthAccepting } from '../src/rsi/verify.ts';
 
 function caseResult(over: Partial<CaseResult> & { name: string }): CaseResult {
   return {
@@ -139,6 +139,65 @@ describe('采纳判据：路由不塌缩', () => {
   it('读数缺席时不做判断（不知道 ≠ 没退化）', () => {
     const baseline = report([]);
     const candidate = report([], { routeAccuracy: 0.1, routeCases: 10 });
+    assert.equal(
+      isWorthAccepting(outcome(baseline, candidate, { passRateDelta: 0.1, fixedCases: ['x'] })),
+      true,
+    );
+  });
+});
+
+/**
+ * 路由**分片** —— 全局准确率看不见「谁被抢了」。
+ *
+ * 描述改动（`--knobs l1`）的典型坏形状是流量转移：A 的请求全被派给 B，总体命中
+ * 数甚至可能不变（B 答得也没错），而 A 从此不再被选中。全局比值会把这个事故读成
+ * 「无变化」，分片必须把它指出来 —— 而且要点名到 route。
+ */
+describe('路由分片：谁被抢了', () => {
+  it('逐路由聚合命中率，总分与分片同源', () => {
+    const r = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'support' }),
+      caseResult({ name: 'b1', expectRoute: 'support', routedTo: 'support' }),
+    ]);
+    assert.equal(r.routeCases, 3);
+    assert.equal(r.routeAccuracy, 2 / 3);
+    assert.deepEqual(r.routeSlices, [
+      { route: 'billing', cases: 2, hit: 1, accuracy: 0.5 },
+      { route: 'support', cases: 1, hit: 1, accuracy: 1 },
+    ]);
+  });
+
+  it('没有任何路由用例时缺席（不是空数组 —— 「没测」不等于「全对」）', () => {
+    assert.equal(report([caseResult({ name: 'a' })]).routeSlices, undefined);
+  });
+
+  it('全局持平、但一条路由掉了 ⇒ 拒绝，且理由点名到 route', () => {
+    // 基线：billing 2/2、support 0/2 ⇒ 总 2/4
+    // 候选：billing 0/2、support 2/2 ⇒ 总 2/4（一模一样）
+    const baseline = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'b1', expectRoute: 'support', routedTo: 'billing' }),
+      caseResult({ name: 'b2', expectRoute: 'support', routedTo: 'billing' }),
+    ]);
+    const candidate = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'support' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'support' }),
+      caseResult({ name: 'b1', expectRoute: 'support', routedTo: 'support' }),
+      caseResult({ name: 'b2', expectRoute: 'support', routedTo: 'support' }),
+    ]);
+    assert.equal(baseline.routeAccuracy, candidate.routeAccuracy, '总分确实持平');
+    const why = whyNotWorthAccepting(
+      outcome(baseline, candidate, { passRateDelta: 0.1, fixedCases: ['x'] }),
+    );
+    assert.match(why ?? '', /billing/);
+    assert.match(why ?? '', /100% → 0%/);
+  });
+
+  it('分片读数缺席时不做判断（老报告没有它）', () => {
+    const baseline = report([], { routeAccuracy: 0.9, routeCases: 10 });
+    const candidate = report([], { routeAccuracy: 0.9, routeCases: 10 });
     assert.equal(
       isWorthAccepting(outcome(baseline, candidate, { passRateDelta: 0.1, fixedCases: ['x'] })),
       true,

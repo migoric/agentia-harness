@@ -10,7 +10,8 @@
  * 而 `[]` 是「确认一条都没挂工具」。把两者压成一个数，回归门就会开始对噪声下结论。
  */
 import { aggregateHits, aggregateModels, unionOrUnknown } from './aggregate.js';
-import type { CaseResult, EvalReport, ReportEnv, SliceResult } from './types.js';
+import { routeSlices } from './route-slices.js';
+import type { CaseResult, EvalReport, ReportEnv, RouteSlice, SliceResult } from './types.js';
 
 /**
  * 全部用例采了同样多次才有共同的区间分母；任何一条缺席或数值不同 ⇒ `undefined`。
@@ -79,17 +80,20 @@ export function reportSchemaVersion(raw: { schemaVersion?: unknown }): number {
  *
  * 为什么不留空位补 0：把「这条没声明 route」算成「派错了」，会让一份混了单 agent
  * 用例的报告永远显示低准确率，而那个数字没有任何含义。
+ *
+ * 逐路由的分片与总分**同源**（都从 `routeSlices` 来）：两处各算一遍，迟早在
+ * 「哪些用例算进来」上分叉，而那种分叉的症状是「总分说没变、分片说掉了」。
  */
 function aggregateRoute(cases: readonly CaseResult[]): {
   routeAccuracy?: number;
   routeCases?: number;
+  routeSlices?: readonly RouteSlice[];
 } {
-  const known = cases.filter(
-    (c) => typeof c.expectRoute === 'string' && typeof c.routedTo === 'string',
-  );
-  if (known.length === 0) return {};
-  const hit = known.filter((c) => c.routedTo === c.expectRoute).length;
-  return { routeAccuracy: hit / known.length, routeCases: known.length };
+  const slices = routeSlices(cases);
+  if (slices === undefined) return {};
+  const total = slices.reduce((sum, s) => sum + s.cases, 0);
+  const hit = slices.reduce((sum, s) => sum + s.hit, 0);
+  return { routeAccuracy: total === 0 ? 0 : hit / total, routeCases: total, routeSlices: slices };
 }
 
 export function summarize(

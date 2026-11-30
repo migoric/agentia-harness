@@ -82,6 +82,9 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --max-verify <n>      最多验证几个提案（缺省 3；不含上面那次换目标的备用尝试）
     --max-cost <usd>      整次运行的成本上限（--rounds 下跨轮共享；覆盖配置 maxCostUsd）
     --max-tokens <n>      整次运行的 token 上限（模型没定价时美元闸读不出数，靠它兜底）
+    --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：
+                          l1 改 description、l2 再放开 tools（只许减）、l3 再放开 model
+                          每级都有前置条件（没有可观测证据就拒），细节见 docs/rsi.md
     --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
     --ablate              消融对照：对被调用过的技能各提一条「整份退役」提案（机械提案，不走模型）
     --max-ablate <n>      本轮最多验证几条消融提案（缺省 1，不占 --max-verify）
@@ -103,6 +106,11 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
   rsi regress             采纳之后那些用例还通过吗；有回归退出码 1
   rsi journal [--repair]  看账本；--repair 截掉「追加写到一半」的末行（会先备份）
     --revert              检测到回归就自动回滚（仍过指纹校验）
+  rsi case draft --case <名字>  从最近一次采纳起草断言（红绿双跑：修前必红、修后必绿）
+    --max-assertions <n>  最多写几条（缺省 4；越多越容易「碰巧」成立）
+    --from <提案 id>      指定这次修复是哪一条采纳（缺省最近一条仍生效的）
+  rsi case list           看草稿与红绿结论
+  rsi case promote <名字> 把 verified 的草稿提升成留出集（分配下一批 phase）
   rsi propose --from <json>  登记手写 L1 提案（不调模型）
   rsi accept --from <json>   手写提案也要过完整验证门才能采纳
   patch <diff>             验证一个代码补丁（在 git worktree 沙箱里跑验证命令）
@@ -165,6 +173,8 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'ablate',
     'max-ablate',
     'ablate-min-gain',
+    // 结构旋钮：缺省 0（只改正文与数值策略），见 rsi/knobs.ts
+    'knobs',
     'revert',
     'from',
     'timeout',
@@ -185,6 +195,9 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'judge',
     // 预检发现「本地与远端不一致」时，显式用本地覆盖远端
     'sync-remote',
+    // `rsi case draft`：给哪条用例起草、从哪次采纳、最多几条断言
+    'case',
+    'max-assertions',
   ],
   patch: ['yes', 'verify', 'eval', 'timeout', 'revert'],
   serve: ['port', 'host', 'timeout'],
@@ -260,7 +273,7 @@ async function main(): Promise<number> {
     case 'history':
       return historyCommand(ctx);
     case 'rsi':
-      return rsiCommand(ctx, args._[0], args._[1]);
+      return rsiCommand(ctx, args._[0], args._[1], args._[2]);
     case 'patch':
       return patchCommand(ctx, args._[0]);
     case 'serve':
