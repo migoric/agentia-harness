@@ -265,6 +265,26 @@ describe('frontmatter 白名单：提案提示词', () => {
     assert.match(prompt, /工具调用 3 次/);
   });
 
+  it('工具边界回灌：清单里的名字进提示词，并说清「清单之外调不到」', () => {
+    const prompt = renderPrompt({
+      ...base,
+      toolkit: { names: ['lookup_invoice', 'issue_refund'], source: '技能 tools' },
+    });
+    assert.match(prompt, /这个资产实际能用到的工具（只有这些）/);
+    assert.match(prompt, /`lookup_invoice`、`issue_refund`/);
+    assert.match(prompt, /没有的工具调不到/);
+  });
+
+  it('工具清单为空 ⇒ 明说「一个都没有」，别让它写「先调用工具查一下」', () => {
+    const prompt = renderPrompt({ ...base, toolkit: { names: [], source: 'x' } });
+    assert.match(prompt, /（一个都没有）/);
+    assert.match(prompt, /不要提「调用工具」/);
+  });
+
+  it('没有工具事实 ⇒ 不出现那一节（不知道就不编）', () => {
+    assert.doesNotMatch(renderPrompt(base), /这个资产实际能用到的工具/);
+  });
+
   it('运行时类失败优先拧策略旋钮，结果类失败仍优先改正文', () => {
     const settings = [{ key: 'contextBudgetTokens', current: '（未设置）', hint: '上下文预算' }];
     const runtime = renderPrompt({

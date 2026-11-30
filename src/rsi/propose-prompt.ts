@@ -88,6 +88,16 @@ export function tightenPrompt(current: string, prev: string): string {
 目标：不超过 ${limit} 字。`;
 }
 
+/**
+ * 「这个资产实际能用什么工具」—— 由编排层从资产集算出来（见 `toolkit.ts`）。
+ *
+ * 缺席 = 不知道，那一节就不出现（不编）。
+ */
+export interface ToolkitFact {
+  readonly names: readonly string[];
+  readonly source: string;
+}
+
 /** 一个可改的策略字段（由编排层按资产类型给，不在这里硬编码） */
 export interface SettingFact {
   readonly key: string;
@@ -103,8 +113,37 @@ export interface PromptFacts {
   readonly shrink: ShrinkPrompt | undefined;
   /** 缺省 = 不知道这个资产还被谁用着，那一节就不出现（不要编） */
   readonly audience?: Audience | undefined;
+  /**
+   * 这个资产**实际**挂着的工具（名字清单）。
+   *
+   * 2026-11-30 真机：提案器写了 `draft_report`（不存在）、漏了 `lookup_invoice`
+   * （存在）—— 一条读起来合理的改写，跑起来必然失败。系统提示词只说「不许假设有
+   * 新工具」，却从没告诉它有哪些，模型只能凭想象。
+   */
+  readonly toolkit?: ToolkitFact | undefined;
   /** 可改的白名单策略字段；缺省/空 = 这一类资产没有可改策略，那一节不出现 */
   readonly settings?: readonly SettingFact[] | undefined;
+}
+
+/**
+ * 工具边界 —— 写成**事实 + 后果**，不是背景信息。
+ *
+ * 「清单之外调不到」这句话必须出现：模型对「不许假设」的理解通常是「别编新 API」，
+ * 而它并不知道某个名字在这个工程里到底存不存在。真机那次就是写了一个像模像样、
+ * 但根本不在工具表里的名字。
+ */
+function renderToolkit(toolkit: ToolkitFact | undefined): string {
+  if (toolkit === undefined) return '';
+  const names = toolkit.names;
+  const list = names.length === 0 ? '（一个都没有）' : names.map((n) => `\`${n}\``).join('、');
+  return `## 这个资产实际能用到的工具（只有这些）
+${list}
+来源：${toolkit.source}
+正文里只许出现上面这些名字。**不许**写清单之外的工具（包括「先调用 xxx 查一下」
+这类指令）—— 没有的工具调不到，写了只会让这条用例失败，而失败会被归因成
+「该调的工具没调」，下一轮也修不到点上。
+${names.length === 0 ? '清单为空 = 这个资产不挂任何工具：正文里不要提「调用工具」，靠已有上下文推理。\n' : ''}
+`;
 }
 
 /**
@@ -149,7 +188,7 @@ export function renderPrompt(facts: PromptFacts): string {
 
 ## 失败证据
 ${evidence}
-${renderAudience(facts.audience)}${renderSettings(facts.settings, mode.kind)}${renderLessons(lessons)}${renderShrink(shrink, current)}
+${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderSettings(facts.settings, mode.kind)}${renderLessons(lessons)}${renderShrink(shrink, current)}
 ## 当前正文（你的输出将完整替换它）
 """
 ${current}

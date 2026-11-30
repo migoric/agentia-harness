@@ -23,6 +23,7 @@ import {
 } from './propose-prompt.js';
 import { allowedSettings, parseProposalBody, type Settings } from './settings.js';
 import { targetCandidates } from './targets.js';
+import { toolkitOf } from './toolkit.js';
 import type { FailureMode, LessonEntry, Proposal } from './types.js';
 
 /**
@@ -288,6 +289,9 @@ export class LlmProposer implements Proposer {
       lessons,
       shrink: ctx.shrink,
       ...(audience !== undefined ? { audience } : {}),
+      // 工具边界是**事实**，不是建议：先前它只被一句「不许假设有新工具」约束着，
+      // 于是模型会写出这个工程里根本不存在的工具名（2026-11-30 真机）
+      toolkit: toolkitOf(ctx.assets, asset),
       settings: settingFacts(asset),
     });
     const messages: MessageParam[] =
