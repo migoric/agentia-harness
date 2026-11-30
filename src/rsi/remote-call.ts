@@ -44,11 +44,12 @@ export async function callRemote<T>(
   path: string,
   init: RemoteCallInit,
 ): Promise<T> {
+  const target = joinUrl(url, path);
   const attempts = (init.retries ?? 0) + 1;
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await once<T>(opts, url, path, init.method);
+      return await once<T>(opts, target, path, init.method);
     } catch (err) {
       lastError = err;
       if (!(err instanceof RetriableRemoteError) || i === attempts - 1) throw err;
@@ -57,6 +58,20 @@ export async function callRemote<T>(
     }
   }
   throw lastError;
+}
+
+/**
+ * base + path。
+ *
+ * 这一步曾经整个缺席：`path` 只出现在报错文案里，请求发到的是**根地址** —— 于是
+ * `/admin/prompts` 拿到 404「路径不存在: GET /」。测试桩只读 `init` 不看 URL，
+ * 所以它一直是绿的；而 `eval --remote` 走的是另一条 A2A 链路，也不受影响。
+ * 净效果是「远程 RSI 从来没真正跑通过，而评测看起来一切正常」。
+ */
+function joinUrl(base: string, path: string): string {
+  if (path === '') return base;
+  const head = base.replace(/\/+$/, '');
+  return `${head}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 async function once<T>(

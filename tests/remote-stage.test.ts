@@ -359,3 +359,38 @@ describe('bodyDigest 固定向量 —— 与 service 侧 prompt-file.ts 的跨�
     assert.equal(bodyDigest('\n  你好 \n'), '670d9743542c');
   });
 });
+
+describe('远程调用的地址', () => {
+  /**
+   * 这一条盯的是「请求发到哪」，不是「响应怎么解析」。
+   *
+   * 旧的测试桩只读 `init`、不看 URL，于是 `path` 从来没被拼进地址而没人发现：请求打到
+   * 服务根路径，`/admin/prompts` 回 404「路径不存在: GET /」。症状是「远程 RSI 一开跑
+   * 就报配置错」，而 `eval --remote` 走另一条 A2A 链路，一切正常 —— 两份证据互相矛盾。
+   */
+  it('预检打在 base + /admin/prompts 上，尾斜杠不会拼出双斜杠', async () => {
+    const { dir, file } = project();
+    const seen: string[] = [];
+    const stub = async (url: string): Promise<Response> => {
+      seen.push(url);
+      if (url.endsWith('/admin/prompts')) {
+        const digest = bodyDigest(readFileSync(file, 'utf8').split(/^---$/m).slice(2).join('---'));
+        return new Response(JSON.stringify({ agents: [{ agent: 'main', prompt: { digest } }] }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const stager = new RemoteStager({
+      config: loadConfig(dir),
+      // 带尾斜杠：`http://svc` 与 `http://svc/` 是同一个服务，不能拼成 `http://svc//admin/...`
+      remote: { ...remoteOf(file), url: 'http://svc/' },
+      fetchImpl: stub,
+      env: { HARNESS_REMOTE_TOKEN: 'k' },
+    });
+
+    const pre = await stager.preflight(assetsWith('旧正文。'));
+    assert.equal(pre.ok, true);
+    assert.deepEqual(seen, ['http://svc/admin/prompts']);
+  });
+});
