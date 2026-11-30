@@ -83,13 +83,22 @@ function fmtCost(usd: number | undefined): string {
   return usd < 0.01 ? ` $${usd.toFixed(5)}` : ` $${usd.toFixed(3)}`;
 }
 
+/**
+ * 工具调用次数。**没读数就整段不印** —— 印「0 工具」等于把「这一侧算不出来」
+ * 说成「一次都没调」，而这一行正是人判断「它到底有没有动手」的地方。
+ * 有读数时 0 照印：跑了但没调，本身就是结论。
+ */
+function fmtTools(n: number | undefined): string {
+  return n === undefined ? '' : `, ${n} 工具`;
+}
+
 export function renderReport(report: EvalReport): string {
   const lines: string[] = [];
   for (const c of report.cases) {
     lines.push(
       // 采样次数 >1 时把「2/3 通过」写在状态后面：它解释了为什么这条既可能是 PASS
       // 也可能看起来像噪声 —— 不写的话，同一条用例两次跑出不同结论时无从解释
-      `${c.passed ? 'PASS' : 'FAIL'}${fmtSamples(c)}  ${c.name}  (${c.tokens} token${fmtCost(c.costUsd)}, ${c.iterations} 轮)` +
+      `${c.passed ? 'PASS' : 'FAIL'}${fmtSamples(c)}  ${c.name}  (${c.tokens} token${fmtCost(c.costUsd)}, ${c.iterations} 轮${fmtTools(c.toolCalls)})` +
         // 只给失败用例附上 traceId：成功用例也可以有，但打出来全是噪声
         (c.passed || c.traceId === undefined ? '' : `  trace ${c.traceId}`),
     );

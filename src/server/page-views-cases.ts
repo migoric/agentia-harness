@@ -37,8 +37,11 @@ export const BOARD_VIEWS_CASES = `
     var t = el('table', 'tbl');
     var thead = el('thead');
     var hr = el('tr');
-    [['用例', ''], ['结果', ''], ['token', 'num'], ['轮次', 'num'],
-      ['工具', 'num'], ['耗时', 'num'], ['路由', '']].forEach(function (h) {
+    /* 表头集中成一份：详情行的 colSpan 要取自它的长度。以前两处各写一个数字，
+       加「工具」列时表头改成 7、colSpan 还停在 6 —— 展开后那一段比表格窄一格 */
+    var HEAD = [['用例', ''], ['结果', ''], ['token', 'num'], ['轮次', 'num'],
+      ['工具', 'num'], ['耗时', 'num'], ['路由', '']];
+    HEAD.forEach(function (h) {
       hr.appendChild(el('th', h[1], h[0]));
     });
     thead.appendChild(hr);
@@ -80,7 +83,7 @@ export const BOARD_VIEWS_CASES = `
       var detail = el('tr', 'detail-row');
       detail.style.display = 'none';
       var td = el('td', 'detail');
-      td.colSpan = 6;
+      td.colSpan = HEAD.length;
       var box = el('div', 'case-detail');
       if (c.task) box.appendChild(el('div', 'taskbox', c.task));
       if (c.failures && c.failures.length) {

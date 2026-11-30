@@ -55,6 +55,13 @@ function flatten(n: FakeNode, out: string[] = []): string[] {
   return out;
 }
 
+/** 按条件找节点：表格结构类的断言（列数、colSpan）用得上 */
+function find(n: FakeNode, pred: (x: FakeNode) => boolean): FakeNode[] {
+  const out: FakeNode[] = pred(n) ? [n] : [];
+  for (const c of n.children) out.push(...find(c, pred));
+  return out;
+}
+
 /** 把模板里的 casesPanel 取出来执行，拿到真正的函数 */
 function loadCasesPanel(): (cases: unknown[], rawCases?: unknown[]) => { body: FakeNode } {
   const src = BOARD_VIEWS_CASES;
@@ -134,5 +141,17 @@ describe('看板 · 报告详情的逐条用例', () => {
     assert.match(zero, /工具/);
     assert.match(zero, /\| 0 \|/);
     assert.match(none, /—/);
+  });
+
+  it('详情行跨满整行：colSpan 跟着表头列数走，不是写死的数字', () => {
+    const panel = loadCasesPanel();
+    const body = panel([caseOf()], undefined).body;
+    const heads = find(body, (n) => n.tag === 'th');
+    const detailTd = find(body, (n) => n.tag === 'td' && n.colSpan !== undefined);
+    assert.equal(heads.length, 7, '表头列数变了就把这个数字一起改');
+    assert.equal(detailTd.length, 1, '每条用例恰好一个详情格');
+    const cell = detailTd[0];
+    assert.ok(cell !== undefined);
+    assert.equal(cell.colSpan, heads.length, '详情格的 colSpan 必须等于表头列数');
   });
 });
