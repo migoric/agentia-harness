@@ -7,6 +7,7 @@ import { A2AClient, isPending, messageIdOf } from './remote-a2a.js';
 import { type A2AResult, capabilitiesOf, pollTaskIdOf, readingsOf } from './remote-metadata.js';
 import type { CostNote, RunOutcome } from './runner.js';
 import { mergeTraces } from './trace-merge.js';
+import { mergeToolReadings } from './turn-merge.js';
 
 /**
  * 把 **远程服务** 当一个 runner 用：`harness eval --remote <url>` 的实现。
@@ -213,6 +214,7 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
       const tokens = parts.reduce((sum, p) => sum + p.tokens, 0);
       const cost = costOf(merged);
       const last = parts[parts.length - 1];
+      const tools = mergeToolReadings(parts);
       return {
         text: last?.text ?? '',
         ok: failedIndex === -1,
@@ -230,6 +232,7 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
         // 报告里「用过哪些技能」不该是同一个名字出现 5 次
         skills: [...new Set(parts.flatMap((p) => p.skills))],
         subagents: [...new Set(parts.flatMap((p) => p.subagents))],
+        ...tools,
         ...(seen.model !== undefined ? { model: seen.model } : {}),
         ...(last?.agent !== undefined ? { agent: last.agent } : {}),
         turns: turns.length,
@@ -361,18 +364,13 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
             ? { agent: md.routedTo }
             : {}),
         /**
-         * 意图层派给了谁 —— 对**归因**来说是「走过这个失败的资产」。
-         *
-         * 不报这一项的后果是实测到过的：归因输出「偏向改（无资产命中）」，提案器只能退回到
-         * 「改主 agent 的 system」。单 agent 的服务上恰好看不出差别（回退目标就是那个 agent），
-         * 多 agent 时就会改错文件 —— 而这正是归因存在的意义。
-         *
-         * 只在**意图层**路径上报（那里 router 是编排者、agent 是被委派者，与本地 subagent
-         * 同构）。直连模式（`--agent`）下对方就是主 agent，报成 subagent 会让归因绕一圈。
-         *
-         * 技能这一层来自服务报的 `toolCalls`（服务从 trace 的 capability span 摘的）。
-         * 补查不到时是空数组 —— 那与「报了但一个都没调」在报告里长得一样，
-         * 但至少不会编：真读数缺失时宁可少说。
+         * 意图层派给了谁 —— 对**归因**来说是「走过这个失败的资产」。不报它，归因只能
+         * 退回到「偏向改（无资产命中）」，提案器于是去改主 agent 的 system；单 agent
+         * 的服务上看不出差别（回退目标就是那个 agent），多 agent 时就会改错文件。
+         * 只在意图层路径上报（那里 router 是编排者、agent 是被委派者，与本地 subagent
+         * 同构）；直连模式（`--agent`）下对方就是主 agent，报成 subagent 会让归因绕一圈。
+         * 技能那层来自服务报的 `toolCalls`（从 capability span 摘的），补查不到就是空
+         * 数组 —— 与「报了但一个都没调」在报告里同形，但那是少说，不是编。
          */
         skills: caps.skills,
         subagents:

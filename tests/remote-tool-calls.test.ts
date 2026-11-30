@@ -198,3 +198,68 @@ describe('readingsOf 认 toolInvocations', () => {
     assert.equal(readingsOf({}, undefined).invocations, undefined);
   });
 });
+
+/**
+ * 多轮：工具读数必须**跨轮合并**。
+ *
+ * `runTurns` 此前只合并 trace / skills，`invocations` 留在各轮里没交出去 —— 断言于是
+ * 退回扫合并后的合成 trace，恒空，于是「第 1 轮查了、第 2 轮退了」被印成「一次都没调」。
+ * 多轮用例里最想抓的恰是「第 1 轮不许动手」：只断言总次数为 1 时，两次都调也叫 1 次以上，
+ * 看不出时机对不对。`at` 也必须按整段会话重排，否则两轮各自从 0 起，拼接后是 0,1,0,1。
+ */
+describe('远程多轮的工具读数', () => {
+  const TWO_TURNS =
+    '---\nname: two\nexpect_tools: [lookup_invoice, issue_refund]\n' +
+    'expect_tool_counts: [issue_refund:1]\n---\n把 INV-1001 退掉\n<!-- turn -->\n退 3000，客户投诉\n';
+
+  async function runTurns(bodies: readonly unknown[]) {
+    const root = project({
+      '.env': 'ANTHROPIC_API_KEY=sk-fake\n',
+      'agents/main.md': '---\ndescription: 主 agent\n---\n你是执行者。\n',
+      'evals/two.md': TWO_TURNS,
+    });
+    const config = loadConfig(root);
+    const assets = discoverAssets({
+      skills: config.skillsDir,
+      agents: config.agentsDir,
+      tools: config.toolsDir,
+    });
+    const runner = createRemoteRunner({
+      baseUrl: 'http://svc',
+      token: 'k',
+      fetchImpl: fakeFetch(bodies),
+    });
+    return (await runSuite({ config, assets, runner })).cases[0];
+  }
+
+  it('两轮各报一份 ⇒ 合并后序列与次数都判得动', async () => {
+    const c = await runTurns([
+      a2a({
+        toolCallCount: 1,
+        toolInvocations: [{ tool: 'lookup_invoice', input: '{"invoiceId":"INV-1001"}' }],
+      }),
+      a2a(
+        {
+          toolCallCount: 1,
+          toolInvocations: [{ tool: 'issue_refund', input: '{"amount":3000}' }],
+        },
+        '请确认',
+      ),
+    ]);
+    assert.deepEqual(c?.failures, []);
+    // 次数是两轮之和：漏合并会让它变成「只有最后一轮」的 1 —— 恰好看不出少了一轮
+    assert.equal(c?.toolCalls, 2);
+  });
+
+  it('任一轮没报明细 ⇒ 整段算没报（不拿半份当真值）', async () => {
+    const c = await runTurns([
+      a2a({ toolCallCount: 1 }),
+      a2a(
+        { toolCallCount: 1, toolInvocations: [{ tool: 'issue_refund', input: '{"amount":3000}' }] },
+        '请确认',
+      ),
+    ]);
+    // 第 1 轮没报 ⇒ 「第 1 轮是不是查过」无从得知，只能判「验不了」
+    assert.match(c?.failures.join(' ') ?? '', /无法验证：远端没报 toolInvocations/);
+  });
+});
