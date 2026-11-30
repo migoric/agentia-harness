@@ -38,7 +38,7 @@ export const BOARD_VIEWS_CASES = `
     var thead = el('thead');
     var hr = el('tr');
     [['用例', ''], ['结果', ''], ['token', 'num'], ['轮次', 'num'],
-      ['耗时', 'num'], ['路由', '']].forEach(function (h) {
+      ['工具', 'num'], ['耗时', 'num'], ['路由', '']].forEach(function (h) {
       hr.appendChild(el('th', h[1], h[0]));
     });
     thead.appendChild(hr);
@@ -66,6 +66,14 @@ export const BOARD_VIEWS_CASES = `
       tr.appendChild(c2);
       tr.appendChild(el('td', 'num', tok(c.tokens)));
       tr.appendChild(el('td', 'num', c.iterations));
+      /* 工具调用次数单列一列：它回答的是「到底有没有动手」，而这件事在只看
+         「通过/未通过」时完全看不出来 —— 一条话术满分但一次工具都没调的用例，
+         与一条真的查了账的用例，在这里第一次长得不一样。
+         破折号是「没这个读数」（老报告 / 老服务），与 0（跑了没调）刻意不同。 */
+      tr.appendChild(
+        el('td', c.toolCalls === undefined ? 'num muted' : 'num',
+          c.toolCalls === undefined ? '—' : c.toolCalls)
+      );
       tr.appendChild(el('td', 'num', c.durationMs === undefined ? '—' : (c.durationMs / 1000).toFixed(1) + 's'));
       tr.appendChild(el('td', 'muted', c.routedTo || '—'));
 

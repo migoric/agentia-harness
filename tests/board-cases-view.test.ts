@@ -127,4 +127,12 @@ describe('看板 · 报告详情的逐条用例', () => {
     ).join(' | ');
     assert.match(text, /判官未给出结论/);
   });
+  it('工具调用单列一列：0（跑了没调）与没读数（破折号）长得不一样', () => {
+    const panel = loadCasesPanel();
+    const zero = flatten(panel([caseOf({ toolCalls: 0 })], undefined).body).join(' | ');
+    const none = flatten(panel([caseOf()], undefined).body).join(' | ');
+    assert.match(zero, /工具/);
+    assert.match(zero, /\| 0 \|/);
+    assert.match(none, /—/);
+  });
 });
