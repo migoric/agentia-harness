@@ -55,6 +55,17 @@ export interface A2AMetadata {
     readonly errors?: number;
     readonly subagent?: boolean;
   }>;
+  /**
+   * 工具调用**总次数**，含普通 `@Tool`。
+   *
+   * 和上面那份数组不是一回事，两个都要有：数组回答「该改哪个文件」（归因要名字），
+   * 这个数回答「到底有没有动手」。引擎只给技能 / 子 agent / MCP 工具建 capability span，
+   * 普通工具只留 `tool.output` 事件 —— 而业务 agent 里绝大多数工具调用正是普通的。
+   *
+   * 缺席 = 老服务没报（不是 0 次）。空数组那种「跑了但一个能力都没调」的证据只在
+   * 数组上有，这个数字上不存在歧义。
+   */
+  readonly toolCallCount?: number;
 }
 
 export interface A2AResult {
@@ -112,6 +123,8 @@ export function capabilitiesOf(
 export interface Readings {
   readonly usage: A2AMetadata['usage'];
   readonly toolCalls: A2AMetadata['toolCalls'];
+  /** 工具调用总次数（含普通工具）。与上面数组是两个口径，见 `A2AMetadata.toolCallCount` */
+  readonly toolCallCount: number | undefined;
   readonly iterations: number | undefined;
   readonly model: string | undefined;
   /**
@@ -127,6 +140,7 @@ export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): 
     return {
       usage: md.usage,
       toolCalls: md.toolCalls,
+      toolCallCount: md.toolCallCount,
       iterations: md.iterations,
       model: md.model,
       world: md.world,
@@ -136,6 +150,7 @@ export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): 
   return {
     usage: supplied.usage ?? (intent ? undefined : md.usage),
     toolCalls: supplied.toolCalls ?? md.toolCalls,
+    toolCallCount: supplied.toolCallCount ?? md.toolCallCount,
     iterations: supplied.iterations ?? md.iterations,
     model: supplied.model ?? md.model,
     // 有 task 时以 task 为准（它才是跑任务的那次 run），没报再退回消息里那份

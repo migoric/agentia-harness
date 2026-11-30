@@ -1,4 +1,4 @@
-import { InMemoryMemoryStore, type ModelClient, runSummary } from '@migor/agentia';
+import { InMemoryMemoryStore, type ModelClient, type RunSummary, runSummary } from '@migor/agentia';
 import type { CaseRunner } from '../run/case-runner.js';
 import { costOf } from '../run/cost.js';
 import { menuFacts } from '../run/menu-read.js';
@@ -157,6 +157,7 @@ export async function runOne(
     const mf = spent === undefined ? {} : menuFacts(spent);
     // 行为摘要同理：前几轮的 trace 里压缩/工具/上下文读数仍是真账，崩了不等于没发生
     const bs = spent === undefined ? undefined : runSummary(spent);
+    const tc = toolCallsOf(partial[partial.length - 1], bs);
     // 崩了也要记读数：世界在那之前可能已经被改过一半，而「改到哪一步」正是排障要看的东西
     const world = runner.snapshotWorld?.();
     return {
@@ -191,7 +192,7 @@ export async function runOne(
         : {
             peakContextTokens: bs.peakContextTokens,
             compactions: bs.compactions,
-            toolCalls: bs.toolCalls,
+            ...(tc === undefined ? {} : { toolCalls: tc }),
           }),
       ...(spent === undefined ? {} : struggleField(spent)),
       ...(plannedTurns === undefined ? {} : { turns: plannedTurns }),
@@ -217,6 +218,7 @@ export async function runOne(
     failures.push(...judgeFailures(judged, c.judgeMin ?? 1));
   }
   const bs = runSummary(out.trace);
+  const tc = toolCallsOf(out, bs);
   return {
     name: c.name,
     task: c.task,
@@ -234,7 +236,10 @@ export async function runOne(
     // 行为摘要四读数（iterations 就是上面那个）—— 归因从 1 维扩到 4 维
     peakContextTokens: bs.peakContextTokens,
     compactions: bs.compactions,
-    toolCalls: bs.toolCalls,
+    // 条件展开而不是 `toolCalls: undefined`：字段在、值为 undefined 时，`'toolCalls' in c`
+    // 仍是 true —— 报告 JSON 会丢掉它，但内存里的比较（看板 API、测试）会看到这个键，
+    // 于是「没读数」和「读数是 0」在看板上长得一样。缺席就真的缺席
+    ...(tc === undefined ? {} : { toolCalls: tc }),
     // 挣扎信号：断言过了也可能很费劲（见 evals/struggle.ts）
     ...struggleField(out.trace),
     durationMs: out.durationMs,
@@ -258,6 +263,21 @@ export async function runOne(
     ...(out.turns === undefined ? {} : { turns: out.turns }),
     ...(out.failedTurn === undefined ? {} : { failedTurn: out.failedTurn }),
   };
+}
+
+/**
+ * 工具调用次数：远程只要表过态就以它为准，本地才从 trace 数。
+ *
+ * 为什么不能一律用 `runSummary(trace)`：远程那份 trace 是合成的（只有 traceId 与
+ * totalUsage，没有 spans、没有事件），在上面数恒定得 0。于是「这一侧算不出来」被印成
+ * 「一次都没调」—— 而报告里那个数字是要被人拿去判断「agent 有没有真的动手」的。
+ *
+ * 远程表的是 `undefined`（老服务没报）时不回退到 trace：回退过去只会拿到同一个假 0。
+ * 宁可缺这个读数（报告里不显示），也不给一个看起来合法的错数。
+ */
+function toolCallsOf(out: RunOutcome | undefined, bs: RunSummary | undefined): number | undefined {
+  if (out?.behavior !== undefined) return out.behavior.toolCalls;
+  return bs?.toolCalls;
 }
 
 /** 计划轮数（单轮用例返回 undefined，报告里就不出现这个字段） */

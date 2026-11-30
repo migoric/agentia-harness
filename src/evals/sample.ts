@@ -93,6 +93,7 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
       : undefined,
     iterations: samples.reduce((sum, s) => sum + s.iterations, 0),
     durationMs: samples.reduce((sum, s) => sum + s.durationMs, 0),
+    ...behaviorFields(samples),
     stopReason: rep.stopReason,
     excerpt: rep.excerpt,
     ...(rep.traceId === undefined ? {} : { traceId: rep.traceId }),
@@ -129,6 +130,56 @@ function mergeFailures(samples: readonly CaseResult[], n: number): string[] {
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .map(([f, k]) => (k === n ? f : `${f}（${k}/${n} 次）`));
+}
+
+/**
+ * 行为摘要三读数（`peakContextTokens` / `compactions` / `toolCalls`）在采样下的聚合。
+ *
+ * 此前这三个字段在 `--repeat > 1` 时**整体消失**：`aggregateSamples` 只搬了
+ * `iterations`，其余三项一句都没提。后果是「多采样几次做稳定性判断」这个用法恰好
+ * 让归因的输入维度少一半，而报告不会报错 —— 只是那几个字段不见了。
+ *
+ * 口径按各自语义，不一律求和：
+ * - `toolCalls` / `compactions` 是**真发生的事**，N 次采样就是 N 次 ⇒ 求和；
+ * - `peakContextTokens` 是**峰值**，求和没有意义 ⇒ 取最大。
+ *
+ * 缺席纪律同 `costUsd`：**任一份没读数就整体缺席**。把缺席当 0 相加会得到
+ * 「3 次里 1 次没报 ⇒ 调用更少了」，而这几项正是拿去看「是不是真的动手了」的。
+ */
+function behaviorFields(
+  samples: readonly CaseResult[],
+): Pick<CaseResult, 'peakContextTokens' | 'compactions' | 'toolCalls'> | Record<string, never> {
+  const peaks = samples.map((s) => s.peakContextTokens);
+  const tools = samples.map((s) => s.toolCalls);
+  const comps = samples.map((s) => s.compactions);
+  const peakContextTokens = maxIfAll(peaks);
+  const toolCalls = sumIfAll(tools);
+  const compactions = sumIfAll(comps);
+  return {
+    ...(peakContextTokens === undefined ? {} : { peakContextTokens }),
+    ...(compactions === undefined ? {} : { compactions }),
+    ...(toolCalls === undefined ? {} : { toolCalls }),
+  };
+}
+
+/** 全部有读数才求和；任一份缺席就整体缺席（当 0 相加会得到「变少了」） */
+function sumIfAll(xs: readonly (number | undefined)[]): number | undefined {
+  let sum = 0;
+  for (const x of xs) {
+    if (x === undefined) return undefined;
+    sum += x;
+  }
+  return xs.length === 0 ? undefined : sum;
+}
+
+/** 峰值取最大，其余口径同上 */
+function maxIfAll(xs: readonly (number | undefined)[]): number | undefined {
+  let max: number | undefined;
+  for (const x of xs) {
+    if (x === undefined) return undefined;
+    max = max === undefined ? x : Math.max(max, x);
+  }
+  return max;
 }
 
 /** 并集，保持首次出现序（报告 diff 要稳定） */ function union(

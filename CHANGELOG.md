@@ -4,6 +4,27 @@
 
 格式：`## [版本] - 日期`，每条都说清「改了什么」与「为什么」。
 
+## [0.6.3] - 2026-11-30
+
+### 修复
+
+**远程评测里「工具调用」恒为 0。** 远程 runner 拼出来的 `trace` 是合成的（只有 traceId 与
+totalUsage，没有 spans、没有事件），而用例结果仍然对它跑 `runSummary` —— 在上面数
+`tool.output` 事件必然得 0。于是「这一侧算不出来」被印成「一次都没调」，报告看起来完全正常。
+
+同一份读数在两个库里有两种口径，混用是根因：`metadata.toolCalls`（数组）数的是 capability
+span，只覆盖技能 / 子 agent / MCP 工具；引擎的 `SpanKind` 只有 `run | capability | llm.turn`，
+**普通工具不建 span**。业务 agent 里查单、算账、发消息这类普通工具才是绝大多数。
+
+现在服务报 `metadata.toolCallCount`（含普通工具的次数），harness 给远程 runner 一个
+`behavior` 位、以它为准、不再从合成 trace 反推。三态：报了 0 就是 0，没报就**字段缺席**
+（报告里不显示），不是 0。
+
+**`--repeat > 1` 时行为三读数整体消失。** `aggregateSamples` 只搬了 `iterations`，
+`peakContextTokens` / `compactions` / `toolCalls` 一句都没提 —— 于是「多采样几次做稳定性判断」
+这个用法恰好让归因的输入维度少一半，而报告不会报错，只是那几个字段不见了。口径按语义：
+次数与压缩次数求和、峰值取最大；任一份没读数就整体缺席（当 0 相加会得到「变少了」）。
+
 ## [0.6.2] - 2026-11-30
 
 ### 修复

@@ -272,3 +272,29 @@ describe('summarize 的采样口径', () => {
     assert.equal(r.passRate, r.passed / r.total);
   });
 });
+
+describe('行为读数在重复采样下不能丢', () => {
+  it('toolCalls / compactions 求和，peakContextTokens 取最大', () => {
+    const out = aggregateSamples(CASE, [
+      sample(true, { toolCalls: 2, compactions: 1, peakContextTokens: 900 }),
+      sample(true, { toolCalls: 3, compactions: 0, peakContextTokens: 1200 }),
+    ]);
+    assert.equal(out.toolCalls, 5);
+    assert.equal(out.compactions, 1);
+    // 峰值不是「总共看过多少上下文」，相加没有意义
+    assert.equal(out.peakContextTokens, 1200);
+  });
+
+  it('任一份没读数 ⇒ 整体缺席（当 0 相加会得到「变少了」）', () => {
+    const out = aggregateSamples(CASE, [sample(true, { toolCalls: 2 }), sample(true)]);
+    assert.equal(out.toolCalls, undefined);
+    assert.equal('toolCalls' in out, false);
+  });
+
+  it('全部缺席就全部不出现，而不是写一串 0', () => {
+    const out = aggregateSamples(CASE, [sample(true), sample(true)]);
+    assert.equal('toolCalls' in out, false);
+    assert.equal('compactions' in out, false);
+    assert.equal('peakContextTokens' in out, false);
+  });
+});

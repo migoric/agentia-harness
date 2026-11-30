@@ -32,6 +32,22 @@ export interface RunOutcome {
   readonly iterations: number;
   /** 完整调用树（评分、归因、导出都读它） */
   readonly trace: Trace;
+  /**
+   * 远程端给出的行为读数 —— **给了就以它为准**，本地不再从 `trace` 反推。
+   *
+   * 远程的 `trace` 是合成的（只有 traceId / totalUsage，没有 spans、没有事件），
+   * 在它上面跑 `runSummary` 必然得到 `toolCalls: 0`。那个 0 既不是真次数、也不是
+   * 「不知道」，而报告会把它印成「工具调用 0」—— 人读到的是「一次都没调」。
+   * 这正是本仓反复强调的「缺席 ≠ 零」被自己违反的地方。
+   *
+   * 本地 runner 不填这个字段（它的 trace 是真的，`runSummary` 能算）。
+   */
+  readonly behavior?:
+    | {
+        /** 工具调用总次数；`undefined` = 服务没报（不知道），不是 0 次 */
+        readonly toolCalls: number | undefined;
+      }
+    | undefined;
   /** input + output + cache 相关 token 的总和 —— 成本的可比代理 */
   readonly tokens: number;
   /**

@@ -380,6 +380,11 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
             : md.dispatch?.agentId !== undefined
               ? [md.dispatch.agentId]
               : [],
+        // 工具调用总次数：**只能由服务报**。上面那条 `trace` 是合成的（无 spans / 事件），
+        // 在它上面跑 `runSummary` 恒定得 0 —— 那会把「这一侧算不出来」印成「一次都没调」。
+        // 与 `skills` 的区别：`toolCalls` 数组只覆盖技能 / 子 agent / MCP 工具，
+        // 业务 agent 的普通工具只在这个数里。没报就是 `undefined`（不显示），不是 0。
+        behavior: { toolCalls: readings.toolCallCount },
       };
     } finally {
       client.dispose();
