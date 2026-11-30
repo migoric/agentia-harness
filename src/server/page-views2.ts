@@ -74,7 +74,7 @@ export const BOARD_VIEWS_EXTRA = `
 
       var p = panel('RSI 轮次', '新的在前 · 点一行看那轮的提案与被拦的原因');
       if (data.cycles.length === 0) {
-        p.body.appendChild(emptyBox('还没有轮次记录', 'RSI 每跑一轮会落一份 cycle 记录。', 'harness rsi --rounds 3 --repeat 2'));
+        p.body.appendChild(emptyBox('还没有轮次记录', 'RSI 每跑一轮会落一份 cycle 记录。', 'harness rsi --rounds 3 --repeat 3'));
       } else {
         p.body.className = 'body flush';
         p.body.appendChild(table(
@@ -311,7 +311,7 @@ export const BOARD_VIEWS_EXTRA = `
       var p3 = panel('常用命令', '点一下复制');
       var cmds = [
         'harness eval --save',
-        'harness rsi --rounds 3 --repeat 2',
+        'harness rsi --rounds 3 --repeat 3',
         'harness db sync',
         'harness db status',
         'harness report a.json b.json'

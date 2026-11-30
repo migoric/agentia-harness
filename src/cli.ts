@@ -40,7 +40,7 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --timeout <ms>        单条用例超时（超时按失败记）
     --concurrency <n>     并发跑几条（缺省 1：串行，成本最好归因）
     --retries <n>         只对「跑崩了」重试几次（断言失败不重试）
-    --repeat <n>          每条用例重复采样 n 次（缺省 1）；用来把噪声和真实变化分开
+    --repeat <n>          每条用例重复采样 n 次（缺省 1）；≥3 才算显著，2 次只能说「看见了」
     --keep-traces         把每次运行的 trace 落盘（默认不落，供失败后回查链路）
     --remote <url>        把评测打到服务上（A2A）；断言/报告/回归门完全复用本地那套
     --remote-world        声明对方会在 A2A metadata 里带回世界快照

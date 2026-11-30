@@ -162,10 +162,34 @@ describe('significance（单侧 z 检验）', () => {
     assert.equal(significance(a, b, null), undefined);
   });
 
-  it('只比交集时不算（分母口径已经是另一件事）', () => {
-    const a = sampled([{ name: 'a', samples: 3, passed: 3 }]);
-    const b = sampled([{ name: 'a', samples: 3, passed: 1 }]);
-    assert.equal(significance(a, b, ['a']), undefined);
+  it('只比交集时按交集算（集合差异已由 case_set_changed 单独负责）', () => {
+    // 此前这里直接返回 undefined，理由是「评测集变了才是信息」。但那条信息只在
+    // `allowCaseSetChange` 没开时成立；放行之后还拒绝计算，等于 `--repeat` 白开
+    const a = sampled([
+      { name: 'a', samples: 3, passed: 3 },
+      { name: 'b', samples: 3, passed: 3 },
+    ]);
+    const b = sampled([
+      { name: 'a', samples: 3, passed: 1 },
+      { name: 'b', samples: 3, passed: 3 },
+    ]);
+    const sig = significance(a, b, ['a']);
+    assert.ok(sig !== undefined);
+    assert.equal(sig.samples, 3);
+    assert.equal(sig.baseRate, '3/3', '分子分母只算交集那条');
+    assert.equal(sig.candRate, '1/3');
+    assert.equal(sig.significant, true);
+  });
+
+  it('采样 2 次能算 z，但不足以判「不显著」⇒ 标 underpowered', () => {
+    const a = sampled([{ name: 'a', samples: 2, passed: 2 }]);
+    const b = sampled([{ name: 'a', samples: 2, passed: 1 }]);
+    const sig = significance(a, b, null);
+    assert.ok(sig !== undefined);
+    assert.equal(sig.samples, 2);
+    assert.equal(sig.underpowered, true, '2 次采样要如实说出「测不出来」');
+    assert.equal(sig.significant, false);
+    assert.equal(sig.minSamples, 3);
   });
 
   it('大样本的大幅下降 ⇒ 显著', () => {
@@ -241,6 +265,53 @@ describe('gate × 重复采样', () => {
     const cand = sampled([{ name: 'a', samples: 3, passed: 2 }]);
     const g = gate(base, cand);
     assert.equal(g.code, 'pass_rate_dropped', '采样数不同时给不出可比区间，只能按点估计');
+  });
+
+  it('只比交集时通过率也走样本级（`--only` 下 --repeat 不再白开）', () => {
+    const base = sampled([
+      { name: 'a', samples: 3, passed: 3 },
+      { name: 'b', samples: 3, passed: 3 },
+    ]);
+    const cand = sampled([
+      { name: 'a', samples: 3, passed: 2 },
+      { name: 'b', samples: 3, passed: 3 },
+      // 只在候选里出现的用例：放行集合差异后，它不该进分母
+      { name: 'c', samples: 3, passed: 0 },
+    ]);
+    const g = gate(base, cand, { allowCaseSetChange: true });
+    // 交集两条：6/6 → 5/6 ⇒ -16.7pt。按用例级算只会得到 0（两条都还「通过」）
+    assert.ok(Math.abs(g.passRateDelta + 1 / 6) < 1e-9, `实际 ${g.passRateDelta}`);
+    assert.equal(g.onlyInCandidate.length, 1);
+  });
+
+  it('样本级下滑但布尔没翻 ⇒ 不否决，但写进 sampleRegressions', () => {
+    const base = sampled([
+      { name: 'a', samples: 3, passed: 3 },
+      { name: 'b', samples: 3, passed: 3 },
+    ]);
+    const cand = sampled([
+      { name: 'a', samples: 3, passed: 2 },
+      { name: 'b', samples: 3, passed: 3 },
+    ]);
+    const g = gate(base, cand);
+    assert.equal(g.ok, true, '3 次里挂 1 次不足以判退步');
+    assert.deepEqual(g.sampleRegressions, ['a']);
+    assert.match(g.reason, /样本级下滑/, '不能只在字段里躺着，理由里也要出现');
+    assert.match(g.reason, /不算退步/);
+  });
+
+  it('布尔翻了的用例不重复计入 sampleRegressions', () => {
+    const base = sampled([
+      { name: 'a', samples: 3, passed: 3 },
+      { name: 'b', samples: 3, passed: 3 },
+    ]);
+    const cand = sampled([
+      { name: 'a', samples: 3, passed: 1 },
+      { name: 'b', samples: 3, passed: 2 },
+    ]);
+    const g = gate(base, cand);
+    assert.equal(g.code, 'case_regression');
+    assert.deepEqual(g.sampleRegressions, ['b'], 'a 已经进 regressedCases 了');
   });
 });
 

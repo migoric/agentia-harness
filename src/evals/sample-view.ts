@@ -1,0 +1,76 @@
+import type { EvalReport } from './types.js';
+
+/**
+ * 样本级视图 —— 把「两边各跑了 n 次」变成同一把尺子。
+ *
+ * 存在的理由是一个**口径分裂**：报告的 `passRate` 是样本级微平均（Σ passedSamples /
+ * Σ samples），而门里的硬否决按 `passed`（过半）判。两把尺子各用一处时没人看得出来，
+ * 直到开了 `--repeat`：
+ *
+ * - 3/3 → 1/3：布尔翻了 ⇒ `regressedCases` 抓到（这条一直是对的）；
+ * - 3/3 → 2/3：布尔没翻、汇总只掉 2pt ⇒ **哪里都不出现**，报告读起来像什么都没发生。
+ *
+ * 后者不该否决（n=3 分不出 100% 与 67%），但也不该消失：下一轮该先看哪几条在松，
+ * 是归因要回答的问题。所以这里只负责**读出来**，判定权仍在 `gate.ts`。
+ */
+
+export interface SampleCounts {
+  readonly passed: number;
+  readonly total: number;
+}
+
+export interface SampleView {
+  readonly base: SampleCounts;
+  readonly cand: SampleCounts;
+  /** 样本级通过率差（候选 − 基线） */
+  readonly delta: number;
+  /** 样本级下滑、但布尔没翻的用例名（布尔翻了的已进 `regressedCases`，不重复计） */
+  readonly dropped: readonly string[];
+}
+
+/**
+ * 算样本级视图；**任何一条**被比对的用例在某一侧缺 `samples` / 两侧采样数不同
+ * ⇒ 返回 `undefined`（「不知道」而不是「没有变化」）。
+ *
+ * 为什么要求两侧**逐条**采样数相同：不同就是实验设计不一致（候选跑 5 次、基线跑 3 次），
+ * 此时总量差里混着「多跑了几次」—— 那正是 `significance` 拒绝计算的理由，这里也
+ * 不该给出一个看起来精确的数。
+ */
+export function sampleView(
+  baseline: EvalReport,
+  candidate: EvalReport,
+  names: readonly string[],
+  flipped: readonly string[],
+): SampleView | undefined {
+  if (names.length === 0) return undefined;
+  const base = new Map(baseline.cases.map((c) => [c.name, c]));
+  const cand = new Map(candidate.cases.map((c) => [c.name, c]));
+  let bp = 0;
+  let bt = 0;
+  let cp = 0;
+  let ct = 0;
+  const dropped: string[] = [];
+  const skip = new Set(flipped);
+  for (const n of names) {
+    const b = base.get(n);
+    const c = cand.get(n);
+    if (b === undefined || c === undefined) return undefined;
+    const bs = b.samples;
+    const cs = c.samples;
+    if (bs === undefined || cs === undefined || bs !== cs || bs === 0) return undefined;
+    const bPass = b.passedSamples ?? (b.passed ? 1 : 0);
+    const cPass = c.passedSamples ?? (c.passed ? 1 : 0);
+    bp += bPass;
+    bt += bs;
+    cp += cPass;
+    ct += cs;
+    if (!skip.has(n) && cPass < bPass) dropped.push(n);
+  }
+  if (bt === 0 || ct === 0) return undefined;
+  return {
+    base: { passed: bp, total: bt },
+    cand: { passed: cp, total: ct },
+    delta: cp / ct - bp / bt,
+    dropped: dropped.sort(),
+  };
+}

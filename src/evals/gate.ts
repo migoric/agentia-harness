@@ -1,6 +1,8 @@
 import { sameModelSet } from '../run/model-read.js';
 import { usd } from '../util/usd.js';
+import type { GateOptions, GateResult } from './gate-types.js';
 import { modelNoteOf, modelSetOf } from './model-note.js';
+import { sampleView } from './sample-view.js';
 import { significance } from './significance.js';
 import type { EvalReport } from './types.js';
 import { regressionVerdict } from './verdict.js';
@@ -8,147 +10,17 @@ import { regressionVerdict } from './verdict.js';
 /**
  * 回归门 —— RSI 唯一的「否决权」。
  *
- * 判定**不是**一个加权总分。加权总分是最容易自欺的东西：把通过率 0.95→0.96 和
- * token 涨 40% 加权在一起，权重随手一调就能让任何结论成立。这里用**字典序 +
- * 硬否决**，每一条都能用一句人话解释：
+ * 判据表与每个字段的读法在 `gate-types.ts`（那是**契约**，跟报告格式一起演化）。
+ * 这里只留判定本身，三条纪律：
  *
- * | 条件 | 结论 | 一句话 |
- * |---|---|---|
- * | 有「基线过、候选挂」的用例 | 否决 | 你改坏了一个原来能过的 |
- * | 通过率下降 | 否决 | 整体退步 |
- * | 通过率没升，成本还涨超阈值 | 否决 | 没变好还更贵 |
- * | 通过率没升、成本不可比，token 涨超阈值 | 否决 | 同上，用代理指标判 |
- * | 其余 | 通过 | 变好，或同等好且没更贵 |
- *
- * 判「更贵」优先用**成本**，两边都有读数时不再看 token：token 只对同一个模型
- * 可比，而 RSI 的提案里出现「换模型」是完全合法的。成本不可比（未定价模型 /
- * 脚本客户端）才退回 token —— 那是代理指标，方向一致但精度差。
- *
- * 两个刻意的宽容：
- * - 通过率提升时，token 涨多少都放行（只记录）。用预算换能力是合理交易，把上限定死
- *   会让所有「更努力」的改动一律被拒，那 RSI 就只能学会偷懒。
- * - 同名用例集合不同时（新用例/删用例），只比较**交集**的回归，别拿新用例的失败
- *   去否决一个提议 —— 那是评测集自己的问题，不是提案的。
- *
- * 但「只比交集」不等于「静默地比一部分」：用例集变了本身要作为**独立结论**报出来
- * （`case_set_changed`），因为此时两份报告的通过率分母不同，`passRate` 的高低根本不是
- * 同一件事。此前这一步缺失，表现为「加了一条用例 ⇒ 通过率下降 ⇒ 否决」，理由写着
- * 「整体退步」，而真相是基线过期了 —— 结论对、归因错，人照着修会去改提示词。
- * 想比还是能比（`allowCaseSetChange`），只是结论里必须带着这个前提。
+ * 1. **字典序 + 硬否决**，不是加权总分 —— 权重随手一调就能让任何结论成立。
+ * 2. **口径只有一把尺子**：通过率高低的分子分母在「全集」与「只比交集」两条路径上
+ *    必须同源。此前全集走样本级（报告的 `passRate`）、交集走用例级，于是同一个
+ *    `--repeat 3` 在 `--only` 下白跑 —— 数字看起来一样，含义已经换了。
+ * 3. **不否决也要说出来**：样本级下滑但没过半判定的用例进 `sampleRegressions`，
+ *    它们不会被平均掉，只是不改变结论。
  */
-export interface GateOptions {
-  /** 通过率不变时，允许的 token 增幅（0.1 = 10%） */
-  readonly maxTokenGrowth?: number;
-  /** 通过率不变时，允许的成本增幅（缺省与 token 同值） */
-  readonly maxCostGrowth?: number;
-  /**
-   * 允许用例集不同（只比交集，不否决）。
-   *
-   * 缺省 false：默认拒绝 —— 拿过期的基线比出来的「变好/变差」没有依据。
-   * CI 里比对两份历史报告时若确实改过评测集，显式开这个口子，等于声明
-   * 「我知道分子分母变了，只看交集」。
-   */
-  readonly allowCaseSetChange?: boolean;
-  /**
-   * 已知会抖的用例名（来自 `history.flakyCases`）。缺席 = 不带历史，行为与以前一致。
-   *
-   * 只影响「原本通过的用例变失败」这一条：若变失败的全是这类用例，降级为
-   * `case_regression_flaky`（不否决）；只要有一条是稳的，照旧否决。
-   */
-  readonly flaky?: ReadonlySet<string> | undefined;
-}
-
-export interface GateResult {
-  readonly ok: boolean;
-  readonly code:
-    | 'pass'
-    | 'case_set_changed'
-    | 'case_regression'
-    /**
-     * 变失败的用例**全部**是历史上忽过忽挂的（见 `GateOptions.flaky`）。
-     *
-     * `ok: true` 但仍然是独立一个 code：它的意思是「看见了一次失败，但不该据此
-     * 判断退步」。与 `pass` 的区别是下一步 —— 该做的是让这些用例稳定下来。
-     */
-    | 'case_regression_flaky'
-    | 'pass_rate_dropped'
-    /**
-     * 通过率降了，但在重复采样下**没到显著**（单侧 z 检验未过临界值）。
-     *
-     * 单独一个 code 而不是并进 `pass`：`pass` 的意思是「没看出问题」，这个的意思是
-     * 「看出了一个下降，但当前的采样量不足以支持结论」。两者的下一步不同 ——
-     * 后者该做的是加大 `--repeat`，而不是再改一版提示词。
-     */
-    | 'pass_rate_dropped_not_significant'
-    | 'cost_regression'
-    | 'token_regression'
-    | 'not_comparable';
-  readonly reason: string;
-  /** 由过变挂的用例名 */
-  readonly regressedCases: readonly string[];
-  /** 由挂变过的用例名（提案的真实价值在此） */
-  readonly fixedCases: readonly string[];
-  readonly passRateDelta: number;
-  readonly tokenDelta: number;
-  /**
-   * 成本增幅；`undefined` = 两边至少一边没有成本读数（未定价模型 / 脚本客户端）。
-   *
-   * 读法很重要：`undefined` 不是「没涨」，是「不知道」。这时才退回 token 判据 ——
-   * token 只是成本的代理，而对同一模型同一个提示词，两者的方向总是一致的，
-   * 所以「退回去」不会得出相反结论，只是精度差一些。
-   */
-  readonly costDelta: number | undefined;
-  /** 用来判「没变好还更贵」的究竟是哪一个 —— 结论可复核的前提 */
-  readonly costBasis: 'cost' | 'tokens';
-  /**
-   * 基线/候选的资产指纹相同 —— 说明这次比对**没有改动任何资产**，结论只反映
-   * 模型采样的随机性。调用方见到 true 应该重跑而不是下结论。
-   */
-  readonly sameAssets: boolean;
-  /**
-   * 两边跑的是同一份用例集（名字、任务、断言、分组全同）。
-   *
-   * 判据优先用 `caseFingerprint`（能抓到「名字没变、断言改了」），两边都没这个字段
-   * 的老报告退化成「名字集合相同」。**退化的判据会漏掉断言改动**，所以 `undefined`
-   * 表示「无法确认」，它与 `true` 不是一回事。
-   */
-  readonly sameCaseSet: boolean | undefined;
-  /** 只在基线里有的用例名（基线过期，或候选用了 `--only`） */
-  readonly onlyInBaseline: readonly string[];
-  /** 只在候选里有的用例名（新加的用例；它进不了交集的通过率） */
-  readonly onlyInCandidate: readonly string[];
-  /**
-   * 两边模型相同。`undefined` = 至少一边没记（老报告）。
-   *
-   * 判据是**集合**而不是单值：配了 fallback 链之后，一次 run 内部就可能换模型。
-   * 单值判据在那种情况下会得出「两边都是 A ⇒ 可比」的假结论，而实际候选降级过、
-   * 基线没降级 —— 通过率差异被读成 agent 的进退步。
-   *
-   * 不据此否决：跨模型对比是合法实验（「换个便宜模型还过不过」）。但**成本/通过率
-   * 的增减必须带着它读** —— 换模型后 token 与单价的基准都变了。
-   */
-  readonly sameModel: boolean | undefined;
-  /**
-   * 模型事实的附注（集合不同 / 发生过降级），已并入 `reason`；没有可说的就是
-   * `undefined`。单独留一个字段是为了让调用方不必去解析 `reason` 的字符串。
-   *
-   * 可选**只为兼容手写的 `GateResult` 夹具**（测试里那几份）。真实结论一律由
-   * `gate()` 产出，它总会显式写这个键 —— 缺席意味着「不是 gate 算的」。
-   */
-  readonly modelNote?: string | undefined;
-  /** 两边 agent 相同（`name@version`）。不同则比的根本不是同一个 agent */
-  readonly sameAgent: boolean;
-  /**
-   * 变失败的用例落在哪些业务域（`tags` 计数），如「物流(2)、售后(1)」。没有标签 /
-   * 没有回归时缺席。
-   *
-   * 只进 `reason`，**不参与判定**：分片级否决在小样本上会疯狂假阳性（一个域常常
-   * 只有 3~5 条用例，掉 1 条就是 -20pt）。这里要解决的是**归因**——同样一句
-   * 「3 条用例变失败」，「3 条都在物流」和「散在三个域」是两种不同的病，
-   * 而后者往往说明是模型的通用能力变了，不是某个业务域的知识有问题。
-   */
-  readonly tagImpact?: string | undefined;
-}
+export type { GateOptions, GateResult } from './gate-types.js';
 
 export function gate(
   baseline: EvalReport,
@@ -158,10 +30,23 @@ export function gate(
   const verdict = gateCore(baseline, candidate, opts);
   // 附注必须挂在**每一条**结论上（通过和否决都算）：它们是「这份结论能不能当结论」
   // 的前提，而不是只在出问题时才提一句的备注。包在唯一出口上，才不会新增分支时漏掉
-  const notes = [verdict.tagImpact, verdict.modelNote].filter((s): s is string => s !== undefined);
+  const notes = [
+    verdict.tagImpact,
+    verdict.modelNote,
+    sampleNoteOf(verdict.sampleRegressions ?? []),
+  ].filter((s): s is string => s !== undefined);
   return notes.length === 0
     ? verdict
     : { ...verdict, reason: `${verdict.reason}；${notes.join('；')}` };
+}
+
+/** 样本级下滑的附注 —— 措辞必须说清「这不是否决」，否则会被读成第二个诊断结论 */
+function sampleNoteOf(dropped: readonly string[]): string | undefined {
+  if (dropped.length === 0) return undefined;
+  return (
+    `另有 ${dropped.length} 条用例样本级下滑但未过半（${dropped.join(', ')}）—— ` +
+    '不算退步，但这是下一轮先看的地方'
+  );
 }
 
 function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions = {}): GateResult {
@@ -195,13 +80,15 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
   const shared = namesEqual ? null : [...base.keys()].filter((n) => cand.has(n)).sort();
   const compared = shared ?? [...base.keys()].sort();
 
+  // 口径：两边都有逐条采样数时一律样本级（与报告的 `passRate` 同源），否则退回用例级。
+  // 布尔翻了的用例已由 `regressedCases` / `fixedCases` 记着，不重复算「下滑」
+  const sv = sampleView(baseline, candidate, compared, [...regressedCases, ...fixedCases]);
   const passRateDelta =
-    shared === null
-      ? candidate.passRate - baseline.passRate
-      : shared.length === 0
-        ? 0
-        : shared.filter((n) => cand.get(n)?.passed === true).length / shared.length -
-          shared.filter((n) => base.get(n)?.passed === true).length / shared.length;
+    sv !== undefined
+      ? sv.delta
+      : shared === null
+        ? candidate.passRate - baseline.passRate
+        : caseRateDelta(base, cand, compared);
 
   // token/成本也要在**同一批用例**上比：集合变了还比总和，等于拿「多了几条用例的开销」
   // 当成「这条用例变贵了」。成本还要求两边每个被比对的用例都有读数。
@@ -243,6 +130,7 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     onlyInCandidate,
     sameModel,
     modelNote,
+    sampleRegressions: sv?.dropped ?? [],
     tagImpact,
     sameAgent: baseline.agent === candidate.agent,
   } as const;
@@ -254,12 +142,22 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     onlyInBaseline.length === 0 && onlyInCandidate.length === 0
       ? '用例名相同，但任务或断言被改过'
       : setDiff;
-  // 结论里的分子分母要跟着「实际比了哪些用例」走，否则读起来像整份评测集都过了
+  // 结论里的分子分母要跟着「实际比了哪些用例」走，否则读起来像整份评测集都过了。
+  // 样本级视图可用时用采样次数：那是报告 `passRate` 的那个口径，两边必须一致
   const baseRate =
-    shared === null ? `${baseline.passed}/${baseline.total}` : sharedPassed(base, compared);
+    sv !== undefined
+      ? `${sv.base.passed}/${sv.base.total}`
+      : shared === null
+        ? `${baseline.passed}/${baseline.total}`
+        : sharedPassed(base, compared);
   const candRate =
-    shared === null ? `${candidate.passed}/${candidate.total}` : sharedPassed(cand, compared);
+    sv !== undefined
+      ? `${sv.cand.passed}/${sv.cand.total}`
+      : shared === null
+        ? `${candidate.passed}/${candidate.total}`
+        : sharedPassed(cand, compared);
   const scopeNote = shared === null ? '' : '，只算同名用例';
+  const rateUnit = sv !== undefined ? '（按采样次数）' : '';
   const baseCost = compared.reduce((sum, n) => sum + (base.get(n)?.costUsd ?? 0), 0);
   const candCost = compared.reduce((sum, n) => sum + (cand.get(n)?.costUsd ?? 0), 0);
 
@@ -291,14 +189,21 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
       // 这是整条门里唯一「看见了退步却放行」的分支，所以理由必须写成可以被复核的
       // 一句话，而不是「噪声」两个字：给出两边的次数、采样数、z 值。读的人要能立刻
       // 判断「是我该加 --repeat，还是这条真的没退步」。
+      //
+      // 采样量低于判显著的下限时**不给 z 值**：那个数在 n=2 时算得出来，但它撑不起
+      // 「不显著」这个结论（见 `MIN_SIGNIFICANCE_SAMPLES`）—— 写出来会被人当成判据。
+      const why = sig.underpowered
+        ? `各采样 ${sig.samples} 次，低于判显著的下限 ${sig.minSamples} —— 这次下降既不能` +
+          '判退步、也证明不了没问题，按点估计放行并记录'
+        : `但统计上不足以判为退步（单侧 z=${sig.z.toFixed(2)}，未过 -1.645）—— ` +
+          '按通过处理，下降已记录';
       return {
         ...common,
         ok: true,
         code: 'pass_rate_dropped_not_significant',
         reason:
           `通过率下降 ${(Math.abs(passRateDelta) * 100).toFixed(1)}pt（${sig.baseRate} → ${sig.candRate}，` +
-          `各采样 ${sig.samples} 次），但统计上不足以判为退步（单侧 z=${sig.z.toFixed(2)}，` +
-          `未过 -1.645）—— 按通过处理，下降已记录。想让它成为判据就把 --repeat 加大`,
+          `${why}。想让它成为判据就把 --repeat 加大到 ${Math.max(sig.minSamples, sig.samples + 1)}+`,
       };
     }
     return {
@@ -306,7 +211,7 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
       ok: false,
       code: 'pass_rate_dropped',
       // `Math.abs`：`passRateDelta` 本身带负号，与「下降」连写会输出「下降 -33.3pt」
-      reason: `通过率下降 ${(Math.abs(passRateDelta) * 100).toFixed(1)}pt（${baseRate} → ${candRate}${scopeNote}）`,
+      reason: `通过率下降 ${(Math.abs(passRateDelta) * 100).toFixed(1)}pt（${baseRate} → ${candRate}${scopeNote}${rateUnit}）`,
     };
   }
   if (passRateDelta === 0) {
@@ -349,6 +254,18 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     code: 'pass',
     reason: parts.length > 0 ? parts.join('，') : '无变化',
   };
+}
+
+/** 用例级通过率差 —— 只在拿不到采样数（老报告 / 单次采样）时用 */
+function caseRateDelta(
+  base: ReadonlyMap<string, { readonly passed: boolean }>,
+  cand: ReadonlyMap<string, { readonly passed: boolean }>,
+  names: readonly string[],
+): number {
+  if (names.length === 0) return 0;
+  const b = names.filter((n) => base.get(n)?.passed === true).length;
+  const c = names.filter((n) => cand.get(n)?.passed === true).length;
+  return c / names.length - b / names.length;
 }
 
 /** 增幅；基线为 0 时只能区分「还是 0」与「不是 0」 */
