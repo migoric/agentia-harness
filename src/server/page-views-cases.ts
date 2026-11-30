@@ -86,9 +86,13 @@ export const BOARD_VIEWS_CASES = `
         ex.appendChild(document.createTextNode(c.excerpt));
         box.appendChild(ex);
       }
+      /* 原始读数（effects / memoryKeys / judge）都在这一个对象上。必须**先取**再用：
+         这里是 var，声明会提到块首，用到未赋值的就是 undefined 上的属性读取 ——
+         整块详情会因此渲染不出来，而不是只少一段 */
+      var raw = rawByName[c.name] || {};
       /* 外部状态：这条用例断言「世界应该变成什么样」，而模型自己说了什么不算数。
          通过的也显示 —— 一条 effects 断言如果从来没被看过，它就是一条谁也不敢信的断言 */
-      var fx = (rawByName[c.name] || {}).effects;
+      var fx = raw.effects;
       if (fx && fx.length) {
         var fxBox = el('div', 'taskbox');
         fxBox.appendChild(el('div', 'cap', '外部状态（工具桩世界）'));
@@ -116,7 +120,6 @@ export const BOARD_VIEWS_CASES = `
         box.appendChild(jb);
       }
       var facts = [];
-      var raw = rawByName[c.name] || {};
       if (raw.memoryKeys && raw.memoryKeys.length) facts.push('记忆 ' + raw.memoryKeys.join(', '));
       /* 判官：给的是「几条满足 + 有没有参与判定」。不写分数比例是因为清单可能只有
          3 条，67% 与 2/3 相比后者更能让人判断「它到底嫌哪一条」—— 而不合格项就在下面 */
