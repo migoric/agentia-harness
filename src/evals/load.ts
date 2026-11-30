@@ -13,6 +13,7 @@ import {
   positive,
   routeOf,
   splitTurns,
+  stopReasonsOf,
   tagsOf,
 } from './load-fields.js';
 import { readMemorySeed } from './memory-seed.js';
@@ -36,6 +37,7 @@ const CASE_KEYS: readonly string[] = [
   'expect_skills',
   'expect_matches',
   'expect_ok',
+  'expect_stop',
   'expect_max_tokens',
   'expect_max_iterations',
   'expect_max_duration_ms',
@@ -163,6 +165,7 @@ function parseCase(path: string): EvalCase {
   const skills = list(fm, 'expect_skills');
   const matches = scalar(fm, 'expect_matches', path);
   const ok = scalar(fm, 'expect_ok', path);
+  const stop = stopReasonsOf(list(fm, 'expect_stop'), path);
   const route = routeOf(scalar(fm, 'route', path), path);
   const maxTokens = scalar(fm, 'expect_max_tokens', path);
   const maxIterations = scalar(fm, 'expect_max_iterations', path);
@@ -180,6 +183,16 @@ function parseCase(path: string): EvalCase {
 
   if (ok !== undefined && ok !== 'true' && ok !== 'false') {
     throw new HarnessError('eval.invalid', `${path}: expect_ok 只能是 true/false`);
+  }
+  // 两个都写只会有两种解释（stop 覆盖 ok？还是两者取交？），而两种解释都能写出
+  // 「我以为是 A，跑出来是 B」的用例。`expect_stop` 已经能表达成功（写 end_turn）
+  // 与失败（写 error / max_tokens），没有留 ok 的必要。
+  if (ok !== undefined && stop.length > 0) {
+    throw new HarnessError(
+      'eval.invalid',
+      `${path}: expect_ok 与 expect_stop 不能同时写 —— expect_stop 已覆盖成功与失败` +
+        '（期望成功就写 end_turn），再写一个 ok 只会有两种解释',
+    );
   }
   const maxTokensNum = positive(maxTokens, `${path}: expect_max_tokens`);
   const maxIterationsNum = positive(maxIterations, `${path}: expect_max_iterations`);
@@ -216,6 +229,7 @@ function parseCase(path: string): EvalCase {
     ...(skills.length > 0 ? { skills } : {}),
     ...(matches !== undefined ? { matches } : {}),
     ...(ok !== undefined ? { ok: ok === 'true' } : {}),
+    ...(stop.length > 0 ? { stop } : {}),
     ...(maxTokensNum !== undefined ? { maxTokens: maxTokensNum } : {}),
     ...(maxIterationsNum !== undefined ? { maxIterations: maxIterationsNum } : {}),
     ...(maxDurationNum !== undefined ? { maxDurationMs: maxDurationNum } : {}),

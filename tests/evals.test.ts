@@ -128,6 +128,39 @@ describe('check —— 断言', () => {
     assert.match(check(c, outcome(''))[0] ?? '', /期望非正常收尾/);
   });
 
+  it('expect_stop: suspended —— 挂起是「做对了」而不是失败', () => {
+    // 这条是这次改动的全部理由：HITL 用例的正确结果是挂起，而它天然 ok:false。
+    // 在只有布尔 ok 的时候，这类用例必然失败 ⇒ 没人写 ⇒ 非终态面成了盲区。
+    const c = evalCase({ stop: ['suspended'] });
+    assert.deepEqual(
+      check(c, outcome('请确认是否退款', { ok: false, stopReason: 'suspended' })),
+      [],
+    );
+  });
+
+  it('expect_stop 不符时说什么、且不重复报「期望正常收尾」', () => {
+    const bad = check(evalCase({ stop: ['suspended'] }), outcome('答完了'));
+    assert.equal(bad.length, 1, 'expect_stop 存在时不该再叠一条 ok 判定的失败');
+    assert.match(bad[0] ?? '', /收尾原因不符：期望 suspended，实际 end_turn/);
+  });
+
+  it('expect_stop 收多值时命中任一即通过', () => {
+    const c = evalCase({ stop: ['suspended', 'accepted'] });
+    assert.deepEqual(check(c, outcome('', { ok: false, stopReason: 'accepted' })), []);
+    assert.match(
+      check(c, outcome('', { ok: false, stopReason: 'error' }))[0] ?? '',
+      /期望 suspended \/ accepted，实际 error/,
+    );
+  });
+
+  it('多轮中途挂起时报出从第几轮起中止', () => {
+    const bad = check(
+      evalCase({ stop: ['end_turn'] }),
+      outcome('', { ok: false, stopReason: 'suspended', failedTurn: 2 }),
+    );
+    assert.match(bad[0] ?? '', /第 2 轮起已中止/);
+  });
+
   it('maxTokens 超预算算失败', () => {
     assert.deepEqual(check(evalCase({ maxTokens: 20 }), outcome('x', { tokens: 15 })), []);
     assert.match(
@@ -744,6 +777,32 @@ describe('用例加载 —— 断言字段拼错必须响亮', () => {
     assertEvalError(() => loadEvalCases(join(dir, 'evals')), /不是合法正则/);
   });
 
+  it('expect_stop 拼错 ⇒ 当场拒绝并列出可选值（否则这条用例永远不通过）', () => {
+    const dir = evalProject('expect_contains: 结论\nexpect_stop: suspend');
+    assertEvalError(
+      () => loadEvalCases(join(dir, 'evals')),
+      /"suspend" 不是合法的收尾原因.*suspended/,
+    );
+  });
+
+  it('expect_stop 与 expect_ok 同时写 ⇒ 拒绝（两种解释都能写出坏用例）', () => {
+    const dir = evalProject('expect_stop: [suspended]\nexpect_ok: false');
+    assertEvalError(() => loadEvalCases(join(dir, 'evals')), /不能同时写/);
+  });
+
+  it('expect_stop 单值与多值都读得对', () => {
+    const one = evalProject('expect_stop: suspended');
+    assert.deepEqual(loadEvalCases(join(one, 'evals'))[0]?.expect.stop, ['suspended']);
+    const two = evalProject('expect_stop: [suspended, accepted]');
+    assert.deepEqual(loadEvalCases(join(two, 'evals'))[0]?.expect.stop, ['suspended', 'accepted']);
+  });
+
+  it('expect_tool_counts 读 0 是合法的 —— 「一次都不该调」是最重要的一档', () => {
+    const dir = evalProject('expect_contains: 结论\nexpect_tool_counts: [issue_refund:0]');
+    const cases = loadEvalCases(join(dir, 'evals'));
+    assert.deepEqual(cases[0]?.expect.toolCounts, { issue_refund: 0 });
+  });
+
   it('合法断言照常读入（严格化不误伤）', () => {
     const dir = evalProject(
       'expect_contains: 结论\nexpect_tools: [a, b]\nexpect_matches: 结论.*\nexpect_ok: true\nexpect_max_tokens: 200',
@@ -841,6 +900,12 @@ describe('新断言 —— 结果与过程两侧都要咬得住', () => {
     assert.match(bad[0] ?? '', /"search" 调用 2 次，期望恰好 1 次/);
   });
 
+  it('期望 0 次而实际调了 ⇒ 失败（越权动作就靠这一档拦住）', () => {
+    const bad = check(evalCase({ toolCounts: { edit: 0 } }), tracedOutcome());
+    assert.equal(bad.length, 1);
+    assert.match(bad[0] ?? '', /"edit" 调用 1 次，期望恰好 0 次/);
+  });
+
   it('toolArgs 从真实入参文本里找子串', () => {
     assert.deepEqual(
       check(evalCase({ toolArgs: [{ tool: 'search', substring: 'foo.c' }] }), tracedOutcome()),
@@ -896,8 +961,8 @@ describe('新断言的加载期校验', () => {
   }
 
   const cases: readonly [string, RegExp][] = [
-    ['expect_tool_counts: [read:0]', /正整数/],
-    ['expect_tool_counts: [read:x]', /正整数/],
+    ['expect_tool_counts: [read:x]', /非负整数/],
+    ['expect_tool_counts: [read:-1]', /非负整数/],
     ['expect_tool_counts: [read:1, read:2]', /重复声明/],
     ['expect_tool_counts: [read]', /格式不对/],
     ['expect_tool_args: [read:]', /格式不对/],

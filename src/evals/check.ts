@@ -27,17 +27,34 @@ export function check(
     c.expect.tools !== undefined ||
     c.expect.toolCounts !== undefined ||
     (c.expect.toolArgs?.length ?? 0) > 0;
-  const invocations = needsTools ? toolInvocations(out.trace) : [];
-  const wantOk = c.expect.ok ?? true;
-  if (wantOk && !out.ok) {
-    f.push(
-      out.failedTurn === undefined
-        ? `期望正常收尾，实际 stopReason=${out.stopReason}`
-        : `第 ${out.failedTurn} 轮非正常收尾（stopReason=${out.stopReason}），后续轮次已中止`,
-    );
-  }
-  if (!wantOk && out.ok) {
-    f.push('期望非正常收尾，实际正常收尾');
+  // 远程交回明细时以它为准。**不能反推**：远程的 trace 是合成的（只有 traceId 与
+  // usage，没有 span、没有事件），在它上面扫工具事件恒定得到 0 条 —— 那是「这一侧
+  // 读不到」，不是「一次都没调」。把前者写成后者，会让「答案对但过程脏」全成满分。
+  const reported = out.invocations;
+  const remoteBlind = needsTools && reported === undefined && out.behavior !== undefined;
+  const invocations = reported ?? (needsTools ? toolInvocations(out.trace) : []);
+  if (c.expect.stop !== undefined) {
+    // 写了 `expect_stop` 就按词表判，`ok` 不参与（加载期已保证两者不同时出现）。
+    // 这是「挂起能不能测」的关键：HITL 用例期望 `suspended`，而它天然 `ok: false`，
+    // 走下面那条布尔判定的话这一条会先被判死 —— 于是没人写这类用例，
+    // 整个非终态面就成了评测盲区。
+    if (!c.expect.stop.includes(out.stopReason)) {
+      const turnHint =
+        out.failedTurn === undefined ? '' : `（第 ${out.failedTurn} 轮起已中止，后续轮次未跑）`;
+      f.push(`收尾原因不符：期望 ${c.expect.stop.join(' / ')}，实际 ${out.stopReason}${turnHint}`);
+    }
+  } else {
+    const wantOk = c.expect.ok ?? true;
+    if (wantOk && !out.ok) {
+      f.push(
+        out.failedTurn === undefined
+          ? `期望正常收尾，实际 stopReason=${out.stopReason}`
+          : `第 ${out.failedTurn} 轮非正常收尾（stopReason=${out.stopReason}），后续轮次已中止`,
+      );
+    }
+    if (!wantOk && out.ok) {
+      f.push('期望非正常收尾，实际正常收尾');
+    }
   }
   for (const s of c.expect.contains ?? []) {
     if (!out.text.includes(s)) f.push(`正文缺少 "${s}"`);
@@ -50,7 +67,14 @@ export function check(
     const re = new RegExp(c.expect.matches);
     if (!re.test(out.text)) f.push(`正文不匹配 /${c.expect.matches}/`);
   }
-  if (c.expect.tools !== undefined && c.expect.tools.length > 0) {
+  if (remoteBlind) {
+    // 与 `effects` 的「验不了」同一类：读数整个缺席时说清是服务端没报，而不是
+    // 编一个「实际（无调用）」—— 那句会让人去查 agent，而该查的是服务端版本。
+    f.push(
+      '工具读数无法验证：远端没报 toolInvocations（服务端需 ≥ 0.2.2）' +
+        '—— 远程的 trace 是合成的，本地扫不出调用',
+    );
+  } else if (c.expect.tools !== undefined && c.expect.tools.length > 0) {
     const seq = invocations.map((i) => i.tool);
     if (!isSubsequence(c.expect.tools, seq)) {
       f.push(
@@ -58,17 +82,19 @@ export function check(
       );
     }
   }
-  if (c.expect.toolCounts !== undefined) {
+  if (!remoteBlind && c.expect.toolCounts !== undefined) {
     const actual = countTools(invocations);
     for (const [tool, want] of Object.entries(c.expect.toolCounts)) {
       const got = actual.get(tool) ?? 0;
       if (got !== want) f.push(`工具 "${tool}" 调用 ${got} 次，期望恰好 ${want} 次`);
     }
   }
-  for (const a of c.expect.toolArgs ?? []) {
-    const hit = invocations.some((i) => i.tool === a.tool && i.input.includes(a.substring));
-    if (!hit) {
-      f.push(`工具 "${a.tool}" 的入参里没有 "${a.substring}"`);
+  if (!remoteBlind) {
+    for (const a of c.expect.toolArgs ?? []) {
+      const hit = invocations.some((i) => i.tool === a.tool && i.input.includes(a.substring));
+      if (!hit) {
+        f.push(`工具 "${a.tool}" 的入参里没有 "${a.substring}"`);
+      }
     }
   }
   for (const s of c.expect.skills ?? []) {

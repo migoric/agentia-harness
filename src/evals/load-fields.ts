@@ -11,6 +11,7 @@
 
 import { HarnessError } from '../errors.js';
 import { readAssignment } from '../util/kv.js';
+import { isStopReason, STOP_REASONS, type StopReason } from './stop-reason.js';
 import type { Assignment, ToolArgExpect } from './types.js';
 
 /**
@@ -115,10 +116,15 @@ export function parseCounts(raw: readonly string[], path: string): Record<string
     const colon = item.indexOf(':');
     const tool = (colon < 0 ? item : item.slice(0, colon)).trim();
     const count = colon < 0 ? '' : item.slice(colon + 1).trim();
-    if (tool === '' || !/^\d+$/.test(count) || Number(count) <= 0) {
+    // `0` 是合法的：**「一次都没调」是最重要的一类断言** —— 越权退款、不该读的表、
+    // 不该发的邮件全靠它。此前这里要求「正整数」，于是「不该调」根本写不出来，
+    // 只能靠人眼看输出。判据缺一档，比判错更危险（判错会响，缺档不会）。
+    // 非数字仍然拒绝：`issue_refund: none` 会被静默当成「不管」，那不是严格。
+    if (tool === '' || !/^\d+$/.test(count)) {
       throw new HarnessError(
         'eval.invalid',
-        `${path}: expect_tool_counts 的 "${item}" 格式不对，应为 "工具名:正整数"`,
+        `${path}: expect_tool_counts 的 "${item}" 格式不对，应为 "工具名:非负整数"` +
+          '（写 0 表示「一次都不该调」，这是合法且常用的一档）',
       );
     }
     if (out[tool] !== undefined) {
@@ -276,6 +282,32 @@ export function tagsOf(raw: readonly string[], path: string): string[] {
       );
     }
     out.push(tag);
+  }
+  return out;
+}
+
+/**
+ * `expect_stop` —— 期望这一轮怎么结束（`end_turn` / `suspended` / `error` …）。
+ *
+ * 为什么必须在加载期对齐词表：错拼（`suspend`、`end-turn`、`End_Turn`）如果被静默
+ * 接受，这条用例**永远不通过**，而失败信息会写成「期望 suspend，实际 suspended」——
+ * 错拼和真失败在同一行里长得几乎一样，是最难查的一类字段错误。这里当场炸，
+ * 并把可选值一并印出来。
+ *
+ * 去重而不报错（与 `tagsOf` 相反）：`expect_stop` 是集合，写两遍同一个值只是啰嗦，
+ * 不影响判定；标签重复则会让分片统计把同一个域数两遍。
+ */
+export function stopReasonsOf(raw: readonly string[], path: string): StopReason[] {
+  const out: StopReason[] = [];
+  for (const item of raw) {
+    const value = item.trim();
+    if (!isStopReason(value)) {
+      throw new HarnessError(
+        'eval.invalid',
+        `${path}: expect_stop 里的 "${value}" 不是合法的收尾原因。可选：${STOP_REASONS.join(' / ')}`,
+      );
+    }
+    if (!out.includes(value)) out.push(value);
   }
   return out;
 }

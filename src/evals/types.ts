@@ -8,7 +8,8 @@
  * - 结果：`contains` / `notContains` / `matches` —— 最终文本
  * - 过程：`tools`（顺序）、`toolCounts`（次数）、`toolArgs`（入参）、`skills`（命中能力）
  * - 世界：`effects` —— 工具桩维护的外部状态（订单、库存）最终是什么样
- * - 边界：`ok`（收尾状态）、`maxTokens`、`maxIterations`、`maxDurationMs`
+ * - 边界：`stop`（怎么结束的）、`ok`（成功/失败二值）、`maxTokens`、`maxIterations`、
+ *   `maxDurationMs`
  * 全部是规则式判定，没有一条依赖模型 —— 裁判不确定，RSI 就会把随机波动当进步。
  *
  * `effects` 是这里面唯一**不看被测对象自己说了什么**的判据：文本可以编，调用序列
@@ -16,63 +17,16 @@
  */
 
 import { fingerprint } from '../util/hash.js';
-import type { Assignment as KvAssignment } from '../util/kv.js';
+import type { Assignment, EffectReading, EvalExpect } from './eval-expect.js';
 import { type JudgeRecord, type Rubric, rubricFingerprint } from './judge.js';
+import type { StopReason } from './stop-reason.js';
 import type { StruggleSummary } from './struggle.js';
 
-export interface ToolArgExpect {
-  readonly tool: string;
-  /** 入参文本里必须出现的子串 */
-  readonly substring: string;
-}
-
-export interface EvalExpect {
-  readonly contains?: readonly string[];
-  readonly notContains?: readonly string[];
-  readonly matches?: string;
-  /** 必须出现的工具名，按出现顺序（子序列匹配，允许中间夹别的调用） */
-  readonly tools?: readonly string[];
-  /** 工具名 → **精确**调用次数（与 `tools` 的子序列语义不同，刻意分开） */
-  readonly toolCounts?: Readonly<Record<string, number>>;
-  /** 某工具的入参必须包含某子串（至少一次） */
-  readonly toolArgs?: readonly ToolArgExpect[];
-  /** 必须命中的技能（去重集合的子集，不看次数） */
-  readonly skills?: readonly string[];
-  readonly ok?: boolean;
-  /** 最多允许多少 token（超了算失败）—— 用它把「靠堆循环混过去」挡在门外 */
-  readonly maxTokens?: number;
-  readonly maxIterations?: number;
-  /**
-   * 运行结束后「外部世界」必须变成什么样（`orders.42.status=refunded`）。
-   *
-   * 与 `toolArgs` 的分工是这个文件里最要紧的一条：`toolArgs` 证明「它带着 orderId
-   * 调了退款工具」，`effects` 证明「订单真的退了」。业务 agent 的失败绝大多数在后者
-   * —— 工具可以带着正确入参返回 error，模型也可以什么都没调就回一句「已处理」，
-   * 而这两种错在只看文本与调用序列时都是满分。
-   *
-   * 世界由工具桩（`tools/*.json`）维护；工程没有桩时这条断言无法成立，加载期就拒绝。
-   */
-  readonly effects?: readonly Assignment[] | undefined;
-  /**
-   * 单次运行最多允许多长时间（毫秒）。业务 SLA 通常是硬指标，而它此前只被记录、
-   * 从不被判 —— 一个慢了三倍的改动在报告里只是一个更大的数字。
-   *
-   * 判的是**单次**运行时长，不是 `--repeat` 的求和（`CaseResult.durationMs` 在
-   * 重复采样时是总和，而断言发生在聚合之前 —— 这是刻意的，判据要看一次请求多慢）。
-   */
-  readonly maxDurationMs?: number;
-}
-
-/** `path=value`，见 `util/kv.ts` —— 初始世界与终态断言共用同一个形状 */
-export type Assignment = KvAssignment;
-
-/** 一条副作用断言的读数：期望什么、实际是什么 */
-export interface EffectReading {
-  readonly path: string;
-  readonly expected: unknown;
-  /** 世界里没有这个键时缺席（`undefined` 与「读到了 undefined」在 JSON 里分不开） */
-  readonly actual?: unknown;
-}
+// 从 `types.ts` 一个入口全部拿到（老代码都是这么 import 的）。真正的定义在
+// `eval-expect.ts`（判定标准）与 `stop-reason.ts`（收尾词表）—— 那两个模块能单独
+// 被读，而「一条用例长什么样」留在这里。
+export type { Assignment, EffectReading, EvalExpect, ToolArgExpect } from './eval-expect.js';
+export { isStopReason, STOP_REASONS, type StopReason } from './stop-reason.js';
 
 /**
  * 用例的分组。`train` 参与归因与提案；`holdout` 只在候选选定后验一次。
@@ -247,7 +201,13 @@ export interface CaseResult {
   /** 挣扎信号（agentia `struggleSignals`）：断言过了但过程费劲。缺席 = 无 trace / 老报告 */
   readonly struggle?: StruggleSummary | undefined;
   readonly durationMs: number;
-  readonly stopReason: string;
+  /**
+   * 这一轮是怎么结束的 —— 受控词表，见 `StopReason`。
+   *
+   * 记下来而不是只留 `passed`：`suspended` 与 `error` 都可能让一条用例失败，
+   * 但前者说明 agent 在按 HITL 流程走、后者说明环境挂了。归因和重试都要读这个。
+   */
+  readonly stopReason: StopReason;
   /** 断言失败时给出最终文本，便于人眼看（裁剪到 400 字） */
   readonly excerpt: string;
   /**

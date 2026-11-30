@@ -204,7 +204,7 @@ describe('evidence —— 多轮口径必须标注', () => {
           costUsd: 0.01,
           iterations: 2,
           durationMs: 1,
-          stopReason: 'end_turn',
+          stopReason: 'end_turn' as const,
           excerpt: '半截',
           traceId: 't-multi',
           turns: 3,

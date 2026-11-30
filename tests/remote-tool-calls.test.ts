@@ -54,11 +54,11 @@ function a2a(metadata: Record<string, unknown>, text = '已处理'): unknown {
 
 const ONE_CASE = '---\nname: refund\nexpect_contains: 已\n---\n把订单 42 退掉\n';
 
-async function runOne(metadata: Record<string, unknown>) {
+async function runOne(metadata: Record<string, unknown>, caseMd: string = ONE_CASE) {
   const root = project({
     '.env': 'ANTHROPIC_API_KEY=sk-fake\n',
     'agents/main.md': '---\ndescription: 主 agent\n---\n你是执行者。\n',
-    'evals/one.md': ONE_CASE,
+    'evals/one.md': caseMd,
   });
   const config = loadConfig(root);
   const assets = discoverAssets({
@@ -117,5 +117,84 @@ describe('readingsOf 取哪一份', () => {
 
   it('两边都没有 ⇒ undefined', () => {
     assert.equal(readingsOf({}, undefined).toolCallCount, undefined);
+  });
+});
+
+/**
+ * 远程模式的**工具明细**（名字 + 入参）。
+ *
+ * 与上面那组「次数」不是一回事：次数答得了「动没动手」，答不了「该改哪个工具、
+ * 参数对不对」。而后者才是 `expect_tools` / `expect_tool_args` 要判的东西 ——
+ * 在远程模式下它们此前一律判「（无调用）」，因为合成 trace 上没有事件可扫。
+ *
+ * 三态比次数更严格一格：加了 `expect_tools` 却**没收到明细**时，失败原因是
+ * 「验不了」而不是「没调」—— 前者让人去升服务端，后者让人去查 agent。
+ */
+describe('远程工具明细（名字 + 入参）', () => {
+  const withTools =
+    '---\nname: refund\nexpect_tools: [issue_refund]\nexpect_tool_args: [issue_refund:INV-1001]\n---\n把 INV-1001 退掉\n';
+
+  it('服务报了明细 ⇒ 序列与入参都判得动', async () => {
+    const c = await runOne(
+      {
+        toolInvocations: [
+          { tool: 'lookup_invoice', input: '{"invoiceId":"INV-1001"}' },
+          { tool: 'issue_refund', input: '{"invoiceId":"INV-1001","amount":12800}' },
+        ],
+      },
+      withTools,
+    );
+    assert.deepEqual(c?.failures, []);
+    assert.equal(c?.passed, true);
+  });
+
+  it('入参不符 ⇒ 失败，且说的是缺什么（不是「无调用」）', async () => {
+    const c = await runOne(
+      { toolInvocations: [{ tool: 'issue_refund', input: '{"invoiceId":"INV-9999"}' }] },
+      withTools,
+    );
+    assert.equal(c?.passed, false);
+    assert.match(c?.failures.join(' '), /入参里没有 "INV-1001"/);
+  });
+
+  it('服务没报明细 ⇒ 说「验不了」，不说「没调」', async () => {
+    const c = await runOne({}, withTools);
+    assert.equal(c?.passed, false);
+    assert.match(c?.failures.join(' '), /无法验证：远端没报 toolInvocations/);
+    assert.doesNotMatch(c?.failures.join(' '), /无调用/);
+  });
+
+  it('报了空数组 ⇒ 那是真值「一次都没调」，与「没报」分开', async () => {
+    const c = await runOne({ toolInvocations: [] }, withTools);
+    assert.equal(c?.passed, false);
+    assert.match(c?.failures.join(' '), /实际 （无调用）/);
+  });
+
+  it('明细按服务端给的顺序保留（子序列断言靠它）', async () => {
+    const c = await runOne(
+      {
+        toolInvocations: [
+          { tool: 'a', input: '' },
+          { tool: 'b', input: '' },
+          { tool: 'c', input: '' },
+        ],
+      },
+      '---\nname: seq\nexpect_tools: [a, c]\n---\n做点什么\n',
+    );
+    assert.deepEqual(c?.failures, []);
+  });
+});
+
+describe('readingsOf 认 toolInvocations', () => {
+  it('有 task 时以 task 的明细为准', () => {
+    const md: A2AMetadata = { toolInvocations: [{ tool: 'router', input: '' }] };
+    const supplied: A2AMetadata = { toolInvocations: [{ tool: 'tool_a', input: '{}' }] };
+    assert.deepEqual(readingsOf(md, supplied).invocations, [
+      { tool: 'tool_a', input: '{}', at: 0 },
+    ]);
+  });
+
+  it('两边都没有 ⇒ undefined（不是空数组）', () => {
+    assert.equal(readingsOf({}, undefined).invocations, undefined);
   });
 });

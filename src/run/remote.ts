@@ -1,5 +1,6 @@
 import type { Trace } from '@migor/agentia';
 import { HarnessError } from '../errors.js';
+import type { StopReason } from '../evals/stop-reason.js';
 import type { CaseRunner } from './case-runner.js';
 import { costOf } from './cost.js';
 import { A2AClient, isPending, messageIdOf } from './remote-a2a.js';
@@ -98,7 +99,7 @@ function okOf(state: string | undefined, dispatchStatus: string | undefined): bo
   return true;
 }
 
-function stopReasonOf(state: string | undefined, dispatchStatus: string | undefined): string {
+function stopReasonOf(state: string | undefined, dispatchStatus: string | undefined): StopReason {
   if (dispatchStatus !== undefined) {
     switch (dispatchStatus) {
       case 'done':
@@ -385,6 +386,8 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
         // 与 `skills` 的区别：`toolCalls` 数组只覆盖技能 / 子 agent / MCP 工具，
         // 业务 agent 的普通工具只在这个数里。没报就是 `undefined`（不显示），不是 0。
         behavior: { toolCalls: readings.toolCallCount },
+        // 工具明细：合成 trace 上没有事件，不交过来则远程的工具断言只能判「无调用」
+        ...(readings.invocations === undefined ? {} : { invocations: readings.invocations }),
       };
     } finally {
       client.dispose();

@@ -6,6 +6,8 @@
  * 加一个新读数（比如这次的 `toolCalls`）只该动这里。
  */
 
+import type { ToolInvocation } from '../evals/tool-events.js';
+
 export interface A2AMetadata {
   readonly routedTo?: string;
   readonly model?: string;
@@ -66,6 +68,19 @@ export interface A2AMetadata {
    * 数组上有，这个数字上不存在歧义。
    */
   readonly toolCallCount?: number;
+  /**
+   * 工具调用**明细**（名字 + 入参，按真实顺序）。
+   *
+   * 前两个读数一个没名字（能力数组只覆盖 capability span）、一个没参数（次数是个数）。
+   * 而远程断言要问的是「它退的是哪张单、金额对不对」「该拒绝的时候是不是真没发退款单」——
+   * 只有这一份答得了。服务端手里有完整 trace，`tool.input` 事件上就带着这两样。
+   *
+   * 三态：缺席 = 老服务没报（验不了）；`[]` = 跑了但一次没调（这本身是证据）。
+   */
+  readonly toolInvocations?: ReadonlyArray<{
+    readonly tool?: string;
+    readonly input?: string;
+  }>;
 }
 
 export interface A2AResult {
@@ -125,6 +140,8 @@ export interface Readings {
   readonly toolCalls: A2AMetadata['toolCalls'];
   /** 工具调用总次数（含普通工具）。与上面数组是两个口径，见 `A2AMetadata.toolCallCount` */
   readonly toolCallCount: number | undefined;
+  /** 工具调用明细（已转成本地形状）。缺席 = 对方没报，断言会判「验不了」而非「没调」 */
+  readonly invocations: readonly ToolInvocation[] | undefined;
   readonly iterations: number | undefined;
   readonly model: string | undefined;
   /**
@@ -141,6 +158,7 @@ export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): 
       usage: md.usage,
       toolCalls: md.toolCalls,
       toolCallCount: md.toolCallCount,
+      invocations: invocationsOf(md.toolInvocations),
       iterations: md.iterations,
       model: md.model,
       world: md.world,
@@ -151,6 +169,7 @@ export function readingsOf(md: A2AMetadata, supplied: A2AMetadata | undefined): 
     usage: supplied.usage ?? (intent ? undefined : md.usage),
     toolCalls: supplied.toolCalls ?? md.toolCalls,
     toolCallCount: supplied.toolCallCount ?? md.toolCallCount,
+    invocations: invocationsOf(supplied.toolInvocations ?? md.toolInvocations),
     iterations: supplied.iterations ?? md.iterations,
     model: supplied.model ?? md.model,
     // 有 task 时以 task 为准（它才是跑任务的那次 run），没报再退回消息里那份
@@ -163,4 +182,16 @@ export function pollTaskIdOf(r: A2AResult): string | undefined {
   return (
     r.metadata?.taskId ?? r.metadata?.dispatch?.taskId ?? (r.kind === 'task' ? r.id : undefined)
   );
+}
+
+/**
+ * 把服务报的明细转成本地形状。
+ *
+ * 为什么要补一个递增的 `at`：本地 `ToolInvocation` 靠它排序，而远端的时钟与本地
+ * 不同源 —— 报过来的时间戳拿来跟本地时间比只会误导。顺序服务端已经排好了
+ * （`tool.input` 事件的时间序），这里用下标**保序**即可，不冒充时间。
+ */
+function invocationsOf(raw: A2AMetadata['toolInvocations']): readonly ToolInvocation[] | undefined {
+  if (raw === undefined) return undefined;
+  return raw.map((i, index) => ({ tool: i.tool ?? '', input: i.input ?? '', at: index }));
 }

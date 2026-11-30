@@ -9,6 +9,8 @@ import {
 } from '@migor/agentia';
 import type { AgentAsset, AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
+import type { StopReason } from '../evals/stop-reason.js';
+import type { ToolInvocation } from '../evals/tool-events.js';
 import type { Assignment } from '../util/kv.js';
 import { buildApp } from './app.js';
 import { costOf, usageReported } from './cost.js';
@@ -28,8 +30,26 @@ export interface RunOutcome {
   /** 正常收尾的最终文本；非正常收尾时为空串 */
   readonly text: string;
   readonly ok: boolean;
-  readonly stopReason: string;
+  /**
+   * 怎么结束的 —— 受控词表（见 `evals/types.ts` 的 `StopReason`）。
+   *
+   * 不是裸 `string` 了：这个值要被用例断言（`expect_stop`），而裸字符串等于
+   * 「各 runner 报什么都行」—— 那断言就跨 runner 不可移植（本地报 `end_turn`、
+   * 远程报 `completed` 时会永远不通过）。
+   */
+  readonly stopReason: StopReason;
   readonly iterations: number;
+  /**
+   * 远程端直接交回的工具调用明细（名字 + 入参，按真实顺序）。
+   *
+   * 与 `behavior.toolCalls` 同一个理由：远程的 `trace` 是合成的（只有 traceId 与
+   * usage），下面没有 span、没有事件，`toolInvocations(trace)` 在它上面**恒定得到
+   * 空**。于是 `expect_tools` / `expect_tool_args` 在远程模式下会判「一次都没调」——
+   * 而真相是「这一侧看不到」。所以让远端把明细直接交过来，本地不再反推。
+   *
+   * 缺席 = 对方没报（断言判「验不了」）；`[]` = 报了，确实没调。
+   */
+  readonly invocations?: readonly ToolInvocation[];
   /** 完整调用树（评分、归因、导出都读它） */
   readonly trace: Trace;
   /**

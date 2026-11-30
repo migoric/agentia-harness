@@ -104,7 +104,10 @@ function outcomeOf(c: CaseResult): HistoryCase {
     tokens: c.tokens,
     ...(c.costUsd !== undefined ? { costUsd: c.costUsd } : {}),
     durationMs: c.durationMs,
-    ...(c.stopReason !== '' ? { stopReason: c.stopReason } : {}),
+    // `String(...)` 而不是直比：老账本里可能真有 `""`（那时 `stopReason` 是裸 string，
+    // 无读数被写成了空串）。类型收窄后空串不再是合法值，但硬盘上的历史还在 ——
+    // 这条判的是过去，不是现在。
+    ...(String(c.stopReason) !== '' ? { stopReason: c.stopReason } : {}),
   };
 }
 
