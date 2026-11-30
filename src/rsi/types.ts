@@ -21,6 +21,18 @@ export type { ChangeManifest };
 export type FailureKind =
   /** 正常收尾但结果不对 */
   | 'wrong_answer'
+  /**
+   * **该做没做**：正常收尾、话也说得像那么回事，但世界没变（`expect_effects` 没成立）。
+   *
+   * 与 `wrong_answer` 分开是因为修法完全不同：答错是「结论写坏了」，该改说这句话的
+   * 那份提示词的**措辞**；而该做没做是**决策缺失** —— 模型判断「该不该退」时没有
+   * 任何指令告诉它「退款必须由工具落地，不能在回答里承诺」。后者只能在**有决策权的
+   * 那个 agent**的提示词里补，改走过的技能没用（技能只被咨询过，没有执行权）。
+   *
+   * 真机依据（2026-11-30）：b02 说了「已为你办理」而 `invoices.INV-1002.status` 仍是
+   * `unpaid`，归因把它判成 `unknown`，于是它连提案候选都没进。
+   */
+  | 'omission'
   /** 该调的工具没调，或顺序错 */
   | 'tool_misuse'
   /** 工具抛错 */
@@ -43,6 +55,7 @@ export type FailureKind =
 /** 外部提案校验用的枚举清单 —— 与上面的类型同源，避免两处各写一份而漂移 */
 export const FAILURE_KINDS = [
   'wrong_answer',
+  'omission',
   'tool_misuse',
   'tool_error',
   'loop',
@@ -110,7 +123,7 @@ export interface FailureMode {
   readonly samples: readonly FailureSample[];
   /**
    * 该改的资产候选（**不含主 agent**）：空 = 没有技能或子 agent 被调用过。
-   * 主 agent 由 `targets.ts` 追加在候选表末尾，见那里的顺序说明。
+   * 主 agent 由 `targets.ts` 追加在候选表末尾（`omission` 时是**最前**），见那里的顺序说明。
    */
   readonly targets: readonly TargetHint[];
 }

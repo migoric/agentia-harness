@@ -74,8 +74,44 @@ export function attribute(samples: readonly FailureSample[]): FailureMode[] {
       targets: targetsOf(list),
     });
   }
-  // 失败最多的先处理：一次改动能修好更多用例的价值更高
-  return modes.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  // 两层排序：
+  // 1. 失败最多的先处理 —— 一次改动能修好更多用例，杠杆最大；
+  // 2. 平票时「结果错」优先于「过程费」。这条原则在文档与注释里一直写着
+  //    （「修好结果比省 token 紧要」），但此前平票只按 id 字典序 —— 而 id 含签名哈希，
+  //    `struggle:` < `unknown:` < `wrong_answer:` 恰好是字母序，于是三条过程挣扎
+  //    把「世界没变」和「答案错」整个挤出 top-3（真机 2026-11-30 第二轮：b02/b01
+  //    一次都没进提案）。排出来的顺序必须有语义，这是它唯一的用处。
+  return modes.sort(
+    (a, b) =>
+      b.count - a.count || repairRank(a.kind) - repairRank(b.kind) || a.id.localeCompare(b.id),
+  );
+}
+
+/**
+ * 平票时的修法价值：数字小的先修。
+ *
+ * - 0 结果错 —— 用户看得见的坏（答错、该做没做、工具用错、工具抛错）；
+ * - 1 跑不完 —— 也是坏结果，但修法落在策略上（绕圈 / 超预算 / 上下文爆 / 未收尾）；
+ * - 2 过程挣扎 —— 断言**已经过了**，修它是省钱，不是修错；
+ * - 3 不知道 —— 连修法都没有，排最后。
+ */
+function repairRank(kind: FailureKind): number {
+  switch (kind) {
+    case 'wrong_answer':
+    case 'omission':
+    case 'tool_misuse':
+    case 'tool_error':
+      return 0;
+    case 'loop':
+    case 'budget':
+    case 'context_overflow':
+    case 'stop_abnormal':
+      return 1;
+    case 'struggle':
+      return 2;
+    case 'unknown':
+      return 3;
+  }
 }
 
 /**
@@ -88,7 +124,8 @@ export function attribute(samples: readonly FailureSample[]): FailureMode[] {
  * **主 agent 刻意不在这张表里**（哪怕 `routedTo` 告诉我们是谁答的）：它几乎覆盖
  * 全部失败用例，按数量排必然第一，于是每一次提案都会去改最宽的那份提示词 ——
  * 上一条偏好就名存实亡了。它由 `targets.ts` 作为**候选表末尾**的兜底，只在前面
- * 那些目标试不出来时才轮到。
+ * 那些目标试不出来时才轮到 —— 唯一例外是 `omission`（该做没做），那时缺的指令只能
+ * 在有决策权的那份提示词里补，它被提到最前（见 `targets.ts` 文件头）。
  */
 function targetsOf(samples: readonly FailureSample[]): TargetHint[] {
   const byTarget = new Map<string, Set<string>>();
@@ -126,6 +163,10 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
     if (pats.some((p) => p.startsWith('run 抛出'))) return 'tool_error';
     if (s.stopReason === 'max_iterations') return 'loop';
     if (!isNormalStop(s.stopReason)) return 'stop_abnormal';
+    // 「世界没变」比「话没说对」更硬：前者是事实（`invoices.X.status` 还是 unpaid），
+    // 后者可能是格式差异。同时它有唯一的修法（在有决策权的那份提示词里补指令），
+    // 所以排在 wrong_answer 之前 —— 否则一条既答歪又没落的用例会被引去改措辞。
+    if (pats.some((p) => p.startsWith('外部状态没改'))) return 'omission';
     if (pats.some((p) => p.startsWith('正文缺少') || p.startsWith('正文不匹配'))) {
       return 'wrong_answer';
     }
@@ -189,6 +230,13 @@ function bucket(n: number): number {
 function normalizeFailure(text: string): string {
   if (text.startsWith('token 超预算')) return 'token 超预算';
   if (text.startsWith('工具序列不符')) return '工具序列不符';
+  // 「世界没变」压成「字段没改」：路径只留最后一段，于是
+  // `invoices.INV-1002.status` 与 `invoices.INV-1502.status` 落进同一个桶 ——
+  // 训练集与留出集里的同一形状才能聚成 count=2 的模式（单条模式很容易被
+  // 「只修好一条」骗过去）。刻意**不**认「外部状态里没有」与「无法验证」：
+  // 那两条是判据/环境配错（桩没写这个键、或没报快照），不是 agent 的错。
+  const effect = /^外部状态 "(?:.*\.)?([^.]+)" 是 .+，期望 /.exec(text);
+  if (effect !== null) return `外部状态没改:${effect[1]}`;
   if (text.startsWith('正文缺少')) return '正文缺少内容';
   if (text.startsWith('正文不匹配')) return '正文不匹配模式';
   if (text.startsWith('期望正常收尾')) return '期望正常收尾但未收尾';

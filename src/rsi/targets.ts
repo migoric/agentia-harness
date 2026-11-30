@@ -20,6 +20,13 @@ import type { FailureMode } from './types.js';
  * 主 agent 刻意排最后，且**不参与**「覆盖用例数」排序：它几乎覆盖全部失败用例
  * （它就是答的那个人），按数量排它永远第一 —— 那会让每一条提案都去改最宽的那份
  * 提示词，「窄优先」这条设计就名存实亡了。
+ *
+ * **唯一的例外是 `omission`（该做没做）。** 那里主 agent 提到最前，因为两者问的
+ * 不是同一个问题：窄优先问的是「谁产出了这段输出」，而该做没做要问「谁有权决定做
+ * 不做」。退款没落地时，走过的技能只是被咨询过「这单能不能退」，它没有执行权；
+ * 缺的是决策者提示词里「必须调工具落地，不能只在回答里承诺」这句话。真机依据
+ * （2026-11-30）：b02 调过 `skill:refund_policy`，候选表因此指向它，提案两轮都在
+ * 改政策判定的措辞，而 `invoices.INV-1002.status` 始终没变。
  */
 export interface TargetCandidate {
   /** `skill:name` / `agent:name` */
@@ -59,17 +66,29 @@ export function targetCandidates(args: CandidateArgs): TargetCandidate[] {
   }
 
   const root = rootAgent(assets, args.agent, mode);
-  if (root !== undefined && !seen.has(root.key)) {
-    out.push({
-      key: root.key,
-      body: root.body,
-      why:
-        out.length === 0
-          ? '没有任何资产被调用过，只能改主 system'
-          : `${root.reason}；影响面比技能大，所以排在候选表最后`,
-      root: true,
-    });
+  if (root === undefined) return out;
+
+  // 该做没做：决策者排第一（见文件头那段「唯一的例外」）
+  if (mode.kind === 'omission') {
+    const why =
+      `${root.reason}；这条失败是「该做没做」—— 缺的指令只能在有决策权的那份提示词里补，` +
+      '走过的技能只被咨询过、没有执行权，所以它排第一';
+    const at = out.findIndex((c) => c.key === root.key);
+    const entry: TargetCandidate = { key: root.key, body: root.body, why, root: true };
+    // 已经在表里（被当成「走过的子 agent」收进来过）就抬到最前，别重复一条
+    return at < 0 ? [entry, ...out] : [entry, ...out.slice(0, at), ...out.slice(at + 1)];
   }
+
+  if (seen.has(root.key)) return out;
+  out.push({
+    key: root.key,
+    body: root.body,
+    why:
+      out.length === 0
+        ? '没有任何资产被调用过，只能改主 system'
+        : `${root.reason}；影响面比技能大，所以排在候选表最后`,
+    root: true,
+  });
   return out;
 }
 
