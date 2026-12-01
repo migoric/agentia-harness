@@ -32,10 +32,7 @@ describe('examples/rsi-knobs：形状', () => {
     assert.equal(assets.agents.length, 3);
     assert.equal(assets.skills.length, 6);
     assert.equal(assets.stubs?.length, 5);
-    assert.deepEqual(
-      assets.agents.map((a) => a.name).sort(),
-      ['access', 'dataops', 'triage'],
-    );
+    assert.deepEqual(assets.agents.map((a) => a.name).sort(), ['access', 'dataops', 'triage']);
   });
 
   it('入口 agent 一个技能都不挂 —— 否则 L2「减 access 的技能」会被入口旁路掉', () => {
@@ -84,7 +81,9 @@ describe('examples/rsi-knobs：用例', () => {
 
   it('每条留出集用例都有同 tags 的训练集兄弟', () => {
     const { cases } = load();
-    const trainTags = new Set(cases.filter((c) => c.split !== 'holdout').flatMap((c) => c.tags ?? []));
+    const trainTags = new Set(
+      cases.filter((c) => c.split !== 'holdout').flatMap((c) => c.tags ?? []),
+    );
     for (const c of cases.filter((x) => x.split === 'holdout')) {
       const tags = c.tags ?? [];
       assert.ok(tags.length > 0, `${c.name} 没有 tags，无法与训练集配对`);

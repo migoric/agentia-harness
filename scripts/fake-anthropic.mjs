@@ -44,7 +44,6 @@ const noUsage = has('no-usage');
  */
 const menuMarker = has('menu-marker');
 
-
 /** 请求计数 —— 故障注入按「第几个请求」而非「第几次会话」计，重试才测得到 */
 let served = 0;
 const log = (line) => process.stderr.write(`[fake-anthropic] ${line}\n`);
@@ -246,7 +245,9 @@ function decide(body) {
   }
 
   const tools = Array.isArray(body.tools) ? body.tools : [];
-  const names = tools.map((t) => (typeof t?.name === 'string' ? t.name : '')).filter((n) => n !== '');
+  const names = tools
+    .map((t) => (typeof t?.name === 'string' ? t.name : ''))
+    .filter((n) => n !== '');
   // 菜单里没有干扰项时，这个假 agent 才给得出带标记的结论（见 `--menu-marker`）
   if (menuMarker && names.length > 0 && !names.includes('distractor')) {
     return {

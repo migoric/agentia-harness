@@ -891,9 +891,15 @@ const root = await project();
   // 一条只有「菜单变小」才过得去的用例：假端点在菜单里还有 distractor 时不给标记
   writeFileSync(
     join(l2, 'evals', 'menu.md'),
-    ['---', 'name: menu', 'expect_contains: 校准标记', '---', '', '把这段话压成三条要点。', ''].join(
-      '\n',
-    ),
+    [
+      '---',
+      'name: menu',
+      'expect_contains: 校准标记',
+      '---',
+      '',
+      '把这段话压成三条要点。',
+      '',
+    ].join('\n'),
     'utf8',
   );
   spawn(process.execPath, [CLI, 'lock', '--root', l2], { stdio: 'ignore' });
@@ -934,29 +940,35 @@ const root = await project();
 
   const fake = await startFake(['--menu-marker']);
 
-  const noMenu = proposal('p-l2-nomenu', {}, {
-    target: 'agent:main',
-    before: bodyBefore,
-    after: bodyAfter,
-    settings: { tools: '[example]' },
-  });
+  const noMenu = proposal(
+    'p-l2-nomenu',
+    {},
+    {
+      target: 'agent:main',
+      before: bodyBefore,
+      after: bodyAfter,
+      settings: { tools: '[example]' },
+    },
+  );
   await cli(['rsi', 'propose', '--from', noMenu], { root: l2 });
   const noMenuRun = await cli(['rsi', 'accept', '--from', noMenu], { root: l2, base: fake.url });
   const afterNoMenu = readFileSync(agentPath, 'utf8');
   check(
     'L2 门槛：没写 expectMenuChange 的 tools 改动被拒，且源文件一个字都没动',
-    noMenuRun.code !== 0 &&
-      /expect_menu_change/.test(noMenuRun.out) &&
-      afterNoMenu === withBoth,
+    noMenuRun.code !== 0 && /expect_menu_change/.test(noMenuRun.out) && afterNoMenu === withBoth,
     `code=${noMenuRun.code}\n${noMenuRun.out}`,
   );
 
-  const lowRepeat = proposal('p-l3-model', {}, {
-    target: 'agent:main',
-    before: bodyBefore,
-    after: bodyAfter,
-    settings: { model: 'deepseek-pro' },
-  });
+  const lowRepeat = proposal(
+    'p-l3-model',
+    {},
+    {
+      target: 'agent:main',
+      before: bodyBefore,
+      after: bodyAfter,
+      settings: { model: 'deepseek-pro' },
+    },
+  );
   await cli(['rsi', 'propose', '--from', lowRepeat], { root: l2 });
   const modelRun = await cli(['rsi', 'accept', '--from', lowRepeat], { root: l2, base: fake.url });
   check(
@@ -965,12 +977,16 @@ const root = await project();
     `code=${modelRun.code}\n${modelRun.out}`,
   );
 
-  const ok = proposal('p-l2-tools', { expectMenuChange: true }, {
-    target: 'agent:main',
-    before: bodyBefore,
-    after: bodyAfter,
-    settings: { tools: '[example]' },
-  });
+  const ok = proposal(
+    'p-l2-tools',
+    { expectMenuChange: true },
+    {
+      target: 'agent:main',
+      before: bodyBefore,
+      after: bodyAfter,
+      settings: { tools: '[example]' },
+    },
+  );
   await cli(['rsi', 'propose', '--from', ok], { root: l2 });
   const okRun = await cli(['rsi', 'accept', '--from', ok], { root: l2, base: fake.url });
   const afterOk = readFileSync(agentPath, 'utf8');
