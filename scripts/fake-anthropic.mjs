@@ -19,6 +19,7 @@
  *   --truncate            发完 text_delta 就断开，不发 message_stop
  *   --slow 500            每个请求先睡 500ms（配合 --timeout 验证超时）
  *   --no-usage            不报 usage（客户端应标成「未上报」而不是 0）
+ *   --need-tool <name>    菜单里**有**这个名字才答得出校准标记（L2 的「加」通道）
  */
 import { createServer } from 'node:http';
 
@@ -43,6 +44,14 @@ const noUsage = has('no-usage');
  * 时回答不带标记，减掉之后才带。开着这个开关时，别指望它还会调技能。
  */
 const menuMarker = has('menu-marker');
+/**
+ * 「补上缺的那一项才答得出校准标记」—— L2 受控「加」通道的端到端场景需要它。
+ *
+ * 与 `--menu-marker` 是同一个判据的两个方向：那个是「拿掉干扰项才过」（减），
+ * 这个是「菜单里有它才过」（加）。两者都不能只靠单测 —— 从提案校验、四条前置、
+ * 候选评测、装配签名核对到落盘，那条链只有在真 HTTP 上才算跑过。
+ */
+const needTool = flag('need-tool', undefined);
 
 /** 请求计数 —— 故障注入按「第几个请求」而非「第几次会话」计，重试才测得到 */
 let served = 0;
@@ -254,6 +263,13 @@ function decide(body) {
   if (menuMarker && names.length > 0 && !names.includes('distractor') && !names.includes('pager')) {
     return {
       text: `结论：已压缩完成，三条要点如下（已带${MARKER}）。`,
+      stopReason: 'end_turn',
+    };
+  }
+  // 「加」的那一侧：菜单里有这一项才给得出结论（见 `--need-tool`）
+  if (needTool !== undefined && names.includes(needTool)) {
+    return {
+      text: `结论：已处理完成，核对项齐全（已带${MARKER}）。`,
       stopReason: 'end_turn',
     };
   }

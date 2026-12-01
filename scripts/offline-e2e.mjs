@@ -1039,6 +1039,201 @@ const root = await project();
   rmSync(l2, { recursive: true, force: true });
 }
 
+// 受控的「加」（S2）：给子 agent 补上一个**工程里已经存在**的桩。
+//
+// 前面几段证明的是「门槛」与「只许减」。这一段证明另一半：结构优化可以**加**能力，但
+// 只加已存在的名字、只加给本轮失败用例里真的走过的资产 —— 而且加完之后装配签名必须
+// 真的变（那一条由 `accept` 自己把关：签名没变的那一轮 `knobUnconfirmed` 会拒掉，
+// 所以「被采纳」本身就是签名变了的证据）。
+//
+// 场景刻意做成「入口自己没这个工具、得委派出去」的形状：`main` 不挂技能，只委派；
+// `access` 少一个桩 —— 这正是 V-1 里 omission 的真实结构，也是加通道唯一的理由。
+{
+  const ad = await project();
+  rmSync(join(ad, 'evals', 'example.md'), { force: true });
+  mkdirSync(join(ad, 'tools'), { recursive: true });
+  for (const name of ['audit', 'grant']) {
+    writeFileSync(
+      join(ad, 'tools', `${name}.json`),
+      JSON.stringify({ name, description: `${name} 业务工具`, returns: `${name} 已执行` }),
+      'utf8',
+    );
+  }
+  const mainMd = (subagents) =>
+    [
+      '---',
+      'name: main',
+      'version: 1',
+      'description: 入口 —— 把权限类任务委派出去',
+      'tools: []',
+      'businessTools: [audit]',
+      `subagents: [${subagents}]`,
+      'maxIterations: 8',
+      '---',
+      '',
+      '你是入口。收到任务就交给权限处理，不要自己查。',
+      '',
+    ].join('\n');
+  const accessMd = [
+    '---',
+    'name: access',
+    'version: 1',
+    'description: 权限处理专员',
+    'tools: []',
+    'businessTools: [audit]',
+    '---',
+    '',
+    '你是权限处理专员。收到任务后先查一次，再给结论。',
+    '',
+  ].join('\n');
+  writeFileSync(join(ad, 'agents', 'main.md'), mainMd('access, spare'), 'utf8');
+  writeFileSync(join(ad, 'agents', 'access.md'), accessMd, 'utf8');
+  writeFileSync(
+    join(ad, 'agents', 'spare.md'),
+    [
+      '---',
+      'name: spare',
+      'version: 1',
+      'description: 备用处理人',
+      'tools: []',
+      'businessTools: [audit]',
+      '---',
+      '',
+      '备用。',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  writeFileSync(
+    join(ad, 'evals', 'grant.md'),
+    [
+      '---',
+      'name: grant',
+      'expect_contains: 校准标记',
+      '---',
+      '',
+      '把这段话压成三条要点。',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  spawn(process.execPath, [CLI, 'lock', '--root', ad], { stdio: 'ignore' });
+
+  const fake = await startFake(['--need-tool', 'grant']);
+  const accessBody = '你是权限处理专员。收到任务后先查一次，再给结论。';
+  const write = (id, patch, extra = {}) => {
+    writeFileSync(
+      join(ad, `${id}.json`),
+      `${JSON.stringify(
+        {
+          id,
+          modeId: 'omission:s2',
+          kind: 'omission',
+          rationale: 'access 少一个桩，该补上而不是改入口的措辞',
+          layer: 'L1',
+          patch,
+          ...extra,
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+    return `${id}.json`;
+  };
+  const settingsOnly = (target, body, settings) => ({
+    target,
+    before: body,
+    after: body,
+    settings,
+  });
+
+  // ① 名字这一层：工程里没有的桩，跑之前就拒（不是跑完之后才判「菜单没变」）
+  const missing = write(
+    'p-add-missing',
+    settingsOnly('agent:access', accessBody, { businessTools: '[audit, grant_now]' }),
+    { expectMenuChange: true },
+  );
+  // 多 agent 工程必须点名入口（`--agent` 是全局 flag）：被测的是 `main` 那一棵树
+  await cli(['rsi', 'propose', '--agent', 'main', '--from', missing], { root: ad });
+  const missingRun = await cli(['rsi', 'accept', '--agent', 'main', '--from', missing], {
+    root: ad,
+    base: fake.url,
+  });
+  check(
+    'S2 加通道：不存在的桩名在跑之前被拒（理由点名工具桩）',
+    missingRun.code !== 0 &&
+      /工具桩/.test(missingRun.out) &&
+      readFileSync(join(ad, 'agents', 'access.md'), 'utf8') === accessMd,
+    `code=${missingRun.code}\n${missingRun.out}`,
+  );
+
+  // ② 声明这一关：同一条加法，没写 expect_menu_change 就不许验
+  const noMenu = write(
+    'p-add-nomenu',
+    settingsOnly('agent:access', accessBody, { businessTools: '[audit, grant]' }),
+  );
+  await cli(['rsi', 'propose', '--agent', 'main', '--from', noMenu], { root: ad });
+  const noMenuRun = await cli(['rsi', 'accept', '--agent', 'main', '--from', noMenu], {
+    root: ad,
+    base: fake.url,
+  });
+  check(
+    'S2 加通道：没写 expect_menu_change 的新增被拒',
+    noMenuRun.code !== 0 && /expect_menu_change/.test(noMenuRun.out),
+    `code=${noMenuRun.code}\n${noMenuRun.out}`,
+  );
+
+  // ③ 证据这一关：加给本轮没走过的资产（`spare` 声明了但入口只调 `access`）⇒ 拒。
+  //    这条是整条通道的核心：加能力的唯一理由是「它当时缺这个」，而「它当时跑过」
+  //    是这条理由唯一可机械判定的证据
+  const spareBody = '备用。';
+  const spare = write(
+    'p-add-spare',
+    settingsOnly('agent:spare', spareBody, { businessTools: '[audit, grant]' }),
+    { expectMenuChange: true },
+  );
+  await cli(['rsi', 'propose', '--agent', 'main', '--from', spare], { root: ad });
+  const spareRun = await cli(['rsi', 'accept', '--agent', 'main', '--from', spare], {
+    root: ad,
+    base: fake.url,
+  });
+  check(
+    'S2 加通道：加给本轮没走过的资产被拒（要有失败证据）',
+    spareRun.code !== 0 && /失败/.test(spareRun.out) && /spare/.test(spareRun.out),
+    `code=${spareRun.code}\n${spareRun.out}`,
+  );
+
+  // ④ 真的加上：采纳、frontmatter 写回、用例从红变绿、回滚干净
+  const ok = write(
+    'p-add-ok',
+    settingsOnly('agent:access', accessBody, { businessTools: '[audit, grant]' }),
+    { expectMenuChange: true },
+  );
+  await cli(['rsi', 'propose', '--agent', 'main', '--from', ok], { root: ad });
+  const okRun = await cli(['rsi', 'accept', '--agent', 'main', '--from', ok], {
+    root: ad,
+    base: fake.url,
+  });
+  const afterOk = readFileSync(join(ad, 'agents', 'access.md'), 'utf8');
+  check(
+    'S2 加通道：给子 agent 加上已存在的桩被采纳（签名真的变了，否则 accept 会拒）',
+    okRun.code === 0 && /businessTools: \[audit, grant\]/.test(afterOk),
+    `code=${okRun.code}\n${okRun.out}\n文件:\n${afterOk}`,
+  );
+
+  const back = await cli(['rsi', 'revert'], { root: ad });
+  const restored = readFileSync(join(ad, 'agents', 'access.md'), 'utf8');
+  check(
+    'S2 加通道：回滚把加的那一项摘干净（frontmatter 回到原样）',
+    back.code === 0 && restored === accessMd,
+    `code=${back.code}\n${back.out}\n恢复后:\n${restored}`,
+  );
+
+  fake.stop();
+  rmSync(ad, { recursive: true, force: true });
+}
+
 rmSync(root, { recursive: true, force: true });
 
 const failed = results.filter((r) => !r.ok);
