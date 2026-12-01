@@ -207,6 +207,11 @@ function remoteRunnerOf(ctx: CliContext): CaseRunner | undefined {
       `远程评测需要凭据：设置环境变量 ${envName}（服务端的 api key），或用 --token-env 指定别的变量名`,
     );
   }
+  const entryNote = entryPointNote({
+    agentFlag: ctx.agent,
+    configAgent: ctx.config.remote?.agent,
+  });
+  if (entryNote !== undefined) warn(entryNote);
   // 本地资产名单用来把服务报的 capability 分成技能与子 agent（`eval --remote` 也带资产，
   // 没有理由让它比 rsi 少一栏读数）
   const skillNames = new Set(assetsOf(ctx).skills.map((s) => s.name));
@@ -216,6 +221,31 @@ function remoteRunnerOf(ctx: CliContext): CaseRunner | undefined {
     ...(ctx.agent !== undefined ? { agentId: ctx.agent } : {}),
     skillNames,
   });
+}
+
+/**
+ * `--remote` 没带 `--agent` 时，本次打的是**意图层**；而 `harness rsi --remote` 会强制
+ * `config.remote.agent`。两条入口的通过率不可比，所以必须说出来。
+ *
+ * 为什么是警告而不是替用户补上 `--agent`：意图层本身就是要被测的东西之一 —— 派单错误
+ * 只在 `<base>/a2a` 这条路上看得见（`routedTo` 也只有它有值）。把缺省改成直连，等于把
+ * 「线上真实的入口」从评测里删掉。代价是两种读数长得一模一样：同一份资产、同一个服务，
+ * 实测过 14/16（走路由）与 16/16（直连）的差别，而报告里除了 `routedTo` 没有别的线索。
+ *
+ * 两个断言在 `tests/cli.test.ts`：点了名（两条入口 + 该加的 flag），以及不该说话时不说话。
+ */
+export function entryPointNote(o: {
+  readonly agentFlag: string | undefined;
+  readonly configAgent: string | undefined;
+}): string | undefined {
+  if (o.agentFlag !== undefined) return undefined;
+  if (o.configAgent === undefined) return undefined;
+  return (
+    '没带 --agent：这次打的是意图层（<base>/a2a，逐条派单），而 `harness rsi --remote` 会' +
+    `强制 remote.agent=${o.configAgent}（<base>/agents/${o.configAgent}/a2a）—— ` +
+    '两条入口的通过率不可比：同一份资产、同一个服务，结论可以差出好几条用例。' +
+    `要和 RSI 的读数对照就加 --agent ${o.configAgent}；要专门测派单则保持现状（routedTo 只有这条路有值）`
+  );
 }
 
 /**

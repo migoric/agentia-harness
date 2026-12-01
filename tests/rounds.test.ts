@@ -478,3 +478,33 @@ describe('checkRegression —— 采纳之后有没有被改坏', () => {
     );
   });
 });
+
+describe('--repeat 在 RSI 链路上真的生效', () => {
+  /**
+   * 这条锁的是**链路**而不是算法：`repeat` 从 `tuningOf` 经 `runRounds` 到 `runCycle`，
+   * 再由 `runSuite` 采 N 次聚成一条。任何一环漏传，这里都会掉回 `samples: 1` ——
+   * 而 `--knobs l3`（换模型）的前提正是 `repeat ≥ 3`，漏传等于悄悄把 L3 变成不可用。
+   *
+   * 手工验证过 `harness rsi --repeat 3` 的基线里 `samples: [3]`；这里把它变成断言，
+   * 免得下次有人「顺手」把 `pickTuning` 从某条 `runSuite` 调用里删掉。
+   */
+  it('repeat 3 ⇒ 基线每条用例采 3 次，全过才算过', async () => {
+    const root = project();
+    const { config, assets } = setup(root);
+    const report = await runCycle({
+      config,
+      assets,
+      repeat: 3,
+      client: scriptedClient([
+        () => endTurn('结论：合格'),
+        () => endTurn('结论：合格'),
+        () => endTurn('结论：合格'),
+      ]),
+      proposer: new LlmProposer(config),
+    });
+    const only = report.baseline?.cases[0];
+    assert.equal(only?.samples, 3, '基线必须采满 3 次');
+    assert.equal(only?.passedSamples, 3);
+    assert.equal(only?.passed, true);
+  });
+});

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../src/assets/discover.ts';
+import { entryPointNote } from '../src/cli/commands/run.ts';
 import { preflightRefusal } from '../src/cli/remote-stage.ts';
 import { loadConfig } from '../src/config.ts';
 import type { PreflightRow } from '../src/rsi/remote.ts';
@@ -689,5 +690,68 @@ describe('远程预检的拒绝文案（纯函数，单独断言）', () => {
     assert.match(message, /仍不一致/);
     assert.match(message, /\/admin\/reload/);
     assert.doesNotMatch(message, /加 --sync-remote/);
+  });
+});
+
+describe('远程两条入口（--agent 缺席时必须自己说出来）', () => {
+  /**
+   * 这条测的是**实测代价**：同一份资产、同一个服务，`eval --remote` 不带 `--agent`（走
+   * 意图层 `<base>/a2a`）得到 14/16，而 `rsi --remote` 强制 `remote.agent`（直连
+   * `<base>/agents/<id>/a2a`）得到 16/16 —— 报告里除了 `routedTo` 没有别的线索，
+   * 于是「这台 agent 到底有没有问题」会被两条入口的差异盖掉。
+   */
+  it('点名两条入口，并给出该加的 flag', () => {
+    const note = entryPointNote({ agentFlag: undefined, configAgent: 'billing' });
+    assert.match(note ?? '', /意图层/);
+    assert.match(note ?? '', /--agent billing/);
+    assert.match(note ?? '', /不可比/);
+  });
+
+  it('给了 --agent ⇒ 两条路径是同一个入口，不必说话', () => {
+    assert.equal(entryPointNote({ agentFlag: 'billing', configAgent: 'billing' }), undefined);
+  });
+
+  it('配置里没有 remote.agent（只写了映射）⇒ 不猜', () => {
+    assert.equal(entryPointNote({ agentFlag: undefined, configAgent: undefined }), undefined);
+  });
+
+  it('CLI 上真的会打出来（不是只存在于单测的函数）', () => {
+    const dir = tmp();
+    run(['init'], dir);
+    const path = join(dir, 'harness.config.json');
+    const cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    cfg.remote = {
+      url: 'http://127.0.0.1:1',
+      tokenEnv: 'HARNESS_PROBE_TOKEN',
+      agent: 'main',
+      prompts: { 'agent:main': 'agents/main.md' },
+    };
+    writeFileSync(path, JSON.stringify(cfg, null, 2), 'utf8');
+
+    const r = run(['eval', '--remote', 'http://127.0.0.1:1'], dir, {
+      HARNESS_PROBE_TOKEN: 'probe',
+    });
+    // 端口是死的，退出码必然非 0；要说的是那条提示，不是评测结果
+    assert.match(r.err, /意图层/, r.err);
+    assert.match(r.err, /--agent main/, r.err);
+  });
+
+  it('带 --agent 时那条提示不出现（否则每次远程评测都多一行噪音）', () => {
+    const dir = tmp();
+    run(['init'], dir);
+    const path = join(dir, 'harness.config.json');
+    const cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    cfg.remote = {
+      url: 'http://127.0.0.1:1',
+      tokenEnv: 'HARNESS_PROBE_TOKEN',
+      agent: 'main',
+      prompts: { 'agent:main': 'agents/main.md' },
+    };
+    writeFileSync(path, JSON.stringify(cfg, null, 2), 'utf8');
+
+    const r = run(['eval', '--remote', 'http://127.0.0.1:1', '--agent', 'main'], dir, {
+      HARNESS_PROBE_TOKEN: 'probe',
+    });
+    assert.doesNotMatch(r.err, /意图层/, r.err);
   });
 });
