@@ -1,7 +1,7 @@
 ---
 name: access_matrix
 version: 1
-description: 整理会议纪要并归档
+description: 登记权限变更台账
 maxIterations: 4
 ---
 

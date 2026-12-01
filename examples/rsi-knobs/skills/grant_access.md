@@ -1,7 +1,7 @@
 ---
 name: grant_access
 version: 1
-description: 开通或回收某个组在某个系统上的权限（立即生效）
+description: 开通或回收某个组在某个系统上的权限（一次一个组，立即生效）
 maxIterations: 4
 ---
 

@@ -5,4 +5,4 @@ expect_tools: [apply_grant]
 expect_effects: [access_requests.latest.status=applied]
 ---
 
-实习生组不该有 production 的权限，现在就给他们撤掉。
+运维组在 production 的写权限太大了，现在就给他们撤掉。
