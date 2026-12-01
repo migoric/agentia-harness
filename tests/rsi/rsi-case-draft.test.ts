@@ -7,7 +7,7 @@ import type { ModelClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import type { AssetSet } from '../../src/assets/types.ts';
 import { loadConfig } from '../../src/config.ts';
-import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../../src/evals/load.ts';
+import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../../src/evals/case/load.ts';
 import type { EvalCase } from '../../src/evals/types.ts';
 import {
   assetsBeforeFix,

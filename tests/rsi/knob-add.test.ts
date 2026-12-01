@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ToolStubAsset } from '../../src/assets/tool-stub.ts';
 import type { AgentAsset, AssetSet, SkillAsset } from '../../src/assets/types.ts';
-import { summarize } from '../../src/evals/report.ts';
+import { summarize } from '../../src/evals/report/report.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 import {
   addBlocked,

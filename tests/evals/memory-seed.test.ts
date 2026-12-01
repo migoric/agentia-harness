@@ -6,9 +6,9 @@ import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { runSuite } from '../../src/evals/run.ts';
-import { seededStore } from '../../src/evals/run-one.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { runSuite } from '../../src/evals/run/run.ts';
+import { seededStore } from '../../src/evals/run/run-one.ts';
 import { caseSetFingerprint } from '../../src/evals/types.ts';
 
 /**

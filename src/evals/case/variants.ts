@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
-import { HarnessError } from '../errors.js';
-import type { Assignment } from '../util/kv.js';
-import type { EvalCase, EvalExpect } from './types.js';
+import { HarnessError } from '../../errors.js';
+import type { Assignment } from '../../util/kv.js';
+import type { EvalCase, EvalExpect } from '../types.js';
 
 /**
  * 参数化用例 —— 一条模板 × N 行数据 = N 条用例。

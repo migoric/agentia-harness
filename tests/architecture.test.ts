@@ -241,7 +241,7 @@ describe('架构守卫', () => {
         if (to === '(root)' || to === from) continue;
         assert.ok(
           (RSI_RANK[to] ?? 99) <= (RSI_RANK[from] ?? 99),
-          `${label(file)} 依赖了 ${to}/（${imp.spec}）—— ${from} 属于更晚的阶段，` +
+          `${label(file)} 依赖了 ${to}/（${imp.spec}）—— ${to} 是更晚的阶段（${from} 在它之前），` +
             '回指会让两个域重新耦合；共用的词汇请放到 rsi/types.ts 或 rsi/options.ts',
         );
       }
@@ -258,6 +258,79 @@ describe('架构守卫', () => {
           !host,
           `${label(file)} 依赖了 ${imp.spec} —— store 是数据层，宿主与它方向相反；` +
             '读数适配器放 store/read/，不要在 server 里反向供应',
+        );
+      }
+    }
+  });
+
+  /**
+   * `evals/` 的子域 —— 与 `rsi/` 同一张表，理由也相同：28 个文件平铺时，「改一条断言
+   * 会不会碰到执行细节」只能靠打开文件确认。数字是**阶段顺序**：读到小的可以往下，
+   * 读到大的不行。
+   *
+   * `judge` 在最底不是因为它简单，而是它谁都认识、却谁都不认识它之外的：起草用例要读
+   * 评分标准，跑一轮要调判官，它必须在那两者下面。`gate` 在最上，因为回归门要读报告与
+   * 历史——它是唯一有否决权的东西，反过来让谁依赖它，都会把「否决」变成「可协商」。
+   */
+  const EVALS_RANK: Record<string, number> = {
+    judge: 1,
+    case: 2,
+    report: 3,
+    run: 4,
+    gate: 5,
+  };
+
+  it('evals/ 根目录只放共享词汇', () => {
+    const ALLOWED = new Set(['types.ts']);
+    const files = readdirSync(join(SRC, 'evals')).filter((n) => n.endsWith('.ts'));
+    const extra = files.filter((n) => !ALLOWED.has(n));
+    assert.deepEqual(
+      extra,
+      [],
+      `evals/ 根目录多了 ${extra.join('、')} —— 根只放 types.ts（用例与结果的共享形状），` +
+        '新模块要落到 case/ run/ report/ gate/ judge/ 之一，否则会慢慢退回平铺',
+    );
+  });
+
+  it('evals/ 子域之间只许向下依赖（不许从跑分回指判定之外的上层）', () => {
+    const EVALS = join(SRC, 'evals');
+    const region = (file: string): string => {
+      const parts = relative(EVALS, file).split('/');
+      return parts.length === 1 ? '(root)' : (parts[0] ?? '(root)');
+    };
+    for (const file of walk(EVALS)) {
+      const from = region(file);
+      if (from === '(root)') continue; // 根是词汇表：所有子域都可以从它取类型
+      for (const imp of importsOf(file)) {
+        if (imp.resolved === null || !imp.resolved.startsWith(EVALS)) continue;
+        const to = region(imp.resolved);
+        if (to === '(root)' || to === from) continue;
+        assert.ok(
+          (EVALS_RANK[to] ?? 99) <= (EVALS_RANK[from] ?? 99),
+          `${label(file)} 依赖了 ${to}/（${imp.spec}）—— ${to} 是更晚的阶段（${from} 在它之前），` +
+            '回指会把两个阶段重新粘起来；共用形状放 evals/types.ts，别新开一个横切文件',
+        );
+      }
+    }
+  });
+
+  /**
+   * 执行层不许认识评测台。
+   *
+   * `run/` 产出 `RunOutcome`/`Trace`，`evals/` 在它之上做断言与回归门。此前
+   * `stop-reason.ts` 与 `tool-events.ts` 住 `evals/`，而 `run/runner.ts`、`run/remote.ts`
+   * 反过来 import 它们——于是「跑一次」这件事依赖了「怎么给这次跑分打分」。症状很具体：
+   * 想改评测口径时，`run/` 会跟着编译失败；想复用执行层就得连评测模型一起搬走。
+   * 两个文件已下沉到 `run/`，这条守卫保证它们不会再被搬回去。
+   */
+  it('run/ 不依赖 evals/（执行层低于评测台）', () => {
+    for (const file of walk(join(SRC, 'run'))) {
+      for (const imp of importsOf(file)) {
+        if (imp.resolved === null) continue;
+        assert.ok(
+          !imp.resolved.startsWith(join(SRC, 'evals')),
+          `${label(file)} 依赖了 ${imp.spec} —— 执行层不该认识断言与回归门；` +
+            '两边都要读的 trace 事实放 run/（tool-events、stop-reason 就在那里）',
         );
       }
     }

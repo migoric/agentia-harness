@@ -8,8 +8,8 @@
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
-import type { GateOptions } from '../evals/gate.js';
-import type { SuiteTuning } from '../evals/run.js';
+import type { GateOptions } from '../evals/gate/gate.js';
+import type { SuiteTuning } from '../evals/run/run.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import type { CostMeter } from './budget/billing.js';
 import type { KnobLevel } from './propose/knobs.js';

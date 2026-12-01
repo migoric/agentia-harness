@@ -1,9 +1,9 @@
-import { pickTuning, runSuite } from '../evals/run.js';
+import { pickTuning, runSuite } from '../evals/run/run.js';
 import type { CycleOptions } from './options.js';
 
 export type { CycleOptions } from './options.js';
 
-import { splitReport } from '../evals/split.js';
+import { splitReport } from '../evals/report/split.js';
 import { acceptProposal } from './accept/accept.js';
 import { Spender } from './budget/spender.js';
 import { alternateFrom, proposeFrom, verifyWith } from './cycle/cycle-calls.js';

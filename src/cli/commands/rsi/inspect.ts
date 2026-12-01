@@ -1,6 +1,6 @@
 import type { ModelClient } from '@migor/agentia';
 import { describeError } from '../../../errors.js';
-import { loadEvalCases } from '../../../evals/load.js';
+import { loadEvalCases } from '../../../evals/case/load.js';
 import { revertLast } from '../../../rsi/accept/accept.js';
 import { readJournal, repairJournal } from '../../../rsi/record/journal.js';
 import { readLedger, revertNote } from '../../../rsi/record/ledger.js';

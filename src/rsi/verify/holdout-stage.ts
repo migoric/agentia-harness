@@ -1,5 +1,5 @@
-import { pickTuning } from '../../evals/run.js';
-import { subsetReport } from '../../evals/split.js';
+import { subsetReport } from '../../evals/report/split.js';
+import { pickTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
 import type { CycleOptions } from '../options.js';
 import type { CycleReport, HoldoutResult, Proposal, VerifyOutcome } from '../types.js';

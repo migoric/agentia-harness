@@ -10,8 +10,8 @@
 import { resolve } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
 import { describeError, HarnessError } from '../../../errors.js';
-import { runSuite } from '../../../evals/run.js';
-import { splitReport } from '../../../evals/split.js';
+import { splitReport } from '../../../evals/report/split.js';
+import { runSuite } from '../../../evals/run/run.js';
 import { acceptProposal, revertLast } from '../../../rsi/accept/accept.js';
 import { readProposal, writeProposal } from '../../../rsi/accept/manual.js';
 import { Budget } from '../../../rsi/budget/budget.js';

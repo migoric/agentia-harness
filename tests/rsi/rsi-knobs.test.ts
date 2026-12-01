@@ -6,7 +6,7 @@ import { after, describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import type { AgentAsset, SkillAsset } from '../../src/assets/types.ts';
 import { HarnessError } from '../../src/errors.ts';
-import { summarize } from '../../src/evals/report.ts';
+import { summarize } from '../../src/evals/report/report.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 import {
   applyKnob,

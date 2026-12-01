@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { gate } from '../../src/evals/gate.ts';
-import { summarize, wilsonInterval } from '../../src/evals/report.ts';
-import { aggregateSamples } from '../../src/evals/sample.ts';
-import { significance } from '../../src/evals/significance.ts';
+import { gate } from '../../src/evals/gate/gate.ts';
+import { significance } from '../../src/evals/gate/significance.ts';
+import { summarize, wilsonInterval } from '../../src/evals/report/report.ts';
+import { aggregateSamples } from '../../src/evals/run/sample.ts';
 import type { CaseResult, EvalCase, EvalReport } from '../../src/evals/types.ts';
 
 const CASE: EvalCase = { name: 'a', task: '做点事', expect: {}, path: 'evals/a.md' };

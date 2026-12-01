@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { GateResult } from '../../src/evals/gate.ts';
-import { describeStruggle, struggleKinds, struggleScore } from '../../src/evals/struggle.ts';
+import type { GateResult } from '../../src/evals/gate/gate.ts';
+import { describeStruggle, struggleKinds, struggleScore } from '../../src/evals/run/struggle.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 import { attribute, collectFailures } from '../../src/rsi/detect/attribute.ts';
 import type { FailureMode, VerifyOutcome } from '../../src/rsi/types.ts';

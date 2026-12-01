@@ -8,7 +8,7 @@
  * 导入面不变：`types.ts` 把这里的东西原样 re-export，调用方继续从 `./types.js` 取。
  */
 
-import type { CaseResult } from './types.js';
+import type { CaseResult } from '../types.js';
 /**
  * 某个资产在一轮评测里被用到的统计。
  *

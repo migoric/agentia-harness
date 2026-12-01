@@ -5,7 +5,7 @@ import type { AssetSet } from '../../assets/types.js';
 import { findAsset } from '../../assets/types.js';
 import type { WorkspacePaths } from '../../config.js';
 import { HarnessError } from '../../errors.js';
-import { loadEvalCases } from '../../evals/load.js';
+import { loadEvalCases } from '../../evals/case/load.js';
 import {
   appendJournal,
   atomicWrite,

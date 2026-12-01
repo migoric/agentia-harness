@@ -7,7 +7,7 @@ import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import type { AssetSet, SkillAsset } from '../../src/assets/types.ts';
 import { loadConfig } from '../../src/config.ts';
-import type { GateResult } from '../../src/evals/gate.ts';
+import type { GateResult } from '../../src/evals/gate/gate.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 import { revertLast } from '../../src/rsi/accept/accept.ts';
 import { runCycle } from '../../src/rsi/loop.ts';

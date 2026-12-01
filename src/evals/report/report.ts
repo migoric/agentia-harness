@@ -9,9 +9,10 @@
  * `routeAccuracy` 缺席是「没测路由」不是「全派错」；`menuHashes` 缺席是「不知道」，
  * 而 `[]` 是「确认一条都没挂工具」。把两者压成一个数，回归门就会开始对噪声下结论。
  */
+
+import type { CaseResult, EvalReport, ReportEnv, RouteSlice, SliceResult } from '../types.js';
 import { aggregateHits, aggregateModels, unionOrUnknown } from './aggregate.js';
 import { routeSlices } from './route-slices.js';
-import type { CaseResult, EvalReport, ReportEnv, RouteSlice, SliceResult } from './types.js';
 
 /**
  * 全部用例采了同样多次才有共同的区间分母；任何一条缺席或数值不同 ⇒ `undefined`。

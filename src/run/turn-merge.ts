@@ -8,8 +8,8 @@
  *    而删掉之后没人会看到报错，只会看到「它一次都没调工具」。
  */
 
-import type { ToolInvocation } from '../evals/tool-events.js';
 import type { RunOutcome } from './runner.js';
+import type { ToolInvocation } from './tool-events.js';
 
 export interface MergedToolReadings {
   /** 缺席 = 任一轮没报（无从得知），不是「没调」 */

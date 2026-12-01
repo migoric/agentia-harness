@@ -1,5 +1,5 @@
+import type { CaseResult } from '../types.js';
 import type { RouteSlice } from './report-types.js';
-import type { CaseResult } from './types.js';
 
 /**
  * 路由分片 —— 「路由准确率掉了」到底是谁被抢了。

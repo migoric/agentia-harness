@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { HarnessError } from '../errors.js';
-import { list, parseFrontmatter, scalar } from '../util/frontmatter.js';
-import { readRubric } from './judge.js';
+import { HarnessError } from '../../errors.js';
+import { list, parseFrontmatter, scalar } from '../../util/frontmatter.js';
+import { readRubric } from '../judge/judge.js';
+import type { EvalCase, EvalExpect } from '../types.js';
 import {
   assignmentsOf,
   judgeGateOf,
@@ -17,7 +18,6 @@ import {
   tagsOf,
 } from './load-fields.js';
 import { readMemorySeed } from './memory-seed.js';
-import type { EvalCase, EvalExpect } from './types.js';
 import { expandVariants } from './variants.js';
 
 /** 用例 frontmatter 白名单：多写一个断言键就静默少一道门，比配置拼错更难发现 */

@@ -9,8 +9,8 @@ import {
   flakyCases,
   historyPath,
   readHistory,
-} from '../../src/evals/history.ts';
-import { summarize } from '../../src/evals/report.ts';
+} from '../../src/evals/report/history.ts';
+import { summarize } from '../../src/evals/report/report.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 
 function tmp(): { workspaceDir: string } {

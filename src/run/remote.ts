@@ -1,11 +1,11 @@
 import type { Trace } from '@migor/agentia';
 import { HarnessError } from '../errors.js';
-import type { StopReason } from '../evals/stop-reason.js';
 import type { CaseRunner } from './case-runner.js';
 import { costOf } from './cost.js';
 import { A2AClient, isPending, messageIdOf } from './remote-a2a.js';
 import { type A2AResult, capabilitiesOf, pollTaskIdOf, readingsOf } from './remote-metadata.js';
 import type { CostNote, RunOutcome } from './runner.js';
+import type { StopReason } from './stop-reason.js';
 import { mergeTraces } from './trace-merge.js';
 import { mergeToolReadings } from './turn-merge.js';
 

@@ -9,15 +9,15 @@ import {
 } from '@migor/agentia';
 import type { AgentAsset, AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
-import type { StopReason } from '../evals/stop-reason.js';
-import type { ToolInvocation } from '../evals/tool-events.js';
 import type { Assignment } from '../util/kv.js';
 import { buildApp } from './app.js';
 import { costOf, usageReported } from './cost.js';
 import { ensureEndpointEnv } from './endpoint.js';
 import { type AssemblyMenu, assemblyMenu } from './menu-tree.js';
 import { modelUsage } from './model-read.js';
+import type { StopReason } from './stop-reason.js';
 import { StubWorld } from './stub-world.js';
+import type { ToolInvocation } from './tool-events.js';
 import { costNoteOf, delegationFields, emptyTrace, tokensOf } from './trace-facts.js';
 import { mergeTraces } from './trace-merge.js';
 import { capabilityHits } from './trace-read.js';

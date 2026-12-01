@@ -1,5 +1,5 @@
-import type { GateResult } from '../evals/gate.js';
-import type { StruggleSummary } from '../evals/struggle.js';
+import type { GateResult } from '../evals/gate/gate.js';
+import type { StruggleSummary } from '../evals/run/struggle.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CodeJournal } from './code/types.js';
 import type { ChangeManifest } from './record/change-manifest.js';

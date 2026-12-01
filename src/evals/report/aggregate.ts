@@ -1,4 +1,4 @@
-import type { AssetHit, CaseResult } from './types.js';
+import type { AssetHit, CaseResult } from '../types.js';
 
 /**
  * `CaseResult[]` 的**聚合读数** —— 从单条结果拼出一轮的环境事实。

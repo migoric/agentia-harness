@@ -1,6 +1,6 @@
-import type { CaseRunner } from '../run/case-runner.js';
+import type { CaseRunner } from '../../run/case-runner.js';
+import type { CaseResult, EvalCase } from '../types.js';
 import { type OneShotOptions, runOne } from './run-one.js';
-import type { CaseResult, EvalCase } from './types.js';
 
 /**
  * 同一条用例**重复采样** N 次，聚成一个 `CaseResult`。

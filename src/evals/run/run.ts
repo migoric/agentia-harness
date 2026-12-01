@@ -1,20 +1,20 @@
 import { type ModelClient, mapWithConcurrency } from '@migor/agentia';
-import type { AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
-import { HarnessError } from '../errors.js';
-import { effectiveModel } from '../run/app.js';
-import type { CaseRunner } from '../run/case-runner.js';
-import { createRunner } from '../run/runner.js';
-import { harnessVersion } from '../version.js';
-import { ensureJudgeReady, type JudgeSettings } from './judge-gate.js';
-import { loadEvalCases } from './load.js';
-import { summarize } from './report.js';
+import type { AssetSet } from '../../assets/types.js';
+import type { HarnessConfig } from '../../config.js';
+import { HarnessError } from '../../errors.js';
+import { effectiveModel } from '../../run/app.js';
+import type { CaseRunner } from '../../run/case-runner.js';
+import { createRunner } from '../../run/runner.js';
+import { harnessVersion } from '../../version.js';
+import { loadEvalCases } from '../case/load.js';
+import { ensureJudgeReady, type JudgeSettings } from '../judge/judge-gate.js';
+import { summarize } from '../report/report.js';
+import { caseSetFingerprint, type EvalCase, type EvalReport } from '../types.js';
 import { runSampled } from './sample.js';
-import { caseSetFingerprint, type EvalCase, type EvalReport } from './types.js';
 
 // 工具事件提取的唯一实现搬到了 tool-events.ts（序列 / 次数 / 参数共用一份扫描）。
 // 保留从本模块再导出：index.ts 与既有测试一直从这里取 toolSequence。
-export { toolInvocations, toolSequence } from './tool-events.js';
+export { toolInvocations, toolSequence } from '../../run/tool-events.js';
 
 /**
  * 跑评测集。

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../../src/config.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
 import {
   draftsDir,
   promoteDraft,

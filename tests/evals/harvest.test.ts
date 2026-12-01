@@ -6,9 +6,9 @@ import { describe, it } from 'node:test';
 import { scriptedClient, type Trace } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config.ts';
-import { harvestCase } from '../../src/evals/harvest.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { runSuite } from '../../src/evals/run.ts';
+import { harvestCase } from '../../src/evals/case/harvest.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { runSuite } from '../../src/evals/run/run.ts';
 import { runCli } from '../support/cli.ts';
 
 const TRACE_ID = 'abc12345-dead-beef-0000-000000000001';

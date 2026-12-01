@@ -3,9 +3,9 @@ import { dirname, join as joinPath, relative as relativePath, resolve } from 'no
 import type { AssetSet } from '../../assets/types.js';
 import { type HarnessConfig, reportsDir } from '../../config.js';
 import { describeError, HarnessError } from '../../errors.js';
-import { appendRun } from '../../evals/history.js';
-import type { JudgeSettings } from '../../evals/judge-gate.js';
-import { assertCasesExist, runSuite, type SuiteTuning } from '../../evals/run.js';
+import type { JudgeSettings } from '../../evals/judge/judge-gate.js';
+import { appendRun } from '../../evals/report/history.js';
+import { assertCasesExist, runSuite, type SuiteTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
 import { effectiveModel } from '../../run/app.js';
 import type { CaseRunner } from '../../run/case-runner.js';

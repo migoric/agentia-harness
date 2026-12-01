@@ -8,8 +8,8 @@ import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { renderComparison, renderTrace } from '../../src/cli/render.ts';
 import { loadConfig } from '../../src/config.ts';
-import { gate } from '../../src/evals/gate.ts';
-import { runSuite } from '../../src/evals/run.ts';
+import { gate } from '../../src/evals/gate/gate.ts';
+import { runSuite } from '../../src/evals/run/run.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 import { runCli, tmpProject } from '../support/cli.ts';
 

@@ -2,7 +2,7 @@ import { AgentApp, SystemPrompt } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
 import { findAsset } from '../../assets/types.js';
 import { HarnessError } from '../../errors.js';
-import { pickTuning, runSuite } from '../../evals/run.js';
+import { pickTuning, runSuite } from '../../evals/run/run.js';
 import type { EvalCase, EvalReport } from '../../evals/types.js';
 import { costOf } from '../../run/cost.js';
 import { ensureEndpointEnv } from '../../run/endpoint.js';

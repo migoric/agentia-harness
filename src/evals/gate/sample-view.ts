@@ -1,4 +1,4 @@
-import type { EvalReport } from './types.js';
+import type { EvalReport } from '../types.js';
 
 /**
  * 样本级视图 —— 把「两边各跑了 n 次」变成同一把尺子。

@@ -1,4 +1,4 @@
-import { struggleScore } from '../../evals/struggle.js';
+import { struggleScore } from '../../evals/run/struggle.js';
 import type { FailureMode, VerifyOutcome } from '../types.js';
 
 /**

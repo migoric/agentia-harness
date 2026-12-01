@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { parseCsv } from '../../src/evals/variants.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { parseCsv } from '../../src/evals/case/variants.ts';
 
 /**
  * 参数化用例 —— 一条模板 × N 行数据。

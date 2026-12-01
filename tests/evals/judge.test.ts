@@ -6,9 +6,9 @@ import { describe, it } from 'node:test';
 import { type ModelClient, scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config.ts';
-import { judgeOnce, readRubric } from '../../src/evals/judge.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { pickTuning, runSuite } from '../../src/evals/run.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { judgeOnce, readRubric } from '../../src/evals/judge/judge.ts';
+import { pickTuning, runSuite } from '../../src/evals/run/run.ts';
 import { caseSetFingerprint } from '../../src/evals/types.ts';
 
 /**

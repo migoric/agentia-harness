@@ -5,8 +5,9 @@
  * 这里是**判定标准本身**。分开的好处是改一条断言时只需要看这个文件（它现在也是
  * 全仓唯一该出现「哪些断言存在」的地方）。
  */
-import type { Assignment as KvAssignment } from '../util/kv.js';
-import type { StopReason } from './stop-reason.js';
+
+import type { StopReason } from '../../run/stop-reason.js';
+import type { Assignment as KvAssignment } from '../../util/kv.js';
 
 export interface ToolArgExpect {
   readonly tool: string;

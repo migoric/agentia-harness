@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { assemblyMenu } from '../../src/run/menu-tree.ts';
 
 /**

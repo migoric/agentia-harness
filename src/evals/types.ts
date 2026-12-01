@@ -16,17 +16,16 @@
  * 可以凑，但订单状态是不是 refunded 只有世界知道。
  */
 
-import { fingerprint } from '../util/hash.js';
-import type { Assignment, EffectReading, EvalExpect } from './eval-expect.js';
-import { type JudgeRecord, type Rubric, rubricFingerprint } from './judge.js';
-import type { StopReason } from './stop-reason.js';
-import type { StruggleSummary } from './struggle.js';
+import type { StopReason } from '../run/stop-reason.js';
+import type { Assignment, EffectReading, EvalExpect } from './case/eval-expect.js';
+import type { JudgeRecord, Rubric } from './judge/judge.js';
+import type { StruggleSummary } from './run/struggle.js';
 
+export { isStopReason, STOP_REASONS, type StopReason } from '../run/stop-reason.js';
 // 从 `types.ts` 一个入口全部拿到（老代码都是这么 import 的）。真正的定义在
 // `eval-expect.ts`（判定标准）与 `stop-reason.ts`（收尾词表）—— 那两个模块能单独
 // 被读，而「一条用例长什么样」留在这里。
-export type { Assignment, EffectReading, EvalExpect, ToolArgExpect } from './eval-expect.js';
-export { isStopReason, STOP_REASONS, type StopReason } from './stop-reason.js';
+export type { Assignment, EffectReading, EvalExpect, ToolArgExpect } from './case/eval-expect.js';
 
 /**
  * 用例的分组。`train` 参与归因与提案；`holdout` 只在候选选定后验一次。
@@ -351,49 +350,18 @@ export interface CaseResult {
   readonly routeDisagreement?: number | undefined;
 }
 
+/**
+ * 用例集指纹住在 `case/fingerprint.ts`：同一个问题（「哪些字段算判定标准」）在那边能
+ * 单独被读到，而这里只留形状。re-export 保持既有导入面（`from './types.js'`）不变。
+ */
+export { caseSetFingerprint } from './case/fingerprint.js';
 // 报告侧类型定义在 `report-types.ts`：本文件已到 400 行上限，而两者的变化原因不同 ——
 // 这里定义「一条用例长什么样」，那里定义「一轮跑分长什么样」。
 // 类型 re-export 保持既有导入面（`from './types.js'`）不变。
-export type { AssetHit, EvalReport, ReportEnv, RouteSlice, SliceResult } from './report-types.js';
-
-/**
- * 用例集指纹：名字 + 任务原文 + 后续轮次 + 断言 + 分组，按名字排序后取哈希。
- *
- * **不含 `path`**：把 `evals/a.md` 改名成 `evals/01-a.md` 不该让两份报告失去可比性 ——
- * 指纹要覆盖「判定标准」，不覆盖「文件放哪」。
- */
-export function caseSetFingerprint(cases: readonly EvalCase[]): string {
-  const rows = cases
-    .map((c) => ({
-      name: c.name,
-      task: c.task,
-      followUps: c.followUps ?? [],
-      expect: c.expect,
-      split: c.split ?? 'train',
-      // 批次号进指纹：重新分期等于换了留出集，而「这批验过的东西」与之前那批不是同一把尺子。
-      // 只在有值时进 —— 给每条老用例平白加一个 `phase: undefined` 会让所有既有报告
-      // 立刻变成「用例集变了」（与下面 memoryKeys 同一个理由）。
-      ...(c.phase !== undefined ? { phase: c.phase } : {}),
-      // 只在**非空**时进指纹：给每条老用例平白加一个 `memoryKeys: []` 会让所有
-      // 既有报告立刻变成「用例集变了」，那不是判定标准变了，只是我们换了个写法
-      ...(c.memoryKeys !== undefined && c.memoryKeys.length > 0
-        ? { memoryKeys: c.memoryKeys }
-        : {}),
-      // 起点也是判定标准的一部分：`seed` 与 `memorySeed` 换了，测的就不是同一个场景。
-      // 不进指纹的后果是「改了前置状态」被读成「模型退步」—— 而这类改动通常只改一行，
-      // 没人会想到要去查用例集指纹。同样只在有值时进（老用例不必改写）。
-      ...(c.seed !== undefined && c.seed.length > 0 ? { seed: c.seed } : {}),
-      ...(c.memorySeed !== undefined ? { memorySeed: c.memorySeed } : {}),
-      // 评分清单同理：改一条问句就是改判定标准，而清单是**另一个文件**，
-      // 不把它折进指纹的话「同一批用例集」会在清单被改后仍然显得可比
-      ...(c.judgeRubric !== undefined
-        ? {
-            judge: rubricFingerprint(c.judgeRubric),
-            judgeMin: c.judgeMin ?? 1,
-            judgeGate: c.judgeGate === true,
-          }
-        : {}),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return fingerprint(JSON.stringify(rows));
-}
+export type {
+  AssetHit,
+  EvalReport,
+  ReportEnv,
+  RouteSlice,
+  SliceResult,
+} from './report/report-types.js';

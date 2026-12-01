@@ -9,10 +9,10 @@
  * 症状都是**静默**——断言少一道门、分片少一个域、留出集少一批，而报告看起来正常。
  */
 
-import { HarnessError } from '../errors.js';
-import { readAssignment } from '../util/kv.js';
-import { isStopReason, STOP_REASONS, type StopReason } from './stop-reason.js';
-import type { Assignment, ToolArgExpect } from './types.js';
+import { HarnessError } from '../../errors.js';
+import { isStopReason, STOP_REASONS, type StopReason } from '../../run/stop-reason.js';
+import { readAssignment } from '../../util/kv.js';
+import type { Assignment, ToolArgExpect } from '../types.js';
 
 /**
  * 多轮用例的轮次分隔符 —— 正文里单独一行写成 `<!-- turn -->`。

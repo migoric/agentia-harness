@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { reportsDir, type WorkspacePaths } from '../../config.js';
-import { reportSchemaVersion } from '../../evals/report.js';
+import { reportSchemaVersion } from '../../evals/report/report.js';
 
 // 目录归属只有一处（`config.reportsDir`）：写侧 `eval --save` 与这里必须是同一个
 // 字符串，否则「跑完看不到报告」。这里重导出是为了让只读面内部的调用点照旧。

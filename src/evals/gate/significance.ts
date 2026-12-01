@@ -1,4 +1,4 @@
-import type { EvalReport } from './types.js';
+import type { EvalReport } from '../types.js';
 
 /**
  * 「这次下降是真的吗」—— 唯一一处给 `gate` 的否决权加统计前提的地方。

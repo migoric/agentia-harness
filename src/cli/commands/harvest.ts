@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { HarnessError } from '../../errors.js';
-import { harvestCase } from '../../evals/harvest.js';
-import { loadEvalCases, TURN_SEPARATOR } from '../../evals/load.js';
+import { harvestCase } from '../../evals/case/harvest.js';
+import { loadEvalCases, TURN_SEPARATOR } from '../../evals/case/load.js';
 import type { EvalReport } from '../../evals/types.js';
 import { boolFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';

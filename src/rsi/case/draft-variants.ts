@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { HarnessError } from '../../errors.js';
+import { parseCsv, type VariantRow } from '../../evals/case/variants.js';
 import type { EvalCase } from '../../evals/types.js';
-import { parseCsv, type VariantRow } from '../../evals/variants.js';
 
 /**
  * 参数化模板的起草 —— 「这条断言对**每一行数据**都成立吗」。

@@ -6,8 +6,9 @@
  * | 层 | 做什么 | 依赖 |
  * |---|---|---|
  * | `assets/` | 把 Markdown 变成可装配、可锁版本的能力 | 无（纯文件） |
- * | `run/` + `evals/` | 装配、执行、断言、回归门 | agentia |
- * | `rsi/` | 采集→归因→提案→验证→采纳（`code/` 是 L2：补丁验证与回滚） | 上面两层 |
+ * | `run/` | 装配与执行：一次运行、trace 事实（工具调用、收尾原因） | agentia |
+ * | `evals/` | 断言与回归门：用例、跑分、报告、否决权 | agentia + `run/` |
+ * | `rsi/` | 采集→归因→提案→验证→采纳（`code/` 是 L2：补丁验证与回滚） | 上面三层 |
  * | `store/` | 盘/库两个后端 + `read/` 里的读数适配器 | `rsi/` 与下面诸层 |
  *
  * `rsi/` 不直接调用模型做「归因」，只在「提案」一步用模型 —— 归因必须确定，
@@ -18,6 +19,11 @@
  * `detect/` `propose/` `verify/` `accept/` `case/` `code/` `cycle/`），根目录只留
  * `loop.ts`（入口）与 `types.ts` / `options.ts` / `paths.ts`（共享词汇）。「谁可以依赖谁」
  * 不是注释里的约定：`tests/architecture.test.ts` 逐条断言，`AGENTS.md` 第一节是同一张表。
+ *
+ * `evals/` 同理：28 个文件曾经平铺，现在按「用例从哪来 → 怎么跑 → 说了什么 → 该不该
+ * 否决」分成 `case/` `run/` `report/` `gate/`，外加谁都认识、却不出门一步的 `judge/`；
+ * 根只留 `types.ts`。这一层同时钉住与 `run/` 的分界：执行层不认识断言，所以两边都要读的
+ * `tool-events` 与 `stop-reason` 住 `run/`。
  */
 
 export { discoverAssets } from './assets/discover.js';
@@ -45,14 +51,15 @@ export {
 } from './assets/types.js';
 export { CONFIG_FILENAME, type HarnessConfig, loadConfig, type ModelPrice } from './config.js';
 export { describeError, HarnessError, type HarnessErrorCode, isHarnessError } from './errors.js';
-export { type GateOptions, type GateResult, gate } from './evals/gate.js';
-export { type HarvestedCase, harvestCase } from './evals/harvest.js';
-export { loadEvalCases, TURN_SEPARATOR } from './evals/load.js';
+export { type HarvestedCase, harvestCase } from './evals/case/harvest.js';
+export { loadEvalCases, TURN_SEPARATOR } from './evals/case/load.js';
+export { type GateOptions, type GateResult, gate } from './evals/gate/gate.js';
 export {
   EVAL_REPORT_SCHEMA_VERSION,
   reportSchemaVersion,
   summarize,
-} from './evals/report.js';
+} from './evals/report/report.js';
+export { HOLDOUT_GATE_OPTIONS, type SplitViews, splitReport } from './evals/report/split.js';
 export {
   check,
   type RunSuiteOptions,
@@ -60,8 +67,7 @@ export {
   type SuiteTuning,
   toolInvocations,
   toolSequence,
-} from './evals/run.js';
-export { HOLDOUT_GATE_OPTIONS, type SplitViews, splitReport } from './evals/split.js';
+} from './evals/run/run.js';
 export {
   type AssetHit,
   type CaseResult,

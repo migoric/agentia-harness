@@ -1,4 +1,9 @@
-import { type CaseTrend, caseTrends, historyPath, readHistory } from '../../evals/history.js';
+import {
+  type CaseTrend,
+  caseTrends,
+  historyPath,
+  readHistory,
+} from '../../evals/report/history.js';
 import { boolFlag, numFlag } from '../args.js';
 import type { CliContext } from '../context.js';
 import { json, say, warn } from '../output.js';

@@ -1,5 +1,5 @@
 import { type StruggleSignals, struggleSignals, type Trace } from '@migor/agentia';
-import type { CaseResult } from './types.js';
+import type { CaseResult } from '../types.js';
 
 /**
  * 挣扎信号 —— 「断言过了，但过程很费劲」的机械证据。

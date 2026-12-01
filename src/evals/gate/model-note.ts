@@ -5,7 +5,7 @@
  * 无关。混在一起时它只能经由完整的两份报告被测到（造两份报告才验得到一个字符串），
  * 而它恰恰是最容易写成「看起来说了、其实没说」的地方。
  */
-import type { EvalReport } from './types.js';
+import type { EvalReport } from '../types.js';
 
 /** 报告里的模型集合；老报告没有 `models` 时用单值 `model` 造一个一元素集合 */
 export function modelSetOf(r: EvalReport): readonly string[] | undefined {

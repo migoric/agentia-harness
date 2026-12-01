@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { gate } from '../../src/evals/gate.ts';
-import { summarize } from '../../src/evals/report.ts';
+import { gate } from '../../src/evals/gate/gate.ts';
+import { summarize } from '../../src/evals/report/report.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 
 function sample(name: string, passed: boolean): CaseResult {

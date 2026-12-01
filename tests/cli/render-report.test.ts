@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { renderReport } from '../../src/cli/render.js';
-import { summarize } from '../../src/evals/report.js';
+import { summarize } from '../../src/evals/report/report.js';
 import type { CaseResult } from '../../src/evals/types.js';
 
 /**

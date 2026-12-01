@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { HarnessError } from '../errors.js';
+import { HarnessError } from '../../errors.js';
 
 /**
  * 记忆种子的文件格式 —— 「这条用例开跑前，agent 的记忆里已经有什么」。

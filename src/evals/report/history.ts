@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { WorkspacePaths } from '../config.js';
-import type { CaseResult, EvalReport } from './types.js';
+import type { WorkspacePaths } from '../../config.js';
+import type { CaseResult, EvalReport } from '../types.js';
 
 /**
  * 用例级历史账本 —— 评测台与「跑一次脚本」的分界线。

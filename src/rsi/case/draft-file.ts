@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { HarnessConfig } from '../../config.js';
 import { HarnessError } from '../../errors.js';
-import { loadEvalCases } from '../../evals/load.js';
+import { loadEvalCases } from '../../evals/case/load.js';
 import type { EvalCase, EvalExpect } from '../../evals/types.js';
 import { atomicWrite } from '../record/journal.js';
 import type { RunReading } from './draft.js';

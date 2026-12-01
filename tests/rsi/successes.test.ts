@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../../src/config.ts';
-import type { GateResult } from '../../src/evals/gate.ts';
+import type { GateResult } from '../../src/evals/gate/gate.ts';
 import type { EvalReport } from '../../src/evals/types.ts';
 import { renderPrompt } from '../../src/rsi/propose/propose-prompt.ts';
 import { renderSuccesses, successesOf } from '../../src/rsi/propose/successes.ts';

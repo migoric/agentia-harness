@@ -1,5 +1,5 @@
 import { type AgentStopReason, isSuccessStopReason } from '@migor/agentia';
-import { describeStruggle, struggleKinds, struggleScore } from '../../evals/struggle.js';
+import { describeStruggle, struggleKinds, struggleScore } from '../../evals/run/struggle.js';
 import type { EvalReport } from '../../evals/types.js';
 import { fingerprint } from '../../util/hash.js';
 import type { FailureKind, FailureMode, FailureSample, TargetHint } from '../types.js';

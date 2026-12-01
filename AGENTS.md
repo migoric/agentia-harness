@@ -41,6 +41,28 @@ rsi/loop.ts · types.ts · options.ts · paths.ts     ← 域入口 + 共享词�
 - `rsi/` 根目录只放那四个文件。新模块落到对应子域，否则又会退回「72 个文件平铺」。
 - `store/` **不许** import `server/` 与 `cli/`。读数适配器住 `store/read/`；宿主反过来依赖它。
 
+### `evals/` 内部：按「一条用例走完的四个阶段」分区
+
+```
+evals/types.ts              ← 共享词汇：一条用例、一份报告的形状（根只放这一个）
+  judge/    判官：评分标准、校准门            ← 唯一用模型的一步，谁也不认识它之外的
+  case/     用例从哪来：加载、字段、参数化、记忆种子、trace 回流
+  report/   跑完说了什么：聚合、路由分片、train/holdout 拆分、历史账本
+  run/      怎么跑：装配一轮、单次运行、重复采样、断言、挣扎信号
+  gate/     该不该否决：判据表、显著性与样本视图、按历史改写的那一条
+```
+
+规则的表述是「向下」而非「先后」：`report/` 排在 `run/` 前面，是因为 `run.ts` 调用
+`report/` 的 `summarize()`，不是因为报告比运行早发生。八条断言在
+`tests/architecture.test.ts`，越界即红。
+
+- `evals/` 根目录只放 `types.ts`。新模块落到上面五个之一。
+- 子域之间**只许向下依赖**。要共用形状就写进 `evals/types.ts`，不要新开一个横切文件——
+  横切文件一旦出现，五个子域会各自与它耦合，等于没分。
+- `run/` **不许** import `evals/`。执行层产出 `RunOutcome`/`Trace`，评测台在它之上做判定；
+  反过来的症状是「改评测口径，`run/` 跟着编译失败」。两边都要读的 trace 事实
+  （`tool-events`、`stop-reason`）住 `run/`。
+
 其它：
 
 - `assets/` 不 import 任何 agentia 的东西，也不 import `run/`。它是纯文件层，因此在
@@ -183,7 +205,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   静默失效。`EvalReport.costKnown` 由**逐条**读数推导 —— 拿总和 `> 0` 当「有读数」是错的。
 - **`agentia` 把模型层错误收成 `stopReason: 'error'` 而不是抛异常**，且 `error.retryable`
   常为 `false`（裸 Error 会被归类为 unknown）。harness 的重试语义**不看**那个字段，
-  理由写在 `evals/run.ts` 的注释里。
+  理由写在 `evals/run/run.ts` 的注释里。
 - **端点走环境变量是唯一能覆盖所有调用点的方式**。agentia 的默认客户端是**每次 run 现造**
   的（技能子循环、RSI 提案器各造各的），显式注入 client 传不进子循环 —— 那会让
   「主 agent 走 DeepSeek、技能偷偷走官方端点」静默发生。所以 `endpoint` 段落到
@@ -208,7 +230,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   （端点没报计量，改不了配置）。合并成一句「没有成本」会把人引向错误的动作。
 - **拼错的键必须当场炸**：配置顶层 / `endpoint` / `pricing` / `code` 的未知键
   （`config.ts` 的 `rejectUnknownKeys`）、eval frontmatter 的未知 `expect_*`
-  （`evals/load.ts`）、CLI 的未知 flag（`cli/args.ts` 的 `assertKnownFlags`）都拒绝。
+  （`evals/case/load.ts`）、CLI 的未知 flag（`cli/args.ts` 的 `assertKnownFlags`）都拒绝。
   `numFlag` 对非数字抛错而不是返回 `undefined` —— 后者会让 `--timeout abc` 变成
   「不设超时」且命令返回 0。预算 / 迭代上限必须是正数，因为 `0` 在 agentia 里是
   「不设上限」。新增配置字段或 CLI flag 时，记得同步白名单与 HELP。
@@ -219,7 +241,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   runner 与提案器都用它，别再各写一份 `usage.missing` 字面量。
 - **RSI 的 cycle JSON 与 journal 一样原子写**（`rsi/record/journal.ts` 的 `atomicWrite`）：
   半截审计记录比没有更糟。
-- **工具事件只有一个出口**：`evals/tool-events.ts` 的 `toolInvocations()`。序列、次数、
+- **工具事件只有一个出口**：`run/tool-events.ts` 的 `toolInvocations()`。序列、次数、
   参数三种断言共用同一份扫描；上游把 `tool.input` 改名时，靠真实 trace 的测试报警
   （字面量不能 import，它不在 agentia 公共导出面）。
 - **trace 里没有任务原文**：root span 只记模型与配置。`harvest` 的 task 必须来自
@@ -274,7 +296,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
    预测 / 风险。预测**不许事后倒推**，否则验证结果会污染假设。清单随采纳进 journal；
    `rsi/record/ledger.ts` 再把它与 cycle 的实际门结果拼成「当初的预测兑现了没有」。
    被拒的提案也进账本 —— RSI 最值钱的知识往往是「试过但没兑现」。
-3. **留出可观测**：`evals/split.ts` 拆 train / holdout。归因与候选排序**只准看 train**；
+3. **留出可观测**：`evals/report/split.ts` 拆 train / holdout。归因与候选排序**只准看 train**；
    留出集在赢家选定后只跑**一次**，用**默认门**，不过就整轮不采纳 —— 回头试第二个
    候选会让留出集退化成第二个调参集。`acceptProposal` 里还有第二道闸：留出集退步、
    或工程配了 holdout 却没有留出集验证结果，都拒绝落盘。它是内部可信入口，手伪造

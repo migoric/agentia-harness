@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { gate } from '../../src/evals/gate.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { summarize } from '../../src/evals/report.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { gate } from '../../src/evals/gate/gate.ts';
+import { summarize } from '../../src/evals/report/report.ts';
 import { type CaseResult, caseSetFingerprint, type EvalReport } from '../../src/evals/types.ts';
 
 /**

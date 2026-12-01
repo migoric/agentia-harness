@@ -2,7 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkspacePaths } from '../../../config.js';
 import { describeError } from '../../../errors.js';
-import { loadEvalCases } from '../../../evals/load.js';
+import { loadEvalCases } from '../../../evals/case/load.js';
 import { classifyAcceptRecovery } from '../../../rsi/accept/commit.js';
 import { cyclesDir } from '../../../rsi/paths.js';
 import { readJournal } from '../../../rsi/record/journal.js';

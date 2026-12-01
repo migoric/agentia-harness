@@ -12,12 +12,12 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { GateResult } from '../../src/evals/gate.ts';
+import type { GateResult } from '../../src/evals/gate/gate.ts';
 import {
   EVAL_REPORT_SCHEMA_VERSION,
   reportSchemaVersion,
   summarize,
-} from '../../src/evals/report.ts';
+} from '../../src/evals/report/report.ts';
 import type { CaseResult, EvalReport } from '../../src/evals/types.ts';
 import type { VerifyOutcome } from '../../src/rsi/types.ts';
 import { isWorthAccepting, whyNotWorthAccepting } from '../../src/rsi/verify/verify.ts';

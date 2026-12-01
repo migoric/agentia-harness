@@ -6,10 +6,10 @@ import { describe, it } from 'node:test';
 import { scriptedClient, type Trace } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config.ts';
-import { gate } from '../../src/evals/gate.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { summarize } from '../../src/evals/report.ts';
-import { check, runSuite, toolSequence } from '../../src/evals/run.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { gate } from '../../src/evals/gate/gate.ts';
+import { summarize } from '../../src/evals/report/report.ts';
+import { check, runSuite, toolSequence } from '../../src/evals/run/run.ts';
 import {
   type CaseResult,
   caseSetFingerprint,

@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAnthropicClient, type ModelClient } from '@migor/agentia';
-import type { HarnessConfig } from '../config.js';
-import { HarnessError } from '../errors.js';
-import { ensureEndpointEnv } from '../run/endpoint.js';
+import type { HarnessConfig } from '../../config.js';
+import { HarnessError } from '../../errors.js';
+import { ensureEndpointEnv } from '../../run/endpoint.js';
+import type { EvalCase } from '../types.js';
 import {
   assertCalibrated,
   type Calibration,
@@ -13,7 +14,6 @@ import {
   readRubric,
   rubricFingerprint,
 } from './judge.js';
-import type { EvalCase } from './types.js';
 
 /**
  * 判官的**开跑前**条件 —— 全在这一个文件里，因为它们是同一件事的三面：

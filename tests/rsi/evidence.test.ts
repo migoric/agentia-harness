@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config.ts';
-import { runSuite } from '../../src/evals/run.ts';
+import { runSuite } from '../../src/evals/run/run.ts';
 import { buildEvidenceCorpus } from '../../src/rsi/detect/evidence.ts';
 
 const USAGE = {

@@ -9,7 +9,7 @@
  * 模块里。本文件被 `loop.ts` 独占，别处不该 import（它是编排的私有管道）。
  */
 
-import { pickTuning } from '../../evals/run.js';
+import { pickTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
 import type { CycleOptions } from '../options.js';
 import { proposeAlternate } from '../propose/alternate.js';

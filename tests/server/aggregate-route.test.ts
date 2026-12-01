@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { noisyRouteDrops, routeDrops, routeSlices } from '../../src/evals/route-slices.ts';
-import { aggregateSamples } from '../../src/evals/sample.ts';
+import { noisyRouteDrops, routeDrops, routeSlices } from '../../src/evals/report/route-slices.ts';
+import { aggregateSamples } from '../../src/evals/run/sample.ts';
 import type { CaseResult, EvalCase } from '../../src/evals/types.ts';
 
 const CASE: EvalCase = {

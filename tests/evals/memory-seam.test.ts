@@ -6,8 +6,8 @@ import { describe, it } from 'node:test';
 import { type MemoryStore, scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config.ts';
-import { loadEvalCases } from '../../src/evals/load.ts';
-import { runSuite } from '../../src/evals/run.ts';
+import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { runSuite } from '../../src/evals/run/run.ts';
 import { caseSetFingerprint } from '../../src/evals/types.ts';
 import { createRunner } from '../../src/run/runner.ts';
 

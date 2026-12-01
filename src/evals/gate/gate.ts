@@ -1,10 +1,10 @@
-import { sameModelSet } from '../run/model-read.js';
-import { usd } from '../util/usd.js';
+import { sameModelSet } from '../../run/model-read.js';
+import { usd } from '../../util/usd.js';
+import type { EvalReport } from '../types.js';
 import type { GateOptions, GateResult } from './gate-types.js';
 import { modelNoteOf, modelSetOf } from './model-note.js';
 import { sampleView } from './sample-view.js';
 import { significance } from './significance.js';
-import type { EvalReport } from './types.js';
 import { regressionVerdict } from './verdict.js';
 
 /**

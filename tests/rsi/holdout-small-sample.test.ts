@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { GateResult } from '../../src/evals/gate.ts';
+import type { GateResult } from '../../src/evals/gate/gate.ts';
 import { noteSmallSample } from '../../src/rsi/verify/holdout.ts';
 
 /**

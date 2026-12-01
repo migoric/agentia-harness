@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
-import { HarnessError } from '../errors.js';
-import { fingerprint } from '../util/hash.js';
+import { HarnessError } from '../../errors.js';
+import { fingerprint } from '../../util/hash.js';
 
 /**
  * 判官 —— 开放式质量的**唯一**合法入口。
