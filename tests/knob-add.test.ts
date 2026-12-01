@@ -13,6 +13,7 @@ import {
   sameNameSet,
 } from '../src/rsi/knob-add.ts';
 import { knobBlocked, validateKnob } from '../src/rsi/knobs.ts';
+import { settingFacts } from '../src/rsi/setting-facts.ts';
 import { revertAsset } from '../src/rsi/settings.ts';
 import { assemblyMenu } from '../src/run/menu-tree.ts';
 
@@ -353,5 +354,30 @@ describe('辅助判据', () => {
       }) ?? '',
       /menuOf/,
     );
+  });
+});
+
+describe('提案提示词知道「还能加什么」', () => {
+  const hintOf = (key: string, menuArg?: CapabilityMenu): string =>
+    settingFacts(agent(), 2, menuArg).find((f) => f.key === key)?.hint ?? '';
+
+  it('给出工程里已存在、当前没挂的名字（退役的不算）', () => {
+    const h = hintOf('tools', menu());
+    assert.match(h, /还能加/);
+    assert.match(h, /issue_refund/);
+    assert.doesNotMatch(h, /legacy/, '退役技能不能出现在「可加」清单里');
+  });
+
+  it('不给清单就不出现这一句 —— 宁可不提，也不给一份猜出来的清单', () => {
+    assert.doesNotMatch(hintOf('tools'), /还能加/);
+  });
+
+  it('未声明 = 全部可用 ⇒ 明确说「没有可加的」，免得它白写一条空操作提案', () => {
+    const facts = settingFacts(
+      agent({ businessToolsDeclared: false, businessTools: [] }),
+      2,
+      menu(),
+    );
+    assert.match(facts.find((f) => f.key === 'businessTools')?.hint ?? '', /没有可加/);
   });
 });
