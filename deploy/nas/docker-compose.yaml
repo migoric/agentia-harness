@@ -75,6 +75,11 @@ services:
         # 工作区相反：它是数据，只在**没有**时才灌一次，绝不用包覆盖运营者的产物。
         if [ ! -f /app/.bundle-stamp ] || [ /tmp/app.tar.gz -nt /app/.bundle-stamp ]; then
           echo "解开运行时包到 /app"
+          # 清掉旧的 dist：tar 是**合并**，不是替换。不清的话，文件改名/拆分之后旧文件
+          # 会一直躺在 /app/dist 里（实测 0.8.1→0.8.2：新的 evals/run/ 与旧的 evals/run.js
+          # 同时存在），于是「容器跑的是新代码吗」这个问题没法只看目录回答。
+          # dist 完全由包提供，node_modules 与 package.json 则按 diff 合并即可（更快）。
+          rm -rf /app/dist
           tar -xzf /tmp/app.tar.gz -C /app
           touch /app/.bundle-stamp
         fi

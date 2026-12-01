@@ -198,6 +198,11 @@ unc docker compose up --name agentia-harness-nas --path /volume1/docker/agentia-
    上传新包后重启仍在跑旧代码。现在用 `/app/.bundle-stamp` 与 `app.tar.gz` 比 mtime，
    并且显式带上 `! -f .bundle-stamp`（`-nt` 在戳不存在时的语义各家不同）。
    工作区相反：只在 `harness.config.json` 不存在时灌，绝不用包覆盖运营者的产物。
+7. **tar 是合并，不是替换 —— 解包前必须清 `dist`。** 0.8.1→0.8.2 实测：`evals/` 拆成
+   子域后，新的 `evals/run/` 与旧的 `evals/run.js` 在 `/app/dist` 里同时存在。功能上
+   无害（`index.js` 只 import 新路径），但「容器跑的是新代码吗」这个问题从此没法只看
+   目录回答 —— 而部署验证要的正是这个。现在 compose 里 `rm -rf /app/dist` 再解包：
+   `dist` 完全由包提供，`node_modules` 仍按 diff 合并（每次全删重解没必要，2.3MB 也要几秒）。
 
 ### 验证
 
