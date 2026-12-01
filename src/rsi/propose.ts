@@ -11,6 +11,7 @@ import { HarnessError } from '../errors.js';
 import { effectiveModel } from '../run/app.js';
 import { costOf } from '../run/cost.js';
 import { ensureEndpointEnv } from '../run/endpoint.js';
+import { applyEdits, parseEdits } from './edits.js';
 import type { KnobLevel } from './knobs.js';
 import { type ManifestFacts, manifestFor } from './manifest.js';
 import {
@@ -332,6 +333,18 @@ export class LlmProposer implements Proposer {
     else this.spentUsd += c;
     const text = result.finalText.trim();
     if (text === 'NONE' || text === '') return null;
+    // 最小编辑（A1）：提案可以直接交 `{"edits":[{find,replace}]}`，在这里折算成新正文。
+    // 落盘形状不变（`AssetPatch.before/after` 仍是全文），所以验证/采纳/回滚/账本
+    // 一个字都不用改 —— 这一层只回答「怎么从 before 得到 after」。
+    // 折算失败（定位不唯一、找不到、自相矛盾）**不退回正文**：那会把一条坏补丁
+    // 静默当成一条坏改写，错误信息指错方向
+    const edits = parseEdits(stripFence(text));
+    if (edits !== undefined) {
+      return {
+        body: applyEdits(current, edits, `proposal:${asset.name} (${mode.id})`),
+        settings: {},
+      };
+    }
     // 提案可带白名单 frontmatter 头（改策略）—— 在这里拆出 settings 与正文，
     // 非白名单字段会整份拒。机器校验在 parseProposalBody，提示词约束在 PROPOSER_SYSTEM。
     const parsed = parseProposalBody(
