@@ -285,6 +285,19 @@ export interface CaseResult {
   /** 本次实际委派过的子 agent（去重） */
   readonly subagents: readonly string[];
   /**
+   * 委派读数（S1）：次数 / 空手次数 / 最大深度 / 空手的子 agent。
+   *
+   * 单独记而不是从 `subagents` 反推：那个是**名字集合**，说不出「委派过去之后干了什么」。
+   * 0.8.0 的事故（子 agent 没挂工具 ⇒ 每次委派都空手）在只有名字的报告里完全不可见，
+   * 而它正是结构优化最容易踩的那条路。
+   *
+   * 缺席 = 老报告 / 远程（对方没报这组读数），不写 0。
+   */
+  readonly delegations?: number | undefined;
+  readonly emptyDelegations?: number | undefined;
+  readonly delegationDepth?: number | undefined;
+  readonly emptyHanded?: readonly string[] | undefined;
+  /**
    * 本条的**菜单签名**（run 根属性 `tools.menuHash`，上游 0.10.15 起有常量名）。
    *
    * 与 `models` 并列而不是并进 `tokens` 那一堆：它回答的不是「花了多少」，而是

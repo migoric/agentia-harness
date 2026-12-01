@@ -101,6 +101,10 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     // 仍是事实。与环境事实（下面那几个）不是一类 —— 那些要求「全都一样」才有意义
     skills: union(samples.map((s) => s.skills)),
     subagents: union(samples.map((s) => s.subagents)),
+    // 委派读数按**求和**（次数是可加的），深度取最大（「最深委派了几层」）。
+    // 空手名单走并集：一次采样里空手过的子 agent 就是「这条用例空手过的」，
+    // 另一轮它用了工具也不改变「它曾经空手」这个事实
+    ...delegationFields(samples),
     ...(c.route === undefined ? {} : { expectRoute: c.route }),
     ...routeField(samples),
     ...consistentModels(samples),
@@ -113,6 +117,19 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     // 「回查这一次」——失败样本的世界状态正是要修的那个现场，而全过时 N 份必然一致
     ...(rep.effects === undefined ? {} : { effects: rep.effects }),
     ...judgeField(samples),
+  };
+}
+
+/** 采样聚合里的委派四字段：次数求和、深度取最大、空手并集（缺席仍缺席） */
+function delegationFields(
+  samples: readonly CaseResult[],
+): Pick<CaseResult, 'delegations' | 'emptyDelegations' | 'delegationDepth' | 'emptyHanded'> {
+  if (!samples.some((s) => s.delegations !== undefined)) return {};
+  return {
+    delegations: samples.reduce((sum, s) => sum + (s.delegations ?? 0), 0),
+    emptyDelegations: samples.reduce((sum, s) => sum + (s.emptyDelegations ?? 0), 0),
+    delegationDepth: Math.max(0, ...samples.map((s) => s.delegationDepth ?? 0)),
+    emptyHanded: union(samples.map((s) => s.emptyHanded ?? [])),
   };
 }
 

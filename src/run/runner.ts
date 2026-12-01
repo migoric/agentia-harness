@@ -18,6 +18,7 @@ import { ensureEndpointEnv } from './endpoint.js';
 import { type AssemblyMenu, assemblyMenu } from './menu-tree.js';
 import { modelUsage } from './model-read.js';
 import { StubWorld } from './stub-world.js';
+import { costNoteOf, delegationFields, emptyTrace, tokensOf } from './trace-facts.js';
 import { mergeTraces } from './trace-merge.js';
 import { capabilityHits } from './trace-read.js';
 
@@ -91,6 +92,19 @@ export interface RunOutcome {
   readonly skills: readonly string[];
   /** 本次实际委派过的子 agent（去重） */
   readonly subagents: readonly string[];
+  /**
+   * 委派读数（S1）：次数 / 空手次数 / 最大深度 / 空手的子 agent 名字。
+   *
+   * 与 `subagents` 并列而不是合成一个字段：那个回答「委派过谁」，这组回答「委派是否
+   * 健康」。0.8.0 那个 bug（子 agent 拿不到工具 ⇒ 委派永远空手）在只有名字集合的报告里
+   * 完全不可见 —— 它不报错，只是让结构优化慢慢把委派删干净。
+   *
+   * 缺席 = 老报告 / 外部构造的 outcome（不知道），不写 0。
+   */
+  readonly delegations?: number | undefined;
+  readonly emptyDelegations?: number | undefined;
+  readonly delegationDepth?: number | undefined;
+  readonly emptyHanded?: readonly string[] | undefined;
   /**
    * 本次**实际**承接任务的 agent 名（`assets.agents[].name`，不带版本）。
    *
@@ -264,6 +278,7 @@ export class Runner {
           : { type: result.error.type, message: result.error.message },
       skills: [...new Set(hits.skills)],
       subagents: [...new Set(hits.subagents)],
+      ...delegationFields(result.trace),
       agent: this.agent.name,
       models: mu.models,
       fallbacks: mu.fallbacks,
@@ -345,6 +360,7 @@ export class Runner {
       error: thrown ?? parts.find((p) => p.error !== undefined)?.error,
       skills: [...new Set(hits.skills)],
       subagents: [...new Set(hits.subagents)],
+      ...delegationFields(merged),
       agent: this.agent.name,
       models: mu.models,
       fallbacks: mu.fallbacks,
@@ -352,34 +368,6 @@ export class Runner {
       ...(failedIndex === -1 ? {} : { failedTurn: failedIndex + 1 }),
     };
   }
-}
-
-/** 一轮都没跑成时的占位 trace：没有 span、没有用量 —— 下游断言与成本口径照常工作 */
-function emptyTrace(): Trace {
-  const id = randomUUID();
-  return {
-    traceId: id,
-    rootSpanId: id,
-    spans: [],
-    status: 'error',
-    totalUsage: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-    },
-  };
-}
-
-function tokensOf(trace: Trace): number {
-  const u = trace.totalUsage;
-  return u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheCreationTokens;
-}
-
-/** 没有成本读数的两种病因（见 `RunOutcome.costNote`）—— run 与 runTurns 共用一份判定 */
-function costNoteOf(trace: Trace): CostNote | undefined {
-  if (!usageReported(trace)) return 'unreported';
-  return trace.totalUsage.costEstimate === undefined ? 'unpriced' : undefined;
 }
 
 export function createRunner(

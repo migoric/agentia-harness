@@ -119,6 +119,24 @@ export function renderReport(report: EvalReport): string {
         `（${report.routeCases ?? 0} 条用例声明了 route）`,
     );
   }
+  /*
+   * 委派单独一行，理由与路由那一行相同：它读的是**结构**，而通过率对结构的坏形状
+   * 极不敏感。「委派还在、子 agent 却一次工具都没调」时通过率可能只是略降，而
+   * 结构优化下一轮就会把这条委派删掉（0.8.0 的事故正是这个形状）。
+   */
+  if (report.delegation !== undefined && report.delegation.calls > 0) {
+    const d = report.delegation;
+    lines.push(
+      `委派：${d.calls} 次` +
+        (d.empty === 0 ? '' : `，其中 ${d.empty} 次**空手**（子 agent 一次工具都没调）`),
+    );
+    if (d.empty > 0) {
+      lines.push(
+        '注意：空手委派通常意味着那个子 agent 没挂到工具 —— 看它的 tools / businessTools 清单。' +
+          '改它的提示词是无效的（它会更努力地空手）。',
+      );
+    }
+  }
   if (!report.costKnown) {
     // 条件刻意**不是** `costUsd > 0`：模型不在价格表里时总成本恰好是 0，而那正是
     // 「这轮根本没有读数」的常态 —— 按 >0 判会让最该看到这句话的人看不到它。

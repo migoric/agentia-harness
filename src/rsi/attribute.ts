@@ -35,6 +35,13 @@ export function collectFailures(report: EvalReport): FailureSample[] {
       ...(c.traceId !== undefined ? { traceId: c.traceId } : {}),
       skills: c.skills,
       subagents: c.subagents,
+      ...(c.delegations === undefined
+        ? {}
+        : {
+            delegations: c.delegations,
+            emptyDelegations: c.emptyDelegations ?? 0,
+            ...(c.emptyHanded === undefined ? {} : { emptyHanded: c.emptyHanded }),
+          }),
       // 谁答的 —— 提案的「主 system」候选靠它，而不是靠 assets.agents[0]
       ...(c.routedTo !== undefined ? { routedTo: c.routedTo } : {}),
     }));
@@ -99,6 +106,7 @@ function repairRank(kind: FailureKind): number {
   switch (kind) {
     case 'wrong_answer':
     case 'omission':
+    case 'empty_handed':
     case 'tool_misuse':
     case 'tool_error':
       return 0;
@@ -163,6 +171,17 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
     if (pats.some((p) => p.startsWith('run 抛出'))) return 'tool_error';
     if (s.stopReason === 'max_iterations') return 'loop';
     if (!isNormalStop(s.stopReason)) return 'stop_abnormal';
+    // 空手委派排在 `omission` **之前**：它更具体，而且修法完全不同。一条「世界没变」
+    // 的用例若是委派之后子 agent 什么也没做成的，改决策者的提示词只会让它更努力地
+    // 空手 —— 病根在那个子 agent 没挂到工具
+    if (
+      s.delegations !== undefined &&
+      s.emptyDelegations !== undefined &&
+      s.emptyDelegations > 0 &&
+      s.emptyDelegations >= s.delegations
+    ) {
+      return 'empty_handed';
+    }
     // 「世界没变」比「话没说对」更硬：前者是事实（`invoices.X.status` 还是 unpaid），
     // 后者可能是格式差异。同时它有唯一的修法（在有决策权的那份提示词里补指令），
     // 所以排在 wrong_answer 之前 —— 否则一条既答歪又没落的用例会被引去改措辞。
@@ -209,9 +228,13 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
   const base =
     kind === 'struggle' && s.struggle !== undefined
       ? struggleKinds(s.struggle)
-      : joined === ''
-        ? `${s.stopReason}`
-        : joined;
+      : kind === 'empty_handed'
+        ? // 点名是谁空手：候选表要指向那个子 agent，而「某个子 agent 空手」这句话
+          // 在账本里必须能落到一个名字上
+          `空手委派:${(s.emptyHanded ?? s.subagents).join(',') || '（未命名子 agent）'}`
+        : joined === ''
+          ? `${s.stopReason}`
+          : joined;
   return { kind, signature: base + tag };
 }
 

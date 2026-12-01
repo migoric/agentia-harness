@@ -33,6 +33,17 @@ export type FailureKind =
    * `unpaid`，归因把它判成 `unknown`，于是它连提案候选都没进。
    */
   | 'omission'
+  /**
+   * **委派了但空手**：子 agent 一次工具都没调就交回了结果。
+   *
+   * 与 `omission` 分开是因为修法不同：该做没做要改**决策者**的提示词，而空手是
+   * **结构**问题 —— 那个子 agent 根本没挂到工具（0.8.0 的事故形状），改提示词只会
+   * 让它更努力地空手。候选表因此指向那个子 agent 自己的提示词与工具表。
+   *
+   * 判据是机械的：`emptyDelegations > 0` 且 `emptyDelegations >= delegations`
+   * （至少「所有委派都空手」这一条成立时才算，部分空手留在过程读数里）。
+   */
+  | 'empty_handed'
   /** 该调的工具没调，或顺序错 */
   | 'tool_misuse'
   /** 工具抛错 */
@@ -56,6 +67,7 @@ export type FailureKind =
 export const FAILURE_KINDS = [
   'wrong_answer',
   'omission',
+  'empty_handed',
   'tool_misuse',
   'tool_error',
   'loop',
@@ -88,6 +100,10 @@ export interface FailureSample {
   /** 这条用例实际走过的技能 —— 归因据此判断「该改哪个文件」 */
   readonly skills: readonly string[];
   readonly subagents: readonly string[];
+  /** 委派读数（见 `CaseResult`）；缺席 = 没 trace / 老报告 —— 不是「没委派」 */
+  readonly delegations?: number | undefined;
+  readonly emptyDelegations?: number | undefined;
+  readonly emptyHanded?: readonly string[] | undefined;
   /**
    * 实际回答了这条用例的 agent（`CaseResult.routedTo`）。
    *

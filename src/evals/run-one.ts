@@ -251,6 +251,14 @@ export async function runOne(
     traceId: out.trace.traceId,
     skills: out.skills,
     subagents: out.subagents,
+    ...(out.delegations === undefined
+      ? {}
+      : {
+          delegations: out.delegations,
+          emptyDelegations: out.emptyDelegations ?? 0,
+          delegationDepth: out.delegationDepth ?? 0,
+          ...(out.emptyHanded === undefined ? {} : { emptyHanded: out.emptyHanded }),
+        }),
     ...(c.route === undefined ? {} : { expectRoute: c.route }),
     // 实际路由：只在 runner 明确报出承接者时才写（见 `RunOutcome.agent`）。
     // 崩在半路的那条也写 —— 路由发生在第一轮之前，崩了不等于没派给人；
