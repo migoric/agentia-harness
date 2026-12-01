@@ -71,7 +71,7 @@
 
 ```bash
 cd examples/rsi-knobs
-cp ../rsi-complex/.env.example .env       # ANTHROPIC_API_KEY=...
+cp .env.example .env                      # ANTHROPIC_API_KEY=...
 harness lock                              # 记下资产指纹
 harness eval --agent triage               # 基线
 harness rsi doctor --agent triage
