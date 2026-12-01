@@ -34,6 +34,7 @@ export function discoverAssets(dirs: {
   const stubs = dirs.tools === undefined ? [] : discoverStubs(dirs.tools);
   assertToolNames(skills, agents, stubs);
   assertBusinessTools(skills, agents, stubs);
+  assertToolRefs(skills, agents, stubs);
   const warnings = collectWarnings(skills, agents, stubs);
   return {
     skills,
@@ -42,6 +43,52 @@ export function discoverAssets(dirs: {
     fingerprint: setFingerprint(skills, agents, stubs),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+/**
+ * `tools` 里的名字必须真的存在。
+ *
+ * 与 `businessTools` 的校验同一形状，但后果不同：那个写错只是「少一个工具」，
+ * 这个曾经是**静默丢弃**——`skillsOf` 按「未退役的技能名」过滤，于是写错的名字
+ * （或已退役的名字）在装配期被无声抹掉，模型从此看不见这个能力，而报告里只表现成
+ * 「模型不会用」。更贵的一种是它让 L2 白跑一轮：提案「减掉这个技能」→ 它本来就不在
+ * 工具表里 → 装配签名不变 → 一整轮评测跑完才被判「改动没生效」。
+ *
+ * 退役的名字**不在这里拒**（消融采纳后 `tools` 里留着退役技能是既有语义，见
+ * `run/tools.ts`），由 `collectWarnings` 说一次。
+ */
+function assertToolRefs(
+  skills: readonly {
+    name: string;
+    path: string;
+    tools: readonly string[];
+    toolsDeclared: boolean;
+  }[],
+  agents: readonly {
+    name: string;
+    path: string;
+    tools: readonly string[];
+    toolsDeclared: boolean;
+  }[],
+  stubs: readonly { name: string }[],
+): void {
+  const known = new Set(skills.map((s) => s.name));
+  const isStub = new Set(stubs.map((s) => s.name));
+  const available = [...known].sort().join(', ') || '无';
+  for (const a of [...skills, ...agents]) {
+    if (!a.toolsDeclared) continue;
+    for (const name of a.tools) {
+      if (known.has(name)) continue;
+      // 桩写进 tools 是**有效能力**（businessTools 缺省给全部），所以不拒 ——
+      // 但这一行本身不生效，而 0.8.0 之前它确实管过桩，人很容易以为它还管
+      if (isStub.has(name)) continue;
+      throw new HarnessError(
+        'asset.invalid',
+        `${a.path}: tools 里引用了不存在的技能 "${name}"（可用: ${available}）—— ` +
+          '装配期会把它静默丢掉：模型看不见这个能力，报告里只表现为「模型不会用」',
+      );
+    }
+  }
 }
 
 /**

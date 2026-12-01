@@ -156,6 +156,23 @@ export interface KnobGateContext {
   readonly repeat: number;
   /** 提案是否显式声明「菜单会变」（`expect_menu_change: true`） */
   readonly expectMenuChange: boolean | undefined;
+  /**
+   * 已退役的技能名（`retired: true`）。
+   *
+   * 用来**省钱**：减一个已经退役的名字，装配前后一模一样，跑完一整轮才被判
+   * 「改动没生效」。退役的引用不能拒载（消融采纳后 `tools` 里留着它是既有语义，
+   * 见 `run/tools.ts`），所以把这道判断放在提案这一侧。
+   */
+  readonly retiredTools?: readonly string[] | undefined;
+  /**
+   * 「这个模型有没有单价」。缺席 = 调用方不知道（老测试夹具 / 库调用），按「不知道」
+   * 放行；`false` 才是拒绝的理由。
+   *
+   * L3 换模型恰恰是最该按**钱**看的档位，而未定价的后果是三件静默失效：报告里没有
+   * `$`、回归门的成本判据退回 token、`--max-cost` 不生效。换过去之后再发现，
+   * 那一轮的钱已经花了。
+   */
+  readonly modelPriced?: ((model: string) => boolean) | undefined;
 }
 
 /**
@@ -178,6 +195,17 @@ export function knobBlocked(
 function blockedOne(key: string, value: string, ctx: KnobGateContext): string | undefined {
   if (key === 'description') return descriptionEvidence(ctx);
   if (key === 'tools' || key === 'businessTools') {
+    // 减掉的项里如果有已退役的技能，这一轮**必然**判「装配没变」—— 提前拒
+    if (ctx.retiredTools !== undefined && ctx.retiredTools.length > 0) {
+      const next = new Set(toolNames(value));
+      const dead = ctx.asset.tools.filter((n) => !next.has(n) && ctx.retiredTools?.includes(n));
+      if (dead.length > 0) {
+        return (
+          `${dead.join(' / ')} 已经退役（retired: true）—— 它本来就不在工具表里，` +
+          '减掉它不会改变装配，这一轮跑完只会得到「改动没生效」'
+        );
+      }
+    }
     if (ctx.expectMenuChange !== true) {
       return (
         `改 ${key} 必须在提案 frontmatter 里显式写 expect_menu_change: true —— ` +
@@ -201,6 +229,14 @@ function blockedOne(key: string, value: string, ctx: KnobGateContext): string | 
       return (
         `换模型必须 --repeat ≥ 3（当前 ${ctx.repeat}）—— n<3 分不出「模型差异」与` +
         '「同一模型的采样噪声」，而换模型的代价是整条成本基准失效'
+      );
+    }
+    // 未定价 ⇒ 成本门失效，而 L3 正是按钱判的档位（见 `KnobGateContext.modelPriced`）
+    if (ctx.modelPriced !== undefined && !ctx.modelPriced(value)) {
+      return (
+        `目标模型 "${value}" 不在价格表里 —— 换过去之后成本读数是「未知」：报告里不会出现 $、` +
+        '回归门的成本判据退回 token、--max-cost 不再生效。先在 harness.config.json 的 ' +
+        `pricing 里给它一个单价（{ "in": ..., "out": ... }，$/1M token）再换`
       );
     }
     return undefined;

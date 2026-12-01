@@ -145,6 +145,10 @@ describe('discoverAssets', () => {
         '## 步骤\n' +
         '先想后写。\n',
     );
+    // 夹具的 frontmatter 与另一仓逐字相同（那才是锚点），但**这台**机器上还要能把
+    // 工程装配起来：`tools: [search, edit]` 现在要求这两个技能真的存在（H-8）
+    write(root, 'skills/search.md', '---\nname: search\ndescription: 检索\n---\n正文\n');
+    write(root, 'skills/edit.md', '---\nname: edit\ndescription: 编辑\n---\n正文\n');
     const set = discoverAssets({ skills: join(root, 'skills'), agents: join(root, 'agents') });
     assert.equal(
       set.agents[0]?.body,
@@ -242,5 +246,50 @@ describe('lockfile', () => {
     reject('[1]', /顶层必须是对象/);
     reject('{"version":1,"assets":[{"version":"1","fingerprint":"x"}]}', /形状不对/);
     reject('{"version":1,"assets":{"skill:a":{"version":"1"}}}', /条目 "skill:a" 形状不对/);
+  });
+});
+
+/**
+ * H-8：`tools` 里的名字必须在加载期解析出来。
+ *
+ * 装配期对 agent 的 `tools` 是**静默过滤**（按「未退役的技能名」筛），所以写错一个
+ * 名字的症状是「模型看不见这个能力」，报告里只表现为「模型不会用」；更贵的一种是
+ * L2 提案「减掉这一项」时装配签名不变，跑完一整轮才被判「改动没生效」。
+ */
+describe('tools 引用解析（H-8）', () => {
+  function proj(agentTools: string, extraSkill = ''): string {
+    const root = workspace();
+    write(root, 'skills/grant.md', '---\nname: grant\ndescription: 开通\n---\n正文\n');
+    write(root, 'agents/main.md', `---\nname: main\ndescription: 入口\n${agentTools}---\n正文\n`);
+    if (extraSkill !== '') write(root, 'skills/legacy.md', extraSkill);
+    return root;
+  }
+
+  const load = (root: string) =>
+    discoverAssets({
+      skills: join(root, 'skills'),
+      agents: join(root, 'agents'),
+      tools: join(root, 'tools'),
+    });
+
+  it('引用不存在的技能 ⇒ 加载就抛，并点名可用清单', () => {
+    const root = proj('tools: [grant, grent]\n');
+    assert.throws(
+      () => load(root),
+      (e: unknown) =>
+        e instanceof HarnessError &&
+        /不存在的技能 "grent"/.test(e.message) &&
+        /grant/.test(e.message),
+    );
+  });
+
+  it('引用已退役的技能 ⇒ 加载放行（消融采纳后的既有状态），但给一条警告', () => {
+    const root = proj(
+      'tools: [grant, legacy]\n',
+      '---\nname: legacy\ndescription: 旧技能\nretired: true\n---\n正文\n',
+    );
+    const set = load(root);
+    assert.equal(set.agents.length, 1, '不能因为一条历史状态就拒载');
+    assert.match((set.warnings ?? []).join('\n'), /"legacy" 已退役/);
   });
 });

@@ -10,6 +10,7 @@ import { noisyRouteNote, routeDropNote } from '../evals/route-slices.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
+import { unpricedHint } from '../run/endpoint.js';
 import { parseFrontmatter } from '../util/frontmatter.js';
 import { fingerprint } from '../util/hash.js';
 import { ablateVerdict, isAblatePatch } from './ablate.js';
@@ -182,6 +183,8 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
     baseline: opts.baseline,
     repeat: opts.repeat ?? 1,
     expectMenuChange: opts.proposal.expectMenuChange,
+    retiredTools: opts.assets.skills.filter((s) => s.retired).map((s) => s.name),
+    modelPriced: (m) => unpricedHint(opts.config, m) === undefined,
   });
   if (blocked !== undefined) throw new HarnessError('rsi.gate_blocked', blocked);
   // 远程：候选必须先写进服务读的那个文件才可能被看见。`withStage` 保证撤台执行，

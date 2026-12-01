@@ -10,6 +10,7 @@ import { summarize } from '../src/evals/report.ts';
 import type { CaseResult, EvalReport } from '../src/evals/types.ts';
 import {
   applyKnob,
+  type KnobGateContext,
   knobBlocked,
   knobKeys,
   knobUnconfirmed,
@@ -674,5 +675,51 @@ describe('L1 description：本地 runner 下不可观测', () => {
   it('没有 route 用例时，文案不再教人「写一条 route 再开 l1」这条死路', () => {
     const reason = knobBlocked({ description: 'x' }, ctx({ routeCases: 0 }));
     assert.match(reason ?? '', /恒等/);
+  });
+});
+
+/**
+ * H-6：L3 换模型必须换到**有单价**的模型上。
+ *
+ * 未定价的后果是三件静默失效：报告里没有 `$`、回归门的成本判据退回 token、
+ * `--max-cost` 不生效 —— 而 L3 恰恰是最该按钱看的档位。换过去之后再发现，
+ * 那一轮的钱已经花了。
+ */
+describe('L3 换模型：未定价的要拒', () => {
+  const ctx = (over: Partial<KnobGateContext> = {}): KnobGateContext => ({
+    target: 'agent:main',
+    asset: agent({ model: 'old-model' }),
+    baseline: report([row({ name: 'a' })]),
+    repeat: 3,
+    expectMenuChange: undefined,
+    ...over,
+  });
+
+  it('未定价 ⇒ 拒，理由说清成本门会失效', () => {
+    const reason = knobBlocked(
+      { model: 'mystery-model' },
+      ctx({ modelPriced: (m) => m === 'priced-model' }),
+    );
+    assert.match(reason ?? '', /不在价格表里/);
+    assert.match(reason ?? '', /--max-cost/);
+  });
+
+  it('有定价 ⇒ 放行', () => {
+    assert.equal(
+      knobBlocked({ model: 'priced-model' }, ctx({ modelPriced: (m) => m === 'priced-model' })),
+      undefined,
+    );
+  });
+
+  it('调用方不知道定价（库用户 / 老夹具）⇒ 不误拒', () => {
+    assert.equal(knobBlocked({ model: 'mystery-model' }, ctx()), undefined);
+  });
+
+  it('--repeat 仍是最先判的那一条（两条理由不会互相掩盖）', () => {
+    const reason = knobBlocked(
+      { model: 'mystery-model' },
+      ctx({ repeat: 1, modelPriced: () => false }),
+    );
+    assert.match(reason ?? '', /--repeat/);
   });
 });
