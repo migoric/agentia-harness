@@ -19,6 +19,13 @@ export interface CaseRunner {
    * 而不是填一个本地配置里的模型名（那会让「远程换了模型」看不出来）。
    */
   readonly model?: string | undefined;
+  /**
+   * 装配签名（本地 runner 有；远程缺席）。
+   *
+   * 缺席的语义与 `model` 同一条纪律：**不知道**就说不知道。远程服务没有义务报
+   * 它，而我们绝不能拿本地配置算一个填上去 —— 那样「远程换了菜单」永远看不出来。
+   */
+  readonly assembly?: { readonly hash: string; readonly names: string } | undefined;
   run(task: string, opts?: { readonly signal?: AbortSignal }): Promise<RunOutcome>;
   /**
    * 多轮。**远程实现不妨提供**：它要么正确地接会话（同一 contextId 连续发），

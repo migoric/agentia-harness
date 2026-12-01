@@ -78,7 +78,30 @@ tools: [search_issue] # 可选：本技能内部可调的其他技能
 
 ## 能力清单的语义
 
-`tools` 与 `subagents` 决定一个 agent 能看到什么，规则只有一条：**未声明 = 全部技能，声明了 = 精确清单**（`tools: []` 表示一个都不挂）。
+`tools` 与 `subagents` 决定一个 agent 能看到哪些**技能**，规则只有一条：**未声明 = 全部技能，声明了 = 精确清单**（`tools: []` 表示一个都不挂）。
+
+业务工具（`tools/*.json` 的桩）走另一份清单 `businessTools`，语义相同但**不继承**：
+
+```md
+---
+name: triage
+description: 支持台值班
+tools: [ops_handbook, account_faq]
+subagents: [access]              # 开通类请求只能委派
+businessTools: []                # 值班人一个业务工具都没有（纯查询/转派）
+---
+```
+
+```md
+---
+name: access
+description: 处理权限变更
+tools: [grant_step]
+businessTools: [apply_grant]     # 只有这个角色能真的开通
+---
+```
+
+为什么分两个字段：`tools` 回答「能委派给谁」（组织结构），`businessTools` 回答「能调哪些业务动作」（权限体系）。合成一个字段等于要求改权限的人去审组织结构。**未声明 = 全部桩**是刻意的缺省：安静地少挂一个业务工具，症状是模型说「我没有这个能力」，而那句话在报告里长得像「模型不行」。
 
 ```md
 ---

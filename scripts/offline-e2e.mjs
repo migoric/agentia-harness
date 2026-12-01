@@ -999,6 +999,42 @@ const root = await project();
     `code=${okRun.code}\n${okRun.out}\n文件:\n${afterOk}`,
   );
 
+  // 业务工具（`businessTools`）同一条纪律：减掉一项、写回 frontmatter、装配签名真的变。
+  // 单独一小段是因为它证明的是**新的一层**：桩不再无条件挂满每个 agent，于是「这个角色
+  // 不该能调这个工具」可以在评测里表达，而 L2 的减法有第二个落点。
+  mkdirSync(join(l2, 'tools'), { recursive: true });
+  for (const name of ['audit', 'pager']) {
+    writeFileSync(
+      join(l2, 'tools', `${name}.json`),
+      JSON.stringify({ name, description: `${name} 业务工具`, returns: `${name} 已执行` }),
+      'utf8',
+    );
+  }
+  const withBiz = readFileSync(agentPath, 'utf8').replace(
+    'tools: [example]',
+    'tools: [example]\nbusinessTools: [audit, pager]',
+  );
+  writeFileSync(agentPath, withBiz, 'utf8');
+  spawn(process.execPath, [CLI, 'lock', '--root', l2], { stdio: 'ignore' });
+  const biz = proposal(
+    'p-l2-biz',
+    { expectMenuChange: true },
+    {
+      target: 'agent:main',
+      before: bodyAfter,
+      after: bodyAfter,
+      settings: { businessTools: '[audit]' },
+    },
+  );
+  await cli(['rsi', 'propose', '--from', biz], { root: l2 });
+  const bizRun = await cli(['rsi', 'accept', '--from', biz], { root: l2, base: fake.url });
+  const afterBiz = readFileSync(agentPath, 'utf8');
+  check(
+    'L2 业务工具：减掉 pager 被采纳，frontmatter 写回 [audit]',
+    bizRun.code === 0 && /businessTools: \[audit\]/.test(afterBiz) && !/pager/.test(afterBiz),
+    `code=${bizRun.code}\n${bizRun.out}\n文件:\n${afterBiz}`,
+  );
+
   fake.stop();
   rmSync(l2, { recursive: true, force: true });
 }

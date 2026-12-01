@@ -5,7 +5,7 @@ import {
   runCapabilityLoop,
   subagentToTool,
 } from '@migor/agentia';
-import type { AgentAsset, AssetSet, SkillAsset } from '../assets/types.js';
+import type { AgentAsset, Asset, AssetSet, SkillAsset } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
 import { REFERENCE_TOOL, referenceTool, splitReferences } from './references.js';
 import { buildStubTools } from './stub-tool.js';
@@ -67,10 +67,10 @@ export function buildSkillTools(
   /**
    * 额外挂进**每个**技能子循环的工具（当前只有工具桩）。
    *
-   * 桩不受技能 `tools` 清单约束：那份清单管的是「这个技能能委派给谁」，而桩是
-   * **环境**（订单库、库存），不是可选能力 —— 让每个技能各自声明
-   * `tools: [refund_order]` 只会让「忘了声明 ⇒ 技能看不见这个工具」变成
-   * 一个反复出现的静默故障。
+   * 传进来的这份已经按**调用方 agent** 的 `businessTools` 收窄过；技能自己的
+   * `businessTools` 声明再在这之上收一层（见下面的 `extra` 过滤）。两层都要：
+   * 只按 agent 收，技能仍能调它不该调的那一个；只按技能收，一个被收窄的角色
+   * 只要委派给任意技能就能绕过自己的边界。
    */
   extra: readonly AgentTool[] = [],
 ): AgentTool[] {
@@ -119,8 +119,9 @@ export function buildSkillTools(
         const subTools = [
           ...asset.tools.filter((n) => byName.get(n)?.retired !== true).map((n) => build(n)),
           ...(split.references.length > 0 ? [referenceTool(split.references)] : []),
-          // 桩排在最后：同名冲突在加载期（assertToolNames）就炸了，这里不必再判
-          ...extra,
+          // 桩排在最后：同名冲突在加载期（assertToolNames）就炸了，这里不必再判。
+          // 再按**这个技能自己**的声明收一层（未声明 = 调用方给的全部）。
+          ...visibleStubs(asset, extra),
         ];
         const model = asset.model ?? defaults.model;
         const maxIterations = asset.maxIterations ?? defaults.maxIterations;
@@ -151,6 +152,20 @@ interface SkillInput {
 }
 
 /**
+ * 「这个资产能看到哪些业务工具」—— **唯一**一处规则。
+ *
+ * 装配（agent 那一层、技能子循环那一层）与装配签名都调用它，三处各写一遍规则的
+ * 后果是漂移：签名称「菜单变了」而实际没变，或者反过来 —— 后者更贵，因为门会
+ * 放行一轮什么都没改的「修复」。
+ */
+export function visibleStubs<T extends { readonly name: string }>(
+  a: Asset,
+  all: readonly T[],
+): readonly T[] {
+  return a.businessToolsDeclared ? all.filter((t) => a.businessTools.includes(t.name)) : all;
+}
+
+/**
  * 装配一个 agent 能看到的工具表。
  *
  * 能力清单的语义（技能与 agent 同一套）：
@@ -160,12 +175,22 @@ interface SkillInput {
  * - `tools: []` → 一个都不挂（纯文本 agent）；
  * - `subagents: [x]` → 把 agent x 变成可委派的工具（未声明即不委派）。
  *
+ * **业务工具（桩）另走一份清单**（`businessTools`，语义同上），因为它是另一个问题：
+ * 「这个角色能调哪些业务动作」由权限体系决定，「能委派给谁」由组织结构决定。把两者
+ * 塞进一个字段，等于要求改权限的人去审组织结构。
+ *
+ * 三个关键事实，都写在下面的代码旁：**子 agent 也拿业务工具**（否则委派出去什么也
+ * 做不成，入口只能自己干）、**范围不继承**（子 agent 用自己声明的那份）、**技能子循环
+ * 里的桩来自调用它的那个 agent**（否则收窄只对入口生效，委派一次就绕过去了）。
+ *
  * 委派走 `subagentToTool`（agentia 的既有原语）而不是自己拉 `runCapabilityLoop`：
  * 它会在 trace 上写 `subagent` 属性与 `agentia.handoff.from/to`，于是「谁把活交给了谁」
  * 是 trace 里的一等事实，而不是靠命名约定反推。
  *
- * `spec.tools` 只被 `subagentToTool` 用来判断「要不要取工具」，真正的过滤由传进去的
- * `resolveTools` 完成 —— 所以这里把能力名原样写进去，而不是拼 provider token 路径。
+ * `spec.tools` 只被 `subagentToTool` 用来判断「要不要取工具」（`spec.tools?.length`），
+ * 真正的过滤由传进去的 `resolveTools` 完成 —— 所以这里给的是装配好的工具名，而不是
+ * provider token 路径。它**必须**包含桩名：子 agent 只有桩时（`tools: []` 但
+ * `businessTools: [x]`）空清单会让 `resolveTools` 不被调用，那一层的工具就全丢了。
  */
 export function buildTools(
   agent: AgentAsset,
@@ -185,9 +210,6 @@ export function buildTools(
   }
   const stubTools = world === undefined ? [] : buildStubTools(stubs, world);
   const active = set.skills.filter((s) => !s.retired);
-  const skillByName = new Map(
-    buildSkillTools(set.skills, defaults, stubTools).map((t) => [t.name, t]),
-  );
   const agentByName = new Map(set.agents.map((a) => [a.name, a]));
   const built = new Map<string, AgentTool>();
   const activeNames = new Set(active.map((s) => s.name));
@@ -197,12 +219,32 @@ export function buildTools(
   const skillsOf = (a: AgentAsset): readonly string[] =>
     (a.toolsDeclared ? a.tools : allSkills).filter((n) => activeNames.has(n));
 
-  const requireSkill = (name: string): AgentTool => {
-    const t = skillByName.get(name);
+  /** 这个资产能触达哪些业务工具。未声明 = 全部；声明了 = 精确清单（不继承，见文件头） */
+  const businessToolsOf = (a: Asset): readonly AgentTool[] => visibleStubs(a, stubTools);
+
+  /**
+   * 每个 agent 一份技能表：技能子循环里的桩来自**这个 agent** 的范围（见
+   * `buildSkillTools` 的 `extra`）。共用一份就意味着一处收窄只对入口生效，
+   * 委派出去之后边界自动恢复 —— 那条边界等于不存在。
+   */
+  const scopes = new Map<string, ReadonlyMap<string, AgentTool>>();
+  const skillToolsOf = (a: AgentAsset): ReadonlyMap<string, AgentTool> => {
+    const cached = scopes.get(a.name);
+    if (cached !== undefined) return cached;
+    const map = new Map(
+      buildSkillTools(set.skills, defaults, businessToolsOf(a)).map((t) => [t.name, t]),
+    );
+    scopes.set(a.name, map);
+    return map;
+  };
+
+  const requireSkill = (a: AgentAsset, name: string): AgentTool => {
+    const skills = skillToolsOf(a);
+    const t = skills.get(name);
     if (t === undefined) {
       throw new HarnessError(
         'asset.missing',
-        `引用不存在的技能 "${name}"（可用: ${[...skillByName.keys()].sort().join(', ') || '无'}）`,
+        `引用不存在的技能 "${name}"（可用: ${[...skills.keys()].sort().join(', ') || '无'}）`,
       );
     }
     return t;
@@ -228,10 +270,13 @@ export function buildTools(
     // 子工具在**装配期**全部建好：环检测才有意义。若留到运行期再解析，A→B→A 会一直
     // 跑到预算耗尽，而那一刻的 trace 里只有几十层同名 capability span。
     const children = [
-      ...skillsOf(a).map(requireSkill),
+      ...skillsOf(a).map((n) => requireSkill(a, n)),
       ...a.subagents.map((n) =>
         buildAgent(requireAgent(n, `agent "${a.name}"`), [...trail, a.name]),
       ),
+      // 子 agent 也要有业务工具。不给的话，任何「委派出去才做得了」的事都做不成，
+      // 入口只能自己干 —— 多 agent 结构在优化里必然被抹平（0.7.2 的实测结论）。
+      ...businessToolsOf(a),
     ];
     const model = a.model ?? defaults.model;
     const maxIterations = a.maxIterations ?? defaults.maxIterations;
@@ -245,7 +290,7 @@ export function buildTools(
           description: a.description,
           schema: TASK_SCHEMA,
           system: a.body,
-          ...(children.length > 0 ? { tools: [...skillsOf(a), ...a.subagents] } : {}),
+          ...(children.length > 0 ? { tools: children.map((c) => c.name) } : {}),
           ...(model !== undefined ? { model } : {}),
           ...(maxIterations !== undefined ? { maxIterations } : {}),
         },
@@ -257,14 +302,11 @@ export function buildTools(
   };
 
   return [
-    ...skillsOf(agent).map(requireSkill),
+    ...skillsOf(agent).map((n) => requireSkill(agent, n)),
     ...agent.subagents.map((n) =>
       buildAgent(requireAgent(n, `agent "${agent.name}"`), [agent.name]),
     ),
-    // 桩不受 `tools` 清单约束（见 buildSkillTools 的 extra 参数）：业务工具是环境，
-    // 不是可选能力。真要限制某个 agent 不许退款，那该用桩的 schema 或后端权限，
-    // 而不是让它在评测里安静地看不见这个工具
-    ...stubTools,
+    ...businessToolsOf(agent),
   ];
 }
 

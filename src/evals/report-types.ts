@@ -193,6 +193,13 @@ export interface EvalReport {
    * - 多个值 ⇒ 这批用例内部菜单就不一致，通过率变化不能归因到单一次改动。
    */
   readonly menuHashes?: readonly string[] | undefined;
+  /**
+   * 全轮的**装配签名集合**（根 + 委派层，见 `run/menu-tree.ts`）；缺席 = 至少一条没记。
+   *
+   * 与 `menuHashes` 并列：`menuHashes` 只覆盖 run 根（上游的口径），
+   * 「给子 agent 减掉一个技能」在它上面看不出变化。三条读法与 `menuHashes` 相同。
+   */
+  readonly assemblyHashes?: readonly string[] | undefined;
   /** 全轮的提示词资产版本表（`name@ver` 去重排序）；缺席 / `[]` 的读法同上 */
   readonly promptVersions?: readonly string[] | undefined;
   /**

@@ -186,6 +186,7 @@ export async function runOne(
       subagents: [],
       ...(mu === undefined ? {} : { models: mu.models, fallbackUsed: mu.fallbacks }),
       ...mf,
+      ...assemblyField(runner),
       // 行为摘要四读数（iterations 已在上面用 partial 求和）—— 无 trace 则整体缺席
       ...(bs === undefined
         ? {}
@@ -260,6 +261,7 @@ export async function runOne(
     ...(out.models === undefined ? {} : { models: out.models, fallbackUsed: out.fallbacks ?? 0 }),
     // 菜单签名与资产版本：与模型集合同属「这一条到底被测了什么」的证据
     ...menuFacts(out.trace),
+    ...assemblyField(runner),
     ...(out.turns === undefined ? {} : { turns: out.turns }),
     ...(out.failedTurn === undefined ? {} : { failedTurn: out.failedTurn }),
   };
@@ -278,6 +280,18 @@ export async function runOne(
 function toolCallsOf(out: RunOutcome | undefined, bs: RunSummary | undefined): number | undefined {
   if (out?.behavior !== undefined) return out.behavior.toolCalls;
   return bs?.toolCalls;
+}
+
+/**
+ * 装配签名（含委派层）。
+ *
+ * 与 trace 上的 `tools.menuHash` 并列而不是替换它：那个回答「模型这一刻看到的是
+ * 什么」，这个回答「我们装配出了什么」。改子 agent 的菜单只动后者 —— 而 L2 门槛
+ * 要判的正是后者。
+ */
+function assemblyField(runner: CaseRunner): { assemblyHash?: string } {
+  const a = runner.assembly;
+  return a === undefined ? {} : { assemblyHash: a.hash };
 }
 
 /** 计划轮数（单轮用例返回 undefined，报告里就不出现这个字段） */

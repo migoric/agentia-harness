@@ -1,7 +1,11 @@
 import type { Asset, AssetKind } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
 import type { EvalReport } from '../evals/types.js';
+import { toolNames } from './knob-validate.js';
 import type { SettingFact } from './propose-prompt.js';
+
+// 校验与切法搬到了 `knob-validate.ts`（本文件到 400 行上限）；re-export 保持既有导入面
+export { toolNames, validateKnob } from './knob-validate.js';
 
 /**
  * 结构旋钮 —— RSI 从「改措辞 + 拧 4 个数值」跨到「改 agent 的结构」的那一层。
@@ -15,7 +19,7 @@ import type { SettingFact } from './propose-prompt.js';
  * | 级别 | 放开 | 前置 |
  * |---|---|---|
  * | L1 | `description` | 有能观测到它的用例（路由用例 / 该技能真被调用过） |
- * | L2 | `tools`（只许减） | 提案必须显式声明菜单会变，且基线报告有菜单签名 |
+ * | L2 | `tools` / `businessTools`（只许减） | 提案必须显式声明菜单会变，且基线报告有装配签名 |
  * | L3 | `model` | `--repeat ≥ 3`（n<3 分不出模型差异与采样噪声） |
  *
  * 「前置不满足就拒」而不是「照跑然后看门」：这些改动**测不出来**的时候，门会放行
@@ -50,8 +54,17 @@ export const KNOBS: readonly KnobSpec[] = [
     key: 'tools',
     level: 2,
     kinds: ['agent'],
-    hint: '这个 agent 挂哪些技能。**只能减**（删掉一个技能 = 它不再出现在工具表里）。',
+    hint: '这个 agent 挂哪些技能与子 agent。**只能减**（删掉一个 = 它不再出现在工具表里）。',
     example: 'tools: [repo-triage, log-search]',
+  },
+  {
+    key: 'businessTools',
+    level: 2,
+    kinds: ['agent', 'skill'],
+    hint:
+      '这个资产能触达哪些业务工具（`tools/*.json` 的桩）。**只能减** —— 减掉的工具不再出现在它自己的' +
+      '工具表里，通常用来把「角色越界」改成「该委派给谁」。',
+    example: 'businessTools: [query_matrix, apply_grant]',
   },
   {
     key: 'model',
@@ -96,115 +109,14 @@ export function normalizeTools(raw: string): string {
   return `[${names.join(', ')}]`;
 }
 
-function toolNames(raw: string): string[] {
-  const inner = raw.trim().replace(/^\[/, '').replace(/\]$/, '');
-  return inner
-    .split(/[,\s]+/)
-    .map((s) => s.trim())
-    .filter((s) => s !== '');
-}
-
-/**
- * 校验并规范化一个旋钮值。
- *
- * 三条共同纪律：**必须真的改了**（与现值相同 ⇒ 拒，省一轮评测）、**必须合法**
- * （写错的名字会让工具表少一项而报告看起来正常）、**不许悄悄放宽**（`tools` 只能减）。
- */
-export function validateKnob(key: string, raw: string, asset: Asset, source: string): string {
-  if (key === 'description') return validateDescription(raw, asset, source);
-  if (key === 'tools') return validateTools(raw, asset, source);
-  if (key === 'model') return validateModel(raw, asset, source);
-  throw new HarnessError('asset.invalid', `${source}: 不认识的旋钮 "${key}"`);
-}
-
-function validateDescription(raw: string, asset: Asset, source: string): string {
-  const v = raw.trim();
-  if (v === '') throw new HarnessError('asset.invalid', `${source}: description 不能为空`);
-  if (v.includes('\n')) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: description 必须是单行（它是一句工具描述，不是段落）`,
-    );
-  }
-  // 40 字是常见工具描述的 2~3 倍；再长就会被装配层截断，而截断后的那句话
-  // 与「模型实际看到的」不一致 —— 提案以为改了 A，模型看到的是 B
-  if (v.length > 160) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: description 过长（${v.length} 字，上限 160）—— 它是一句选你的理由，不是正文`,
-    );
-  }
-  if (v === asset.description.trim()) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: description 与现值相同 —— 没有改动就没有可验证的东西`,
-    );
-  }
-  return v;
-}
-
-function validateTools(raw: string, asset: Asset, source: string): string {
-  if (asset.kind !== 'agent') {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: ${asset.kind} 资产没有 tools（只有 agent 有）`,
-    );
-  }
-  // 没写 tools = 挂全部技能。此时给它一个显式清单**看起来**是「减」，实际语义是
-  // 「从此不再跟着技能目录走」—— 以后新增的技能不会自动挂上，而这份清单里没人看得
-  // 出这件事。要减就先把它写成显式清单（一次人工决定），再让 RSI 减。
-  if (!asset.toolsDeclared) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: ${asset.name} 没声明过 tools（缺省=挂全部技能）—— 先人工写成显式清单，` +
-        '再让 RSI 减；否则「减一个」实际是「从此不再跟随技能目录」',
-    );
-  }
-  const names = toolNames(raw);
-  const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== undefined) {
-    throw new HarnessError('asset.invalid', `${source}: tools 里有重复项 "${dup}"`);
-  }
-  const unknown = names.filter((n) => !asset.tools.includes(n));
-  if (unknown.length > 0) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: tools 里出现当前没挂的名字 ${unknown.join(', ')} —— 只许减不许加` +
-        `（现在是 ${asset.tools.join(' / ')}）。加能力要走代码通道，不该由 RSI 提`,
-    );
-  }
-  if (names.length === asset.tools.length) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: tools 与现在完全相同 —— 没有改动就没有可验证的东西`,
-    );
-  }
-  return `[${names.join(', ')}]`;
-}
-
-function validateModel(raw: string, asset: Asset, source: string): string {
-  if (asset.kind !== 'agent') {
-    throw new HarnessError('asset.invalid', `${source}: 只有 agent 有 model`);
-  }
-  const v = raw.trim();
-  if (v === '') throw new HarnessError('asset.invalid', `${source}: model 不能为空`);
-  if (!/^[A-Za-z0-9._:/-]+$/.test(v)) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: model 名里不能有空白或特殊字符（收到 "${v}"）—— 写错的模型名要等第一次请求才炸`,
-    );
-  }
-  if (v === asset.model) {
-    throw new HarnessError('asset.invalid', `${source}: model 与现值相同 —— 没有改动`);
-  }
-  return v;
-}
-
 /** 把一个已校验的旋钮值应用到资产（内存）—— 验证用的就是这份 patched 资产 */
 export function applyKnob(asset: Asset, key: string, value: string): Asset {
   if (key === 'description') return { ...asset, description: value };
   if (key === 'tools') {
     return { ...asset, tools: toolNames(value), toolsDeclared: true } as Asset;
+  }
+  if (key === 'businessTools') {
+    return { ...asset, businessTools: toolNames(value), businessToolsDeclared: true } as Asset;
   }
   if (key === 'model') return { ...asset, model: value };
   return asset;
@@ -226,6 +138,11 @@ function currentKnob(asset: Asset, key: string): string {
   }
   if (key === 'tools') {
     return asset.toolsDeclared ? `[${asset.tools.join(', ')}]` : '（未声明 = 挂全部技能）';
+  }
+  if (key === 'businessTools') {
+    return asset.businessToolsDeclared
+      ? `[${asset.businessTools.join(', ')}]`
+      : '（未声明 = 全部业务工具）';
   }
   return asset.model ?? '（未设置）';
 }
@@ -260,21 +177,23 @@ export function knobBlocked(
 
 function blockedOne(key: string, value: string, ctx: KnobGateContext): string | undefined {
   if (key === 'description') return descriptionEvidence(ctx);
-  if (key === 'tools') {
+  if (key === 'tools' || key === 'businessTools') {
     if (ctx.expectMenuChange !== true) {
       return (
-        '改 tools 必须在提案 frontmatter 里显式写 expect_menu_change: true —— ' +
+        `改 ${key} 必须在提案 frontmatter 里显式写 expect_menu_change: true —— ` +
         '它换掉的是工具表本身，没有这句就无法区分「改动没生效」与「改动没效果」'
       );
     }
-    // `[]` 与缺席在这里是同一件事：**没有可比较的菜单**（`[]` 的语义是「整批都没挂
-    // 工具」，而一个声明了 tools 的 agent 不可能没挂工具 —— 那是配置错了）
-    if (ctx.baseline.menuHashes === undefined || ctx.baseline.menuHashes.length === 0) {
-      return '基线报告没有菜单签名（tools.menuHash）—— 改 tools 之后无法确认工具表真的变了';
+    // 这里看的是**装配签名**而不是 `menuHashes`：后者只覆盖 run 根，而这一级最常见的
+    // 修复恰恰落在子 agent 上（给 `access` 减掉一个越权工具）。用根签名当门槛，
+    // 「工具表真的变了吗」这个问题在委派层永远得到「没变」。
+    if (ctx.baseline.assemblyHashes === undefined || ctx.baseline.assemblyHashes.length === 0) {
+      return '基线报告没有装配签名（assemblyHash）—— 改工具表之后无法确认它真的变了';
     }
-    // 工具表里减掉一项、但这个名字根本没出现在工具表里：patch 早就该被 validateKnob 拦住，
-    // 走到这里说明有人手写了补丁。仍然拒，理由是「声明了变化但改的不是工具表」。
-    if (toolNames(value).length === ctx.asset.tools.length) return 'tools 没有实际减少';
+    const current = key === 'tools' ? ctx.asset.tools.length : ctx.asset.businessTools.length;
+    // 减了一项、但名字根本没在清单里：patch 早该被 validateKnob 拦住，走到这里说明
+    // 有人手写了补丁。仍然拒，理由是「声明了变化但改的不是工具表」
+    if (toolNames(value).length === current) return `${key} 没有实际减少`;
     return undefined;
   }
   if (key === 'model') {
@@ -320,19 +239,20 @@ export function knobUnconfirmed(
   baseline: EvalReport,
   candidate: EvalReport,
 ): string | undefined {
-  if (settings.tools === undefined) return undefined;
+  const touched = Object.keys(settings).filter((k) => k === 'tools' || k === 'businessTools');
+  if (touched.length === 0) return undefined;
   if (
-    baseline.menuHashes === undefined ||
-    baseline.menuHashes.length === 0 ||
-    candidate.menuHashes === undefined ||
-    candidate.menuHashes.length === 0
+    baseline.assemblyHashes === undefined ||
+    baseline.assemblyHashes.length === 0 ||
+    candidate.assemblyHashes === undefined ||
+    candidate.assemblyHashes.length === 0
   ) {
-    return 'tools 改了，但候选报告没有菜单签名 —— 无法确认工具表真的变了（可能整批用例都没跑起来）';
+    return '工具表改了，但候选报告没有装配签名 —— 无法确认它真的变了（可能整批用例都没跑起来）';
   }
-  if (sameSet(baseline.menuHashes, candidate.menuHashes)) {
+  if (sameSet(baseline.assemblyHashes, candidate.assemblyHashes)) {
     return (
-      '声明了菜单会变，但候选的菜单签名与基线**完全相同** —— ' +
-      '工具表没变，这一轮的通过率差不能归因到删掉的那个技能'
+      `声明了菜单会变（${touched.join(' / ')}），但候选的装配签名与基线**完全相同** —— ` +
+      '工具表没变，这一轮的通过率差不能归因到删掉的那一项'
     );
   }
   return undefined;

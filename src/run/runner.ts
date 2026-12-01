@@ -15,6 +15,7 @@ import type { Assignment } from '../util/kv.js';
 import { buildApp } from './app.js';
 import { costOf, usageReported } from './cost.js';
 import { ensureEndpointEnv } from './endpoint.js';
+import { type AssemblyMenu, assemblyMenu } from './menu-tree.js';
 import { modelUsage } from './model-read.js';
 import { StubWorld } from './stub-world.js';
 import { mergeTraces } from './trace-merge.js';
@@ -177,6 +178,14 @@ export class Runner {
   /** 生效的模型名 —— `harness run` 用它判断「这个模型有没有定价」 */
   readonly model: string;
   /**
+   * 装配签名（含委派层，见 `menu-tree.ts`）。
+   *
+   * 与 trace 上的 `tools.menuHash` 互补：那个只覆盖 run 根，改子 agent 的菜单
+   * 它不变。RSI 的 L2 门槛必须看这一份，否则「给子 agent 减一个技能」这种改动
+   * 会被判成「工具表没变」。
+   */
+  readonly assembly: AssemblyMenu;
+  /**
    * 工具桩的世界状态；没有桩时 `undefined`。
    *
    * 挂在 Runner 上（而不是 per-run 局部变量）是因为桩工具的闭包在**装配期**就绑定了
@@ -208,6 +217,7 @@ export class Runner {
     });
     this.agent = this.built.agent;
     this.model = this.built.model;
+    this.assembly = assemblyMenu(assets, this.built.agent);
     this.world = world;
     this.skillNames = new Set(assets.skills.map((s) => s.name));
   }

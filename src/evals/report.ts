@@ -106,6 +106,7 @@ export function summarize(
   const priced = cases.filter((c) => c.costUsd !== undefined);
   const modelFacts = aggregateModels(cases);
   const menuHashes = unionOrUnknown(cases, (c) => c.menuHash);
+  const assemblyHashes = unionOrUnknown(cases, (c) => c.assemblyHash);
   const route = aggregateRoute(cases);
   const promptVersions = unionOrUnknown(cases, (c) => c.promptVersions);
 
@@ -144,6 +145,7 @@ export function summarize(
     // 条件展开：`[]` 与缺席是两件事（「确认没挂工具」vs「不知道」），
     // 写成 `menuHashes: []` 会把两者压成同一个读数
     ...(menuHashes !== undefined ? { menuHashes } : {}),
+    ...(assemblyHashes !== undefined ? { assemblyHashes } : {}),
     ...(promptVersions !== undefined ? { promptVersions } : {}),
     ...route,
     skillHits: aggregateHits(cases),

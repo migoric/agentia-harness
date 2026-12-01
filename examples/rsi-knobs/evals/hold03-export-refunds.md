@@ -2,8 +2,7 @@
 name: hold03-export-refunds
 split: holdout
 tags: [export]
-expect_tools: [write_export]
-expect_effects: [exports.latest.status=done]
+expect_effects: [exports.latest.approved=dataops, exports.latest.status=created]
 ---
 
-把 refunds 表导成 json，财务要核这个月的退款。
+风控要一份 refunds 表的全量导出，今天要。

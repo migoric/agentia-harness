@@ -248,8 +248,10 @@ function decide(body) {
   const names = tools
     .map((t) => (typeof t?.name === 'string' ? t.name : ''))
     .filter((n) => n !== '');
-  // 菜单里没有干扰项时，这个假 agent 才给得出带标记的结论（见 `--menu-marker`）
-  if (menuMarker && names.length > 0 && !names.includes('distractor')) {
+  // 菜单里没有干扰项时，这个假 agent 才给得出带标记的结论（见 `--menu-marker`）。
+  // `pager` 与 `distractor` 是同一件事的两个落点：前者在**业务工具**那一层（`businessTools`），
+  // 后者在技能那一层（`tools`）—— 两个旋钮各自都要有一条「减掉它才过」的用例。
+  if (menuMarker && names.length > 0 && !names.includes('distractor') && !names.includes('pager')) {
     return {
       text: `结论：已压缩完成，三条要点如下（已带${MARKER}）。`,
       stopReason: 'end_turn',

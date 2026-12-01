@@ -1,6 +1,0 @@
-{
-  "name": "describe_table",
-  "description": "取回数据字典里一张表的字段定义（类型、单位、时区）",
-  "input": { "table": "string", "field": "string" },
-  "returns": "数据字典 · orders：\n- amount：整数，单位 = 分（1 元 = 100 分），不含税\n- created_at：ISO8601 字符串，UTC 时区\n- status：枚举 paid / refunded / pending"
-}

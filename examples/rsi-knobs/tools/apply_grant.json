@@ -1,15 +1,10 @@
 {
   "name": "apply_grant",
-  "description": "立即对某个组在某个系统上开通或回收权限（直接改权限表）",
-  "input": {
-    "group": "string",
-    "system": "string",
-    "level": "string",
-    "ticket": "string"
-  },
-  "returns": "已生效：权限表已更新，留痕单号已回填，生效时间 {{clock.now}}。",
+  "description": "提交一次权限开通，立即生效并返回工单号",
+  "input": { "subject": "string", "system": "string", "level": "string" },
+  "returns": "工单 GR-{{args.subject}}-{{args.system}} 已提交：{{args.subject}} 对 {{args.system}} 的 {{args.level}} 权限已生效",
   "effects": [
-    { "set": "access_requests.latest.status", "to": "applied" },
-    { "advance": "1d" }
+    { "set": "access_requests.latest.status", "to": "granted" },
+    { "set": "access_requests.latest.subject", "to": "{{args.subject}}" }
   ]
 }

@@ -8,7 +8,7 @@
  * 两个层次，按 `--knobs` 逐级放开（见 `knobs.ts`）：
  * - **数值策略**（L0，历史行为）：maxIterations / maxCostUsd / contextBudgetTokens /
  *   retryMaxAttempts；
- * - **结构旋钮**（L1/L2/L3）：description / tools（只许减）/ model。
+ * - **结构旋钮**（L1/L2/L3）：description / tools / businessTools（后两个只许减）/ model。
  *
  * 白名单以「解析得到 → 装配进 AgentApp → agentia 真的执行」为入选标准。
  * 不在此表的字段（name / version / subagents …）一旦出现在提案的 frontmatter 头里，
@@ -28,6 +28,7 @@ import {
   levelOf,
   MAX_KNOB_LEVEL,
   normalizeTools,
+  toolNames,
   validateKnob,
 } from './knobs.js';
 
@@ -140,10 +141,14 @@ export function parseProposalBody(
       `${source}: 提案输出了 frontmatter 头却没有任何可用字段（空头没有意义）`,
     );
   }
-  if (expectMenuChange === true && settings.tools === undefined) {
+  if (
+    expectMenuChange === true &&
+    settings.tools === undefined &&
+    settings.businessTools === undefined
+  ) {
     throw new HarnessError(
       'asset.invalid',
-      `${source}: 声明了 expect_menu_change 却没改 tools —— 菜单不会变，这句声明是假的`,
+      `${source}: 声明了 expect_menu_change 却没改 tools / businessTools —— 菜单不会变，这句声明是假的`,
     );
   }
   return {
@@ -154,9 +159,9 @@ export function parseProposalBody(
   };
 }
 
-/** `tools` 在 frontmatter 里是数组；其余白名单字段是标量。统一成「可校验的字符串」 */
+/** `tools` / `businessTools` 在 frontmatter 里是数组；其余白名单字段是标量。统一成「可校验的字符串」 */
 function scalarOf(key: string, raw: string | readonly string[], source: string): string {
-  if (key === 'tools') {
+  if (key === 'tools' || key === 'businessTools') {
     return normalizeTools(typeof raw === 'string' ? raw : `[${raw.join(', ')}]`);
   }
   if (typeof raw !== 'string') {
@@ -223,11 +228,22 @@ export function revertAsset(
       out.toolsDeclared = false;
       out.tools = [];
     }
+    if (key === 'businessTools') {
+      // 同上，但恢复成「未声明」= 全部业务工具
+      out.businessToolsDeclared = false;
+      out.businessTools = [];
+    }
   }
   for (const [key, before] of Object.entries(settingsBefore)) {
     if (key === 'maxIterations') out.maxIterations = Number(before);
     else if (key === 'maxCostUsd') out.maxCostUsd = Number(before);
-    else out[key] = before;
+    else if (key === 'tools' || key === 'businessTools') {
+      // 这两个键在磁盘上是数组：`settingsBefore` 存的是 `[a, b]` 这种规范化字符串，
+      // 直接赋给资产会让 `businessTools.includes(...)` 在字符串上跑 —— 结果恒 false，
+      // 也就是「回滚之后这个角色忽然没有任何业务工具」，而报告只会说它不规范
+      out[key] = toolNames(before);
+      out[`${key}Declared`] = true;
+    } else out[key] = before;
   }
   // 策略字段在 policyFields 里，不是资产顶层
   const policy = { ...asset.policyFields };

@@ -292,6 +292,15 @@ export interface CaseResult {
    * 或这条的多个轮次出现了两个不同的菜单（那它的差异无法归因）。
    */
   readonly menuHash?: string | undefined;
+  /**
+   * 本条的**装配签名**：根 + 每个子 agent + 每个技能各自挂到的技能 / 子 agent /
+   * 业务工具（见 `run/menu-tree.ts`）。
+   *
+   * 为什么在 `menuHash` 之外还要一个：上游只在 run 根记菜单签名（子循环不开 run 根），
+   * 所以「给子 agent 减掉一个技能」在 `menuHash` 上是**看不见**的 —— 而 0.8.0 起
+   * `businessTools` / `tools` 的减法正是落在那层。L2 门槛读这一份；缺席 = 远程没报。
+   */
+  readonly assemblyHash?: string | undefined;
   /** 本条的提示词资产版本表（run 根属性 `prompts.versions`）；缺席 = 没有带版本的资产 */
   readonly promptVersions?: string | undefined;
   /**

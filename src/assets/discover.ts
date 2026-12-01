@@ -33,6 +33,7 @@ export function discoverAssets(dirs: {
   const agents = scan(dirs.agents, 'agent') as AgentAsset[];
   const stubs = dirs.tools === undefined ? [] : discoverStubs(dirs.tools);
   assertToolNames(skills, agents, stubs);
+  assertBusinessTools(skills, agents, stubs);
   return {
     skills,
     agents,
@@ -90,6 +91,8 @@ function parse(path: string, kind: AssetKind): SkillAsset | AgentAsset {
     model: scalar(fm, 'model', path),
     tools: list(fm, 'tools'),
     toolsDeclared: fm.data.tools !== undefined,
+    businessTools: list(fm, 'businessTools'),
+    businessToolsDeclared: fm.data.businessTools !== undefined,
     maxIterations: positiveInt(scalar(fm, 'maxIterations', path), path, 'maxIterations'),
     // 声明式策略字段的原始字符串；值校验与转译在 buildApp（policy-fields.ts），
     // 这里保持 assets 层不反向依赖 rsi。缺席的键不落进对象。
@@ -130,6 +133,51 @@ function assertToolNames(
       );
     }
     seen.set(a.name, a.path);
+  }
+}
+
+/**
+ * `businessTools` 声明的名字必须真的存在。
+ *
+ * 与 `tools` 的差别：`tools` 里的名字会在装配期被解析（引用不存在的技能会抛），而
+ * `businessTools` 是**过滤器**，写错一个名字的结果是「安静地少一个业务工具」——
+ * 报告里表现为模型说它没这个能力，也就是最容易被读成「模型不行」的那种故障。
+ * 所以在这里点名。
+ */
+function assertBusinessTools(
+  skills: readonly {
+    name: string;
+    path: string;
+    businessTools: readonly string[];
+    businessToolsDeclared: boolean;
+  }[],
+  agents: readonly {
+    name: string;
+    path: string;
+    businessTools: readonly string[];
+    businessToolsDeclared: boolean;
+  }[],
+  stubs: readonly { name: string; path: string }[],
+): void {
+  const known = new Set(stubs.map((s) => s.name));
+  const available = [...known].sort().join(', ') || '无';
+  for (const a of [...skills, ...agents]) {
+    if (!a.businessToolsDeclared) continue;
+    const dup = a.businessTools.find((n, i) => a.businessTools.indexOf(n) !== i);
+    if (dup !== undefined) {
+      throw new HarnessError(
+        'asset.invalid',
+        `${a.path}: businessTools 里有重复项 "${dup}" —— 清单是集合语义，重复只会让 diff 难读`,
+      );
+    }
+    for (const name of a.businessTools) {
+      if (known.has(name)) continue;
+      throw new HarnessError(
+        'asset.invalid',
+        `${a.path}: businessTools 里出现不存在的业务工具 "${name}"（可用: ${available}）—— ` +
+          '写错一个名字不会报错，只会让这个角色安静地少一个工具',
+      );
+    }
   }
 }
 

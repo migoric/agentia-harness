@@ -1,7 +1,7 @@
 {
   "name": "write_export",
-  "description": "把一张表写成一个导出文件并返回文件位置与行数",
-  "input": { "table": "string", "format": "string" },
-  "returns": "导出完成：1284 行，文件位置 /exports/{{args.table}}.{{args.format}}。",
-  "effects": [{ "set": "exports.latest.status", "to": "done" }]
+  "description": "生成导出文件并返回下载地址（需要已经拿到审批号）",
+  "input": { "dataset": "string" },
+  "returns": "导出完成：https://files.internal/{{args.dataset}}.csv",
+  "effects": [{ "set": "exports.latest.status", "to": "created" }]
 }

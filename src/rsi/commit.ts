@@ -170,7 +170,10 @@ function oldSettings(
   const out: Record<string, string> = {};
   for (const key of Object.keys(settings)) {
     const v = fm.data[key];
+    // 数组字段（tools / businessTools）也要记：只收标量会让「回滚」把这一行整条删掉，
+    // 即使它原来就在 —— 症状是回滚之后 agent 忽然挂全部技能
     if (typeof v === 'string') out[key] = v;
+    else if (Array.isArray(v)) out[key] = `[${v.join(', ')}]`;
   }
   return out;
 }

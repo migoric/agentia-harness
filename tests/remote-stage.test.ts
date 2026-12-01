@@ -113,6 +113,8 @@ function assetsWith(body: string): AssetSet {
     model: undefined,
     tools: [],
     toolsDeclared: false,
+    businessTools: [],
+    businessToolsDeclared: false,
     maxIterations: undefined,
     maxCostUsd: undefined,
     subagents: [],

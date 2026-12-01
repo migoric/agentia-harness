@@ -108,11 +108,11 @@ function validate(raw: unknown, source: string): Proposal {
     );
   }
   const expectMenuChange = p.expectMenuChange === true;
-  // 与 `parseProposalBody` 同一条纪律：声明了菜单会变却没改 tools，这句声明是假的
-  if (expectMenuChange && settings?.tools === undefined) {
+  // 与 `parseProposalBody` 同一条纪律：声明了菜单会变却没改工具表，这句声明是假的
+  if (expectMenuChange && settings?.tools === undefined && settings?.businessTools === undefined) {
     throw new HarnessError(
       'config.invalid',
-      `${source}: expectMenuChange 为 true 但 patch.settings 里没有 tools —— 菜单不会变`,
+      `${source}: expectMenuChange 为 true 但 patch.settings 里没有 tools / businessTools —— 菜单不会变`,
     );
   }
   return {

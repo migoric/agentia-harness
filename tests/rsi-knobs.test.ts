@@ -54,6 +54,8 @@ function agent(over: Partial<AgentAsset> = {}): AgentAsset {
     model: undefined,
     tools: ['lookup_order', 'issue_refund'],
     toolsDeclared: true,
+    businessTools: [],
+    businessToolsDeclared: false,
     maxIterations: undefined,
     maxCostUsd: undefined,
     subagents: [],
@@ -76,6 +78,8 @@ function skill(over: Partial<SkillAsset> = {}): SkillAsset {
     model: undefined,
     tools: [],
     toolsDeclared: false,
+    businessTools: [],
+    businessToolsDeclared: false,
     maxIterations: undefined,
     policyFields: {},
     retired: false,
@@ -126,12 +130,12 @@ describe('每一级放开哪些字段', () => {
   it('agent：L0 无旋钮，逐级加 description → tools → model', () => {
     assert.deepEqual(knobKeys(agent(), 0), []);
     assert.deepEqual(knobKeys(agent(), 1), ['description']);
-    assert.deepEqual(knobKeys(agent(), 2), ['description', 'tools']);
-    assert.deepEqual(knobKeys(agent(), 3), ['description', 'tools', 'model']);
+    assert.deepEqual(knobKeys(agent(), 2), ['description', 'tools', 'businessTools']);
+    assert.deepEqual(knobKeys(agent(), 3), ['description', 'tools', 'businessTools', 'model']);
   });
 
-  it('skill 没有 tools / model —— 它不是能被派活的那个', () => {
-    assert.deepEqual(knobKeys(skill(), 3), ['description']);
+  it('skill 没有 tools / model，但有 businessTools（它自己能调业务工具）', () => {
+    assert.deepEqual(knobKeys(skill(), 3), ['description', 'businessTools']);
   });
 });
 
@@ -345,7 +349,7 @@ describe('前置条件：测不出来的改动不许提', () => {
     assert.match(reason ?? '', /expect_menu_change/);
   });
 
-  it('tools：基线没有菜单签名 ⇒ 拒（改完没法确认生效）', () => {
+  it('tools：基线没有装配签名 ⇒ 拒（改完没法确认生效）', () => {
     const reason = knobBlocked(
       { tools: '[lookup_order]' },
       {
@@ -356,7 +360,29 @@ describe('前置条件：测不出来的改动不许提', () => {
         expectMenuChange: true,
       },
     );
-    assert.match(reason ?? '', /菜单签名/);
+    assert.match(reason ?? '', /装配签名/);
+  });
+
+  it('businessTools：同一条门槛（声明 + 基线签名），且要求真的减少', () => {
+    const ctx = {
+      target: 'agent:access',
+      asset: agent({ businessTools: ['a', 'b'], businessToolsDeclared: true }),
+      baseline: base({ assemblyHashes: ['x1'] }),
+      repeat: 1,
+    };
+    assert.match(
+      knobBlocked({ businessTools: '[a]' }, { ...ctx, expectMenuChange: undefined }) ?? '',
+      /expect_menu_change/,
+    );
+    assert.equal(
+      knobBlocked({ businessTools: '[a]' }, { ...ctx, expectMenuChange: true }),
+      undefined,
+    );
+    assert.match(
+      knobBlocked({ businessTools: '[a]' }, { ...ctx, expectMenuChange: true, baseline: base() }) ??
+        '',
+      /装配签名/,
+    );
   });
 
   it('model：--repeat 2 ⇒ 拒；3 ⇒ 放行（n=2 分不出模型差异与噪声）', () => {
@@ -371,27 +397,36 @@ describe('前置条件：测不出来的改动不许提', () => {
   });
 });
 
-describe('声明兑现：菜单签名必须真的变', () => {
-  const b = report([row({ name: 'a' })], { menuHashes: ['h1'] });
+describe('声明兑现：装配签名必须真的变', () => {
+  const b = report([row({ name: 'a' })], { assemblyHashes: ['h1'] });
 
-  it('两份菜单一模一样 ⇒ 未兑现（这一轮的收益跟删除无关）', () => {
-    const c = report([row({ name: 'a' })], { menuHashes: ['h1'] });
+  it('两份装配一模一样 ⇒ 未兑现（这一轮的收益跟删除无关）', () => {
+    const c = report([row({ name: 'a' })], { assemblyHashes: ['h1'] });
     assert.match(knobUnconfirmed({ tools: '[lookup_order]' }, b, c) ?? '', /完全相同/);
   });
 
-  it('菜单变了 ⇒ 兑现', () => {
-    const c = report([row({ name: 'a' })], { menuHashes: ['h2'] });
+  it('装配变了 ⇒ 兑现', () => {
+    const c = report([row({ name: 'a' })], { assemblyHashes: ['h2'] });
     assert.equal(knobUnconfirmed({ tools: '[lookup_order]' }, b, c), undefined);
   });
 
-  it('候选没有菜单签名 ⇒ 不能确认（可能整批都没跑起来）', () => {
+  it('根菜单没变、装配变了也算兑现（改动落在委派层）', () => {
+    // 这正是 0.8.0 要修的形状：给子 agent 减一个技能，`tools.menuHash` 一动不动，
+    // 而修复恰恰发生了。用根签名当门槛会把这一轮判成「工具表没变」。
+    const c = report([row({ name: 'a' })], { menuHashes: ['h1'], assemblyHashes: ['h2'] });
+    const baseline = report([row({ name: 'a' })], { menuHashes: ['h1'], assemblyHashes: ['h1'] });
+    assert.equal(knobUnconfirmed({ tools: '[lookup_order]' }, baseline, c), undefined);
+  });
+
+  it('候选没有装配签名 ⇒ 不能确认（可能整批都没跑起来）', () => {
     const c = report([row({ name: 'a' })]);
     assert.match(knobUnconfirmed({ tools: '[lookup_order]' }, b, c) ?? '', /无法确认/);
   });
 
-  it('没改 tools 就与菜单无关（不许把无关提案拒掉）', () => {
-    const c = report([row({ name: 'a' })], { menuHashes: ['h1'] });
+  it('没改工具表就与菜单无关（不许把无关提案拒掉）', () => {
+    const c = report([row({ name: 'a' })], { assemblyHashes: ['h1'] });
     assert.equal(knobUnconfirmed({ maxIterations: '3' }, b, c), undefined);
+    assert.equal(knobUnconfirmed({ description: 'x' }, b, c), undefined);
   });
 });
 

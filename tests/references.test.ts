@@ -62,6 +62,8 @@ function skill(over: Partial<SkillAsset> = {}): SkillAsset {
     model: undefined,
     tools: [],
     toolsDeclared: false,
+    businessTools: [],
+    businessToolsDeclared: false,
     maxIterations: undefined,
     policyFields: {},
     retired: false,

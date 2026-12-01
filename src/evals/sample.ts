@@ -105,6 +105,7 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     ...(rep.routedTo === undefined ? {} : { routedTo: rep.routedTo }),
     ...consistentModels(samples),
     ...consistentScalar(samples, (s) => s.menuHash, 'menuHash'),
+    ...consistentScalar(samples, (s) => s.assemblyHash, 'assemblyHash'),
     ...consistentScalar(samples, (s) => s.promptVersions, 'promptVersions'),
     ...(rep.turns === undefined ? {} : { turns: rep.turns }),
     ...(rep.failedTurn === undefined ? {} : { failedTurn: rep.failedTurn }),
@@ -217,7 +218,7 @@ function consistentModels(
   };
 }
 
-function consistentScalar<K extends 'menuHash' | 'promptVersions'>(
+function consistentScalar<K extends 'menuHash' | 'assemblyHash' | 'promptVersions'>(
   samples: readonly CaseResult[],
   pick: (s: CaseResult) => string | undefined,
   key: K,

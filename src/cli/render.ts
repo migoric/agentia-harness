@@ -156,6 +156,9 @@ export function renderComparison(
     // 菜单与资产版本是「这次到底被测了什么」的另外两半（模型是第一半）。放在环境行下面
     // 而不是藏在明细里：通过率一掉，人第一个要排除的就是「我改的东西生效了吗」
     `菜单  ${fmtFact(baseline.menuHashes)} → ${fmtFact(candidate.menuHashes)}`,
+    // 装配签名覆盖委派层：根菜单一样、装配不一样，说明改的是「某个子 agent / 技能
+    // 手里有什么」—— 这种改动在只看根菜单的人眼里是「什么都没变」
+    `装配  ${fmtFact(baseline.assemblyHashes)} → ${fmtFact(candidate.assemblyHashes)}`,
     `版本  ${fmtFact(baseline.promptVersions)} → ${fmtFact(candidate.promptVersions)}`,
     '',
     `门：${g.ok ? 'PASS' : 'BLOCK'} (${g.code}) —— ${g.reason}`,
@@ -178,6 +181,14 @@ export function renderComparison(
     lines.push(
       '注意：两次跑分的工具菜单签名不同 —— 通过率的变化里有一部分来自「模型能看见的工具变了」，' +
         '不能整段读成提示词改动的效果。',
+    );
+  }
+  if (
+    !factDiffers(baseline.menuHashes, candidate.menuHashes) &&
+    factDiffers(baseline.assemblyHashes, candidate.assemblyHashes)
+  ) {
+    lines.push(
+      '注意：根菜单签名没变，但装配签名变了 —— 改动落在委派层（某个子 agent / 技能的工具表）。',
     );
   }
   if (factDiffers(baseline.promptVersions, candidate.promptVersions)) {

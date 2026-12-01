@@ -23,6 +23,8 @@ function skill(over: Partial<SkillAsset> = {}): SkillAsset {
     model: undefined,
     tools: [],
     toolsDeclared: false,
+    businessTools: [],
+    businessToolsDeclared: false,
     maxIterations: undefined,
     policyFields: {},
     retired: false,
@@ -43,6 +45,8 @@ function agent(over: Partial<AgentAsset> = {}): AgentAsset {
     model: undefined,
     tools: [],
     toolsDeclared: false,
+    businessTools: [],
+    businessToolsDeclared: false,
     maxIterations: undefined,
     policyFields: {},
     retired: false,
@@ -111,7 +115,7 @@ describe('toolkitOf（回灌给提案器的工具边界）', () => {
     assert.deepEqual(t.names, ['lookup_invoice']);
   });
 
-  it('技能：只给可委派的子技能 + 工具桩（桩不受 tools 清单约束）', () => {
+  it('技能：只给可委派的子技能 + 业务工具（技能的 tools 管的是子技能）', () => {
     const s = skill({ tools: ['issue_refund'] });
     const t = toolkitOf(
       set({

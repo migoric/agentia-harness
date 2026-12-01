@@ -7,6 +7,11 @@
  *   `description`（作为工具描述），调用时把 `task` 交给这段正文驱动的一次受限子运行。
  * - `agent`：一个 Markdown 文件，正文是主 agent 的 system。`tools` 决定它能看到哪些能力。
  *
+ * 两类资产都有**两个**能力面，各自独立声明（见 `businessTools`）：`tools` 是「技能与
+ * 子 agent」这层能力，`businessTools` 是「业务工具（桩）」这层环境。合成一个字段会让
+ * 「这个角色不该能退款」和「这个角色不该能委派给财务」变成同一句话，而它们该由不同的
+ * 人审批。
+ *
  * 判据（为什么这两类而不是更多）：RSI 首版只改**文本**，所以资产的边界就是「改了它
  * 行为会变、但不需要编译、也不需要跑测试」的那部分。要改 TS 就属 L2，不在首版范围。
  *
@@ -39,6 +44,26 @@ export interface AssetBase {
    * 是最难查的一类故障），写了就是精确清单，`tools: []` 表示一个都不挂。
    */
   readonly toolsDeclared: boolean;
+  /**
+   * 这个资产能触达的**业务工具**（`tools/*.json` 里的桩名）。语义与 `tools` 同一套，
+   * 但两者管的是不同的面：
+   *
+   * - 未声明 ⇒ 全部桩都挂（缺省必须安全：安静地少挂一个业务工具，症状是模型说
+   *   「我没有这个能力」，而那句话在报告里长得像「模型不行」）；
+   * - 声明了 ⇒ 精确清单，`[]` 表示这个角色一个业务工具都没有。
+   *
+   * 为什么必须有这一层（2026-12-01）：桩此前无条件挂到**每个** agent。后果不是「多给了
+   * 一个工具」，而是**角色边界在评测里根本不存在** —— 入口 agent 手里有 `apply_grant`，
+   * 它既不需要委派也不需要某个技能，于是「多 agent 结构」在优化里被自己抹平（0.7.2
+   * 的 rsi-knobs 实测：采纳后 `agent:access` 的命中全部消失），而 `tools` 只许减的旋钮
+   * 永远无活可干。
+   *
+   * 注意它**不**继承：子 agent 用自己声明的那份，不是父级的那份。继承会把「父级能看
+   * 到全部」变成「子级被迫看到全部」，正好是这一层要禁止的事。
+   */
+  readonly businessTools: readonly string[];
+  /** frontmatter 里是否**写了** `businessTools`（区分「没写」与「写了空数组」） */
+  readonly businessToolsDeclared: boolean;
   readonly maxIterations: number | undefined;
   /**
    * 声明式策略字段的原始值（contextBudgetTokens / retryMaxAttempts）。

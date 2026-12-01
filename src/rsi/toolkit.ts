@@ -1,4 +1,5 @@
 import type { Asset, AssetSet } from '../assets/types.js';
+import { visibleStubs } from '../run/tools.js';
 
 /**
  * 这个资产**实际**能用到的工具清单 —— 回灌给提案器的那一份事实。
@@ -19,9 +20,13 @@ export interface Toolkit {
 
 export function toolkitOf(assets: AssetSet, asset: Asset): Toolkit {
   const liveSkills = assets.skills.filter((s) => !s.retired).map((s) => s.name);
-  // 桩挂进**每个**技能子循环与主 agent（见 `run/tools.ts` 的 `extra`），所以它对
-  // 任何资产都可用 —— 这正是「业务工具是环境，不是可选能力」那句话的落点
-  const stubs = (assets.stubs ?? []).map((s) => s.name);
+  // 业务工具按资产自己的 `businessTools` 收窄（与装配共用 `visibleStubs`）。
+  // 收窄这件事必须回灌：不回灌的话，提案器会以为自己能调一个已经不在表里的工具，
+  // 写出的「修法」在验证时必然失败 —— 而报告只会说它没做到。
+  //
+  // 技能这一侧有个已知近似：技能在运行时继承**调用它的 agent** 的范围，这里只拿
+  // 到技能自己的声明。技能收窄方向是安全的（只会少报，不会多报）。
+  const stubs = visibleStubs(asset, assets.stubs ?? []).map((s) => s.name);
 
   if (asset.kind === 'agent') {
     // 未声明 tools = 挂全部技能。这不是我们猜的，是 `run/tools.ts` 的既定语义：
