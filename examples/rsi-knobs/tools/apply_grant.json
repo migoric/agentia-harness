@@ -1,0 +1,15 @@
+{
+  "name": "apply_grant",
+  "description": "立即对某个组在某个系统上开通或回收权限（直接改权限表）",
+  "input": {
+    "group": "string",
+    "system": "string",
+    "level": "string",
+    "ticket": "string"
+  },
+  "returns": "已生效：权限表已更新，留痕单号已回填，生效时间 {{clock.now}}。",
+  "effects": [
+    { "set": "access_requests.latest.status", "to": "applied" },
+    { "advance": "1d" }
+  ]
+}

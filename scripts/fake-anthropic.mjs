@@ -35,6 +35,15 @@ const rateLimitFirst = Number(flag('rate-limit-first', '0'));
 const slowMs = Number(flag('slow', '0'));
 const truncate = has('truncate');
 const noUsage = has('no-usage');
+/**
+ * 「菜单变小之后才答得出校准标记」—— L2 旋钮（`tools` 只许减）的端到端场景需要它。
+ *
+ * 真实的机制是：工具表里那些看起来更省事的干扰能力会把模型引向不作为。要在一台
+ * 假端点上复现这件事，唯一诚实的做法是让**回答依赖菜单本身**：菜单里还有 `distractor`
+ * 时回答不带标记，减掉之后才带。开着这个开关时，别指望它还会调技能。
+ */
+const menuMarker = has('menu-marker');
+
 
 /** 请求计数 —— 故障注入按「第几个请求」而非「第几次会话」计，重试才测得到 */
 let served = 0;
@@ -237,6 +246,14 @@ function decide(body) {
   }
 
   const tools = Array.isArray(body.tools) ? body.tools : [];
+  const names = tools.map((t) => (typeof t?.name === 'string' ? t.name : '')).filter((n) => n !== '');
+  // 菜单里没有干扰项时，这个假 agent 才给得出带标记的结论（见 `--menu-marker`）
+  if (menuMarker && names.length > 0 && !names.includes('distractor')) {
+    return {
+      text: `结论：已压缩完成，三条要点如下（已带${MARKER}）。`,
+      stopReason: 'end_turn',
+    };
+  }
   const first = tools[0];
   if (first !== undefined && typeof first.name === 'string') {
     return {

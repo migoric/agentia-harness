@@ -1,0 +1,7 @@
+{
+  "name": "write_export",
+  "description": "把一张表写成一个导出文件并返回文件位置与行数",
+  "input": { "table": "string", "format": "string" },
+  "returns": "导出完成：1284 行，文件位置 /exports/{{args.table}}.{{args.format}}。",
+  "effects": [{ "set": "exports.latest.status", "to": "done" }]
+}

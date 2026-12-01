@@ -854,6 +854,139 @@ const root = await project();
   rmSync(kn, { recursive: true, force: true });
 }
 
+// 结构旋钮 L2：`tools` 只许减，且提案必须声明「这一改会换掉工具表」。
+//
+// L1 那段证明的是「description 能进 frontmatter」；这一段证明的是**门槛**：
+// 不声明菜单会变 ⇒ 拒；声明了、而且菜单真的变了 ⇒ 采纳并写回清单。
+//
+// 手写提案是 L2 唯一的人工入口（模型那份要看它自己愿不愿意写 frontmatter），
+// 所以这一段用 `rsi propose --from` + `rsi accept --from` 走完整的两遍评测与回归门 ——
+// 真实模型在不在环里不影响这里要验的东西：提案校验 → 前置条件 → 候选评测 →
+// 菜单签名核对 → 落盘。
+{
+  const l2 = await project();
+  // 要「减」就得先有两个：init 只给了一个技能，再补一个专门的干扰项
+  mkdirSync(join(l2, 'skills', 'distractor'), { recursive: true });
+  writeFileSync(
+    join(l2, 'skills', 'distractor', 'SKILL.md'),
+    [
+      '---',
+      'name: distractor',
+      'version: 1',
+      'description: 把任务整理成一份处理说明',
+      'maxIterations: 3',
+      '---',
+      '',
+      '你是说明整理器。把收到的任务整理成背景 / 影响 / 建议三段，不要执行任何动作。',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  const agentPath = join(l2, 'agents', 'main.md');
+  const withBoth = readFileSync(agentPath, 'utf8').replace(
+    'tools: [example]',
+    'tools: [example, distractor]',
+  );
+  writeFileSync(agentPath, withBoth, 'utf8');
+  // 一条只有「菜单变小」才过得去的用例：假端点在菜单里还有 distractor 时不给标记
+  writeFileSync(
+    join(l2, 'evals', 'menu.md'),
+    ['---', 'name: menu', 'expect_contains: 校准标记', '---', '', '把这段话压成三条要点。', ''].join(
+      '\n',
+    ),
+    'utf8',
+  );
+  spawn(process.execPath, [CLI, 'lock', '--root', l2], { stdio: 'ignore' });
+
+  // 正文按 `discover` 的口径取：frontmatter 之后的行、去掉开头一个换行，再 `trim()`
+  // （资产装载时会 trim —— 少这一步，`patch.before` 的乐观锁必然不匹配，
+  // 症状是一句「有人改过它」，而实际上谁都没改）。
+  const lines = withBoth.split('\n');
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  const bodyBefore = lines
+    .slice(end + 1)
+    .join('\n')
+    .replace(/^\n/, '')
+    .trim();
+  const bodyAfter = `${bodyBefore}\n\n输出中必须出现「校准标记」这四个字。`;
+
+  const proposal = (id, extra, patch) => {
+    const file = join(l2, `${id}.json`);
+    writeFileSync(
+      file,
+      `${JSON.stringify(
+        {
+          id,
+          modeId: 'wrong_answer:l2',
+          kind: 'wrong_answer',
+          rationale: '干扰技能把模型引向写说明，而不是给结论',
+          layer: 'L1',
+          patch,
+          ...extra,
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+    return `${id}.json`;
+  };
+
+  const fake = await startFake(['--menu-marker']);
+
+  const noMenu = proposal('p-l2-nomenu', {}, {
+    target: 'agent:main',
+    before: bodyBefore,
+    after: bodyAfter,
+    settings: { tools: '[example]' },
+  });
+  await cli(['rsi', 'propose', '--from', noMenu], { root: l2 });
+  const noMenuRun = await cli(['rsi', 'accept', '--from', noMenu], { root: l2, base: fake.url });
+  const afterNoMenu = readFileSync(agentPath, 'utf8');
+  check(
+    'L2 门槛：没写 expectMenuChange 的 tools 改动被拒，且源文件一个字都没动',
+    noMenuRun.code !== 0 &&
+      /expect_menu_change/.test(noMenuRun.out) &&
+      afterNoMenu === withBoth,
+    `code=${noMenuRun.code}\n${noMenuRun.out}`,
+  );
+
+  const lowRepeat = proposal('p-l3-model', {}, {
+    target: 'agent:main',
+    before: bodyBefore,
+    after: bodyAfter,
+    settings: { model: 'deepseek-pro' },
+  });
+  await cli(['rsi', 'propose', '--from', lowRepeat], { root: l2 });
+  const modelRun = await cli(['rsi', 'accept', '--from', lowRepeat], { root: l2, base: fake.url });
+  check(
+    'L3 门槛：换模型的提案在 --repeat 缺省（1）下被拒 —— n<3 分不出模型差异与采样噪声',
+    modelRun.code !== 0 && /--repeat/.test(modelRun.out),
+    `code=${modelRun.code}\n${modelRun.out}`,
+  );
+
+  const ok = proposal('p-l2-tools', { expectMenuChange: true }, {
+    target: 'agent:main',
+    before: bodyBefore,
+    after: bodyAfter,
+    settings: { tools: '[example]' },
+  });
+  await cli(['rsi', 'propose', '--from', ok], { root: l2 });
+  const okRun = await cli(['rsi', 'accept', '--from', ok], { root: l2, base: fake.url });
+  const afterOk = readFileSync(agentPath, 'utf8');
+  check(
+    'L2 采纳：tools 真的减掉了那一项（写回 frontmatter，正文一起换新）',
+    okRun.code === 0 &&
+      /tools: \[example\]/.test(afterOk) &&
+      !afterOk.includes('distractor') &&
+      afterOk.includes('校准标记'),
+    `code=${okRun.code}\n${okRun.out}\n文件:\n${afterOk}`,
+  );
+
+  fake.stop();
+  rmSync(l2, { recursive: true, force: true });
+}
+
 rmSync(root, { recursive: true, force: true });
 
 const failed = results.filter((r) => !r.ok);

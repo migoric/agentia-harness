@@ -42,7 +42,12 @@ export function writeProposal(
 
 function validate(raw: unknown, source: string): Proposal {
   const p = objectAt(raw, `${source}: 提案`, fail);
-  onlyKeys(p, source, ['id', 'modeId', 'kind', 'rationale', 'layer', 'patch', 'manifest'], fail);
+  onlyKeys(
+    p,
+    source,
+    ['id', 'modeId', 'kind', 'rationale', 'layer', 'patch', 'manifest', 'expectMenuChange'],
+    fail,
+  );
   const q = objectAt(p.patch, `${source}: patch`, fail);
   onlyKeys(q, `${source}.patch`, ['target', 'before', 'after', 'settings'], fail);
 
@@ -91,6 +96,25 @@ function validate(raw: unknown, source: string): Proposal {
       settings[k] = v;
     }
   }
+  // 声明「这一改会换掉工具表」—— L2 的**前置条件**。
+  //
+  // 手写提案此前没有表达它的位置（白名单里没有这个键），于是人工根本提不出一个
+  // 能过 L2 门槛的 `tools` 改动：`knobBlocked` 一律以「必须显式写 expect_menu_change」
+  // 拒掉。LLM 那份走 frontmatter，手写这份走 JSON —— 两条入口必须能说同一件事。
+  if (p.expectMenuChange !== undefined && p.expectMenuChange !== true) {
+    throw new HarnessError(
+      'config.invalid',
+      `${source}.expectMenuChange 只能是 true（不写就是没声明）`,
+    );
+  }
+  const expectMenuChange = p.expectMenuChange === true;
+  // 与 `parseProposalBody` 同一条纪律：声明了菜单会变却没改 tools，这句声明是假的
+  if (expectMenuChange && settings?.tools === undefined) {
+    throw new HarnessError(
+      'config.invalid',
+      `${source}: expectMenuChange 为 true 但 patch.settings 里没有 tools —— 菜单不会变`,
+    );
+  }
   return {
     id,
     modeId: requiredText(p.modeId, `${source}.modeId`, fail),
@@ -99,6 +123,7 @@ function validate(raw: unknown, source: string): Proposal {
     ...(p.manifest !== undefined
       ? { manifest: validateManifest(p.manifest, `${source}.manifest`) }
       : {}),
+    ...(expectMenuChange ? { expectMenuChange: true as const } : {}),
     layer: 'L1',
     patch: { target, before, after, ...(settings !== undefined ? { settings } : {}) },
   };

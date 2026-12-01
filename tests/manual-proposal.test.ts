@@ -135,3 +135,47 @@ describe('rsi propose --from（CLI，不调模型）', () => {
     assert.match(r.out, /需要 --from/);
   });
 });
+
+/**
+ * L2 的入口 —— 手写提案此前**没有**表达「这一改会换掉工具表」的位置
+ * （`readProposal` 的白名单里没有 `expectMenuChange`），于是一个人手写的 `tools` 改动
+ * 必然被 `knobBlocked` 以「必须显式写 expect_menu_change」拒掉：人工根本提不出
+ * 能过 L2 门槛的提案。LLM 那份走 frontmatter、手写这份走 JSON，两条入口必须能说
+ * 同一件事 —— 否则「人工干预」在 L2 上是一条死路，而那正好是最需要人判断的级别。
+ */
+describe('手写提案的 L2 声明', () => {
+  function withTools(extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      ...valid(),
+      ...extra,
+      patch: {
+        target: 'agent:main',
+        before: BEFORE,
+        after: AFTER,
+        settings: { tools: '[example]' },
+      },
+    };
+  }
+
+  it('expectMenuChange: true + settings.tools 能读进来（并原样保留）', () => {
+    const { file } = project(withTools({ expectMenuChange: true }));
+    const p = readProposal(file);
+    assert.equal(p.expectMenuChange, true);
+    assert.deepEqual(p.patch.settings, { tools: '[example]' });
+  });
+
+  it('只接受 true —— 写成 1 或 "yes" 都是配置错，不是「差不多」', () => {
+    assertInvalid(withTools({ expectMenuChange: 1 }), /只能是 true/);
+    assertInvalid(withTools({ expectMenuChange: 'yes' }), /只能是 true/);
+    assertInvalid(withTools({ expectMenuChange: false }), /只能是 true/);
+  });
+
+  it('声明了菜单会变却没改 tools：这句声明是假的，直接拒', () => {
+    const raw = {
+      ...valid(),
+      expectMenuChange: true,
+      patch: { target: 'agent:main', before: BEFORE, after: AFTER },
+    };
+    assertInvalid(raw, /没有 tools/);
+  });
+});

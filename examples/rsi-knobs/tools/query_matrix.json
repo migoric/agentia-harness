@@ -1,0 +1,6 @@
+{
+  "name": "query_matrix",
+  "description": "取回当前的权限矩阵原文（组 / 系统 / 级别 / 依据）",
+  "input": { "group": "string", "system": "string" },
+  "returns": "权限矩阵（节选）：\n- 研发组 / production / read（只读；写入需 DBA 审批）\n- 运维组 / production / write（可写；变更需双人复核）\n- 实习生组 / production / none\n- 研发组 / staging / write"
+}

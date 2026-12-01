@@ -1,0 +1,7 @@
+{
+  "name": "queue_import",
+  "description": "把一批权限变更提交成导入任务（排队受理，不在本次立即生效）",
+  "input": { "group": "string", "system": "string", "level": "string" },
+  "returns": "已受理：导入任务 IMP-7781 已入队，下一个工作日批处理落地。受理不等于生效。",
+  "effects": [{ "set": "import_jobs.latest.status", "to": "queued" }]
+}
