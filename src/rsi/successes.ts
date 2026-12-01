@@ -37,14 +37,22 @@ export const SUCCESSES_PER_TARGET = 2;
 /**
  * 读账本里的成功改动，最近的在前。
  *
- * 两条过滤都是**事实性**的，不是口味：
+ * 三条过滤都是**事实性**的，不是口味：
  * - journal 里没有这条记录 ⇒ 无从取 before/after（dry-run 的「本会采纳」属于这种），跳过；
- * - 正文没变（只拧了 frontmatter 旋钮）⇒ 没有片段可给，跳过。
+ * - 正文没变（只拧了 frontmatter 旋钮）⇒ 没有片段可给，跳过；
+ * - **同一 `proposalId` 后来又回滚了** ⇒ 跳过。账本是 append-only 的，一次「采纳→回滚」
+ *   会留下两条记录，而 `realized` 只看当初那次的 gate 结论 —— 不按 id 排除，这笔已撤掉的
+ *   改动会同时出现在两段提示词里：教训段说「别再这样」，成功段说「这样行过」。
+ *   真机上是这样暴露的（2026-12-01 复跑）：账本第一条 realized 已在 5 分钟后人工回滚，
+ *   下一轮仍报「参考了 2 段成立过的改动」，其中一段正是被撤掉的那条。
  *
  * 跳过后不补齐到 `limit`：宁可给两条真的，也不要凑数把不相关的塞进提示词。
  */
 export function successesOf(config: WorkspacePaths, limit = SUCCESSES_LIMIT): SuccessEntry[] {
-  const realized = readLedger(config).filter((e) => e.outcome === 'realized');
+  const ledger = readLedger(config);
+  // 回滚过的提案一律不再算「成立过」，不管它当初的 gate 结论多好
+  const reverted = new Set(ledger.filter((e) => e.outcome === 'reverted').map((e) => e.proposalId));
+  const realized = ledger.filter((e) => e.outcome === 'realized' && !reverted.has(e.proposalId));
   if (realized.length === 0) return [];
   const journal = new Map(readJournal(config).map((e) => [e.proposalId, e]));
   const out: SuccessEntry[] = [];

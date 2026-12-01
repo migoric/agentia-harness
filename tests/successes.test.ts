@@ -8,6 +8,7 @@ import type { GateResult } from '../src/evals/gate.ts';
 import type { EvalReport } from '../src/evals/types.ts';
 import { changeHunks } from '../src/rsi/diff-hunks.ts';
 import { renderPrompt } from '../src/rsi/propose-prompt.ts';
+import { revertNoteOf } from '../src/rsi/revert-note.ts';
 import { renderSuccesses, successesOf } from '../src/rsi/successes.ts';
 import type { FailureMode, Proposal } from '../src/rsi/types.ts';
 
@@ -202,6 +203,22 @@ describe('successesOf：只认「兑现且落盘」的改动', () => {
     cycle(root, '2026-03-03T00-00-00-000Z', p, true);
     journal(root, [entry(p, 1, 'accepted')]);
     assert.deepEqual(successesOf(loadConfig(root)), []);
+  });
+
+  it('采纳后又被人工回滚 ⇒ 不出现（账本是 append-only，realized 那条还留着）', () => {
+    const root = project();
+    const p = proposal('p-back', '旧写法\n', '新写法\n');
+    // 同一个 proposalId：先兑现（gate 说修好了一条），5 分钟后被回滚
+    cycle(root, '2026-03-06T00-00-00-000Z', p, true);
+    journal(root, [
+      entry(p, 1, 'accepted'),
+      { ...entry(p, 2, 'rejected'), reverted: true, reason: revertNoteOf(p.id, '修好 1 条') },
+    ]);
+    assert.deepEqual(
+      successesOf(loadConfig(root)),
+      [],
+      '撤掉的改动不能出现在「成立过」里，否则与教训段自相矛盾',
+    );
   });
 
   it('按时间取最近的 N 条', () => {
