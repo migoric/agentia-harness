@@ -1,6 +1,7 @@
 import { HarnessError } from '../../../errors.js';
 import {
   type CaseDraftOutcome,
+  type DraftBlame,
   draftCases,
   listDrafts,
   promoteDraft,
@@ -79,10 +80,12 @@ async function draftCommand(ctx: CliContext): Promise<number> {
   // 漏了它，缺 key 时会在第一次模型调用处抛一个 401，而不是「你先配 key」
   requireModel({ ...ctx, needsModel: true });
   const assets = assetsOf(ctx);
+  const agent = strFlag(ctx.flags, 'agent');
   const report = await draftCases({
     config: ctx.config,
     assets,
     cases,
+    ...(agent !== undefined ? { agent } : {}),
     ...(strFlag(ctx.flags, 'from') !== undefined ? { from: strFlag(ctx.flags, 'from') } : {}),
     ...(maxAssertions !== undefined ? { maxAssertions } : {}),
     ...(modeId !== undefined ? { modeId } : {}),
@@ -176,6 +179,9 @@ function listCommand(ctx: CliContext): number {
   }
   for (const d of drafts) {
     const mark = d.status === 'verified' ? '✓' : '✗';
+    // 归因标签：`flaky` 与 `assertion` 在被拒时长得一样（都是 ✗），但下一步动作不同 ——
+    // 前者重跑，后者改断言。不在这里分开，人只会一律去改断言
+    const blame = d.blame === undefined ? '' : `[${BLAME_LABEL[d.blame]}] `;
     // 断言类型分布：这一批是不是只会写 contains，在这里一眼可见（C4）
     const kinds =
       d.assertionKinds === undefined
@@ -183,11 +189,20 @@ function listCommand(ctx: CliContext): number {
         : `（${Object.entries(d.assertionKinds)
             .map(([k, n]) => `${k} ${n}`)
             .join(' / ')}）`;
-    say(`${mark} ${d.case}  ${d.status}${kinds}  —— ${d.note}`);
+    say(`${mark} ${d.case}  ${d.status}  ${blame}${kinds}—— ${d.note}`);
     for (const a of d.assertions) say(`    ${a}`);
   }
   return 0;
 }
+
+/** 归因标签是展示层的事：sidecar 存机器可读值，终端说人话 */
+const BLAME_LABEL: Readonly<Record<DraftBlame, string>> = {
+  powerless: '无判别力',
+  flaky: '修复不稳',
+  assertion: '断言没过',
+  regression: '修复回归',
+  mixed: '两类都有',
+};
 
 function renderOutcome(o: CaseDraftOutcome): void {
   const mark = o.status === 'verified' ? '✓' : o.status === 'skipped' ? '–' : '✗';

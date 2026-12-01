@@ -197,9 +197,17 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
       // 一次都没转出去，请求被主 agent 自己接了：缺的是分工，不是措辞
       return 'not_delegated';
     }
-    if (s.expectRoute !== undefined && s.routedTo !== undefined && s.routedTo !== s.expectRoute) {
-      // 转出去了但落错人：派单器认得出「该转」，只是选错了对象
-      // （routedTo 与 expectRoute 同时有值才判 —— 单边读数不足以说「派错了」）
+    if (
+      s.expectRoute !== undefined &&
+      (s.subagents ?? []).length > 0 &&
+      !(s.subagents ?? []).includes(s.expectRoute)
+    ) {
+      // 转出去了但落错人：派单器认得出「该转」，只是选错了对象。
+      //
+      // 判据是 `subagents` 而不是 `routedTo`：`routedTo` 记的是**最终作答者**，
+      // 在委派工程里它恒等于主 agent（主 agent 汇总子 agent 的结论再回复）。
+      // 用它判会把每一次成功的委派都写成「派错人」—— `examples/rsi-relay`
+      // 实测到：tech 派对了、用例也绿了，读数仍是 `triage != tech`。
       return 'wrong_target';
     }
     // 空手委派排在 `omission` **之前**：它更具体，而且修法完全不同。一条「世界没变」

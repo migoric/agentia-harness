@@ -75,7 +75,11 @@ function systemText(system: unknown): string {
  * 回正文 —— 而正文是否含修复标记，决定了这条用例红还是绿。这正好复刻真实情形：
  * 修复改了正文 ⇒ 模型的输出随之改变。
  */
-function client(draft: string, fixedMarker: string): ModelClient {
+function client(
+  draft: string,
+  fixedMarker: string,
+  fixedText = '已按流程处理：已退款，预计 3 天到账',
+): ModelClient {
   return {
     messages: {
       stream(params: { system?: unknown }) {
@@ -83,7 +87,7 @@ function client(draft: string, fixedMarker: string): ModelClient {
         const text = sys.includes('断言起草人')
           ? draft
           : sys.includes(fixedMarker)
-            ? '已按流程处理：已退款，预计 3 天到账'
+            ? fixedText
             : '正在处理中';
         return {
           on() {
@@ -104,7 +108,9 @@ interface Fixture {
   readonly config: ReturnType<typeof loadConfig>;
 }
 
-function fixture(opts: { caseExtra?: string; bodyAfter?: string } = {}): Fixture {
+function fixture(
+  opts: { caseExtra?: string; bodyAfter?: string; secondAgent?: boolean } = {},
+): Fixture {
   const root = mkdtempSync(join(tmpdir(), 'harness-draft-'));
   dirs.push(root);
   mkdirSync(join(root, 'agents'), { recursive: true });
@@ -127,6 +133,23 @@ function fixture(opts: { caseExtra?: string; bodyAfter?: string } = {}): Fixture
   );
   // `tools: [lookup_order]` 必须指向真的技能：装配期对 agent 的 tools 是静默过滤
   // 未知名字（H-8 现在在加载期就拒），夹具得先把工程做合法
+  if (opts.secondAgent === true) {
+    writeFileSync(
+      join(root, 'agents', 'helper.md'),
+      [
+        '---',
+        'name: helper',
+        'version: 1',
+        'description: 另一个 agent（让工程变成「多 agent」）',
+        'businessTools: []',
+        '---',
+        '',
+        '你是助手。',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+  }
   writeFileSync(
     join(root, 'skills', 'lookup_order.md'),
     '---\nname: lookup_order\ndescription: 查订单\n---\n正文\n',
@@ -342,13 +365,16 @@ describe('端到端：红绿双跑决定一切', () => {
   async function draft(
     f: Fixture,
     draftText: string,
+    fixedText?: string,
+    agent?: string,
   ): Promise<Awaited<ReturnType<typeof draftCases>>> {
     journal(f, [accepted()]);
     return draftCases({
       config: f.config,
       assets: f.assets,
       cases: ['bill01'],
-      client: client(draftText, 'FIXED'),
+      ...(agent !== undefined ? { agent } : {}),
+      client: client(draftText, 'FIXED', fixedText),
     });
   }
 
@@ -384,22 +410,33 @@ describe('端到端：红绿双跑决定一切', () => {
   });
 
   it('原断言在修复后仍不成立 ⇒ rejected（绿跑验的是并集，不是只验新断言）', async () => {
-    // 原断言「已退款」在修复后依然不成立（修复只做到「核对订单」），新断言成立。
+    // 原断言「已退款」在修复后依然不成立，而新断言「核对订单」成立。
     // 旧实现只把**新断言**拿去绿跑 ⇒ verified ⇒ 提升后的用例立刻变红，而账本写着
     // 「已验证」—— 下一个人只会以为「这条修复后来退化了」。H-5
+    //
+    // 修复后的正文必须**含新断言、不含原断言**，否则测的就不是并集：
+    // 缺省的固定正文「已退款，预计 3 天到账」两条都满足不了这个形状
     const f = fixture({ caseExtra: 'expect_contains: 已退款' });
-    const r = await draft(f, 'expect_contains: 核对订单\n---\n它现在会先核对订单');
-    assert.equal(r.outcomes[0]?.status, 'rejected');
-    assert.match(r.outcomes[0]?.note ?? '', /修复后仍然失败/);
+    const r = await draft(
+      f,
+      'expect_contains: 核对订单\n---\n它现在会先核对订单',
+      '已按流程处理：已核对订单，正在退款',
+    );
+    const o = r.outcomes[0];
+    assert.equal(o?.status, 'rejected');
+    assert.equal(o?.blame, 'regression', '原断言挂了 ≠ 断言写过头：这是修复的问题');
+    assert.match(o?.note ?? '', /不是断言的问题/);
     // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条
     assert.deepEqual(loadCaseFile(r.outcomes[0]?.path ?? '').expect.contains, ['核对订单']);
   });
 
-  it('草稿在修复后仍红 ⇒ rejected（写过头了）', async () => {
+  it('草稿在修复后仍红 ⇒ rejected（断言写过了）', async () => {
     const f = fixture({ caseExtra: 'expect_contains: 已退款' });
     const r = await draft(f, 'expect_contains: 已经给你打了 500 块\n---\n猜的');
-    assert.equal(r.outcomes[0]?.status, 'rejected');
-    assert.match(r.outcomes[0]?.note ?? '', /修复后仍然失败/);
+    const o = r.outcomes[0];
+    assert.equal(o?.status, 'rejected');
+    assert.equal(o?.blame, 'assertion');
+    assert.match(o?.note ?? '', /新断言在修复后仍不成立/);
   });
 
   it('原用例在修复前就通过 ⇒ 不调模型（它没抓住那次失败）', async () => {
@@ -408,6 +445,27 @@ describe('端到端：红绿双跑决定一切', () => {
     assert.equal(r.outcomes[0]?.status, 'skipped');
     assert.match(r.outcomes[0]?.note ?? '', /修复前就通过/);
     assert.equal(listDrafts(f.config).length, 0, '跳过时不留下任何草稿');
+  });
+
+  it('多 agent 工程：不带 --agent 就拒，带了才跑（runSuite 的口径）', async () => {
+    // `examples/rsi-relay` 实测：三个 agent 的工程里 `rsi case draft` 整个用不了 ——
+    // `runSuite` 拒绝「多 agent 未指定」，而 draft 没把 --agent 透传下去。
+    // 判据不是「报错文本」，是「带了能跑通、不带明确拒绝」这两端都在
+    const f = fixture({ caseExtra: 'expect_contains: 已退款', secondAgent: true });
+    await assert.rejects(
+      () => draft(f, 'expect_contains: 预计 3 天到账\n---\nx'),
+      /必须用 --agent 指定/,
+    );
+    // 同一份夹具补上 agent 就能跑：拒绝不是「工程不可用」，只是缺一个选择
+    journal(f, [accepted({ proposalId: 'p-2' })]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['bill01'],
+      agent: 'main',
+      client: client('expect_contains: 预计 3 天到账\n---\nx', 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'verified', r.outcomes[0]?.note);
   });
 
   it('模型输出跑偏 ⇒ 这一条 rejected，整批不崩', async () => {
@@ -745,7 +803,9 @@ describe('参数化用例：模板身份与逐行判定', () => {
       },
     });
     assert.equal(r.outcomes[0]?.status, 'rejected');
-    assert.match(r.outcomes[0]?.note ?? '', /修复后仍然失败/);
+    // 一行过一行不过 = 断言不普适（改断言），不是采样不稳（重跑）
+    assert.equal(r.outcomes[0]?.stability, 'partial');
+    assert.match(r.outcomes[0]?.note ?? '', /不普适/);
     assert.match(r.outcomes[0]?.green?.failures[0] ?? '', /\[1702\]/, '失败描述要点名是哪一行');
   });
 

@@ -5,7 +5,7 @@ import { HarnessError } from '../../errors.js';
 import { loadEvalCases } from '../../evals/case/load.js';
 import type { EvalCase, EvalExpect } from '../../evals/types.js';
 import { atomicWrite } from '../record/journal.js';
-import type { RunReading } from './draft.js';
+import type { DraftBlame, DraftStability, RunReading } from './draft.js';
 
 /**
  * 草稿的**形态**：渲染、断言并集、读写、提升。
@@ -24,6 +24,13 @@ export interface Sidecar {
   readonly case: string;
   readonly status: 'verified' | 'rejected';
   readonly note: string;
+  /**
+   * 被拒时问题在哪一侧。落盘的理由：`rsi case list` 要能一眼分开
+   * 「这份草稿写坏了」与「这次修复还没站稳」，否则人只会去改断言。
+   */
+  readonly blame?: DraftBlame | undefined;
+  /** 绿跑的稳定度：`flaky` = 同一份资产跑出了不同结果，重跑可能就绿 */
+  readonly stability?: DraftStability | undefined;
   readonly from: string;
   readonly target: string;
   readonly assertions: readonly string[];
@@ -217,6 +224,9 @@ export interface DraftEntry {
   readonly case: string;
   readonly status: string;
   readonly note: string;
+  /** 被拒时的归因（老 sidecar 没有这个字段 ⇒ 缺席，不是「无问题」） */
+  readonly blame?: DraftBlame | undefined;
+  readonly stability?: DraftStability | undefined;
   readonly assertions: readonly string[];
   readonly assertionKinds?: Readonly<Record<string, number>> | undefined;
 }
@@ -237,6 +247,8 @@ export function listDrafts(config: HarnessConfig): DraftEntry[] {
       case: data.case,
       status: data.status,
       note: data.note,
+      ...(data.blame === undefined ? {} : { blame: data.blame }),
+      ...(data.stability === undefined ? {} : { stability: data.stability }),
       assertions: data.assertions,
       ...(data.assertionKinds !== undefined ? { assertionKinds: data.assertionKinds } : {}),
     });

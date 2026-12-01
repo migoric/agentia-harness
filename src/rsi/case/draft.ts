@@ -12,7 +12,13 @@ import type { FailureKind, JournalEntry } from '../types.js';
 import { coveredBy } from './draft-cover.js';
 import { draftsDir, renderDraft, writeSidecar } from './draft-file.js';
 import { assetsBeforeFix, resolveFix } from './draft-fix.js';
-import { isGreen, type RunReading } from './draft-reading.js';
+import {
+  type DraftBlame,
+  type DraftStability,
+  isGreen,
+  judgeDraft,
+  type RunReading,
+} from './draft-reading.js';
 import { compose, runCases } from './draft-run.js';
 import {
   assertionKindsOf,
@@ -42,6 +48,14 @@ import { rowSpecificProblem, variantFacts } from './draft-variants.js';
 export interface CaseDraftOptions extends SuiteTuning {
   readonly config: HarnessConfig;
   readonly assets: AssetSet;
+  /**
+   * 跑用例时用哪个 agent。
+   *
+   * 多 agent 工程必填：`runSuite` 在「有多个 agent 但没指定」时直接拒绝，
+   * 而那一拒会让 `rsi case draft` 在委派工程里**整个用不了**（`examples/rsi-relay`
+   * 实测）。它不是 `SuiteTuning` 的一部分 —— 那是「怎么跑」，这是「跑谁」。
+   */
+  readonly agent?: string | undefined;
   /** 要起草的用例名（必须存在于 `evals/`） */
   readonly cases: readonly string[];
   /** 修复的来源（journal 里的 proposalId）；缺省 = 最近一条仍生效的采纳 */
@@ -66,6 +80,10 @@ export interface CaseDraftOutcome {
   /** verified = 红绿都成立且已落盘；rejected = 不成立（含理由）；skipped = 没花模型调用 */
   readonly status: 'verified' | 'rejected' | 'skipped';
   readonly note: string;
+  /** 被拒时问题在哪一侧（见 `judgeDraft`）—— 决定下一步是改断言还是重跑 */
+  readonly blame?: DraftBlame | undefined;
+  /** 绿跑的稳定度：`flaky` 说明这次修复不可重复 */
+  readonly stability?: DraftStability | undefined;
   readonly assertions: readonly string[];
   readonly rationale?: string | undefined;
   readonly red?: RunReading | undefined;
@@ -96,7 +114,7 @@ export {
 export { assetsBeforeFix, resolveFix } from './draft-fix.js';
 // 读数与判定在 `case/draft-reading.ts`；形态与提升在 `case/draft-file.ts`；
 // 起点推导在 `case/draft-fix.ts`。re-export 保持调用方的导入面不变。
-export type { RunReading } from './draft-reading.js';
+export type { DraftBlame, DraftStability, RunReading } from './draft-reading.js';
 
 export async function draftCases(opts: CaseDraftOptions): Promise<DraftReport> {
   const entry = resolveFix(opts.config, opts.from);
@@ -271,19 +289,14 @@ async function draftOne(args: {
   atomicWrite(draftPath, renderDraft(target, assertions, { split: true }));
   const greenCases = loadCaseFileExpanded(draftPath);
   const green = await runCases(opts, opts.assets, greenCases, true);
-  const ok = !isGreen(red) && isGreen(green);
+  const verdict = judgeDraft(red, green);
+  const ok = verdict.ok;
   // 参数化时多一句「跑了几行」：一份断言对 N 行同时生效，绿跑的样本数就是这件事的证据
   const rowsNote =
     tpl === undefined
       ? ''
       : `（参数化模板 ${target.name}：红跑 ${redCases.length} 行，绿跑全部 ${greenCases.length} 行）`;
-  const note = `${
-    ok
-      ? '红绿双跑成立：修复前失败、修复后通过（绿跑用的是并集，与落盘的形态同一份）'
-      : !isGreen(red)
-        ? '修复后仍然失败 —— 断言写过头了，或者这次修复没有真的解决它'
-        : '修复前就通过 —— 这些断言没有判别力（很可能抄了当时的实际行为）'
-  }${rowsNote}`;
+  const note = `${verdict.note}${rowsNote}`;
   const status = ok ? 'verified' : 'rejected';
   // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条，而不是并集
   if (!ok) atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));
@@ -291,6 +304,8 @@ async function draftOne(args: {
     case: draftName,
     status,
     note,
+    ...(verdict.blame === undefined ? {} : { blame: verdict.blame }),
+    ...(verdict.stability === undefined ? {} : { stability: verdict.stability }),
     assertionKinds: shape,
     from: entry.proposalId,
     target: entry.target,
@@ -301,7 +316,18 @@ async function draftOne(args: {
     at: new Date().toISOString(),
   });
   return {
-    outcome: { case: base.name, status, note, assertions, rationale, red, green, path: draftPath },
+    outcome: {
+      case: base.name,
+      status,
+      note,
+      assertions,
+      rationale,
+      red,
+      green,
+      path: draftPath,
+      ...(verdict.blame === undefined ? {} : { blame: verdict.blame }),
+      ...(verdict.stability === undefined ? {} : { stability: verdict.stability }),
+    },
     ...(costUsd !== undefined ? { costUsd } : {}),
     costKnown,
   };

@@ -1,0 +1,7 @@
+{
+  "name": "issue_refund",
+  "description": "为一笔退款落账（立即生效，返回退款后的状态）",
+  "input": { "ticketId": "string" },
+  "returns": "退款 {{args.ticketId}} 已提交，状态 approved",
+  "effects": [{ "set": "refunds.{{args.ticketId}}.status", "to": "approved" }]
+}

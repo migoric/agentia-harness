@@ -1,0 +1,10 @@
+{
+  "appName": "rsi-relay",
+  "model": "deepseek-v4-flash",
+  "endpoint": {
+    "baseURL": "https://api.deepseek.com/anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY"
+  },
+  "maxIterations": 10,
+  "maxCostUsd": 0.3
+}

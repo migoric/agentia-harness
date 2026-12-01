@@ -52,7 +52,7 @@ export async function compose(
   const app = new AgentApp({
     name: 'harness-drafter',
     system: new SystemPrompt().add('role', DRAFTER_SYSTEM),
-    model: draftsModel(opts.config, opts.assets),
+    model: draftsModel(opts.config, opts.assets, opts.agent),
     ...(Object.keys(opts.config.pricing).length > 0
       ? { priceOverrides: { ...opts.config.pricing } }
       : {}),
@@ -100,6 +100,7 @@ export async function runCases(
     config: opts.config,
     assets,
     only: cases.map((c) => c.name),
+    ...(opts.agent === undefined ? {} : { agent: opts.agent }),
     // 原用例已经在 `evals/` 里了，再作为 extra 传一次会撞名（加载器会拒重复）
     ...(extra ? { extraCases: cases } : {}),
     // 与起草共用同一个 client：测试注入脚本客户端时红绿跑必须也走它，否则会退到

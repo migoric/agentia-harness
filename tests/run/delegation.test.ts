@@ -212,6 +212,23 @@ describe('委派形状的另外两条：没委派 / 派错人', () => {
     assert.equal(modes[0]?.kind, 'omission');
   });
 
+  it('派对了但最终由主 agent 作答 ⇒ 不算 wrong_target（routedTo 记的是作答者）', () => {
+    // 真机读数（examples/rsi-relay）：tech 被派到了、用例也绿了，但 routedTo 恒为
+    // 主 agent —— 主 agent 汇总子 agent 的结论再回复。拿 routedTo 判「派错人」会把
+    // 每一次成功委派都写成错误。
+    const modes = attribute([
+      sample({
+        expectRoute: 'tech',
+        routedTo: 'triage',
+        delegations: 2,
+        emptyDelegations: 0,
+        subagents: ['tech'],
+      }) as never,
+    ]);
+    assert.notEqual(modes[0]?.kind, 'wrong_target');
+    assert.equal(modes[0]?.kind, 'omission');
+  });
+
   it('route 派对了但子 agent 空手 ⇒ 仍是 empty_handed（三条判据不互相抢）', () => {
     const modes = attribute([
       sample({

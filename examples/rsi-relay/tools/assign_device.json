@@ -1,0 +1,7 @@
+{
+  "name": "assign_device",
+  "description": "把一台设备分配给某个人（立即生效，返回分配后的使用人）",
+  "input": { "deviceId": "string", "owner": "string" },
+  "returns": "设备 {{args.deviceId}} 已分配给 {{args.owner}}",
+  "effects": [{ "set": "devices.{{args.deviceId}}.owner", "to": "{{args.owner}}" }]
+}

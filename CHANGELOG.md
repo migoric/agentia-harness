@@ -6,7 +6,42 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **`case draft` 被拒时说清「哪一步不行」**（`rsi/case/draft-reading.ts` 的 `judgeDraft`）。
+  此前 `note` 只有三种笼统结论，最常见的一种是「修复后仍然失败 —— 断言写过头了，**或者**
+  这次修复没有真的解决它」。两件事的下一步动作相反：改断言要花钱花人，重跑只是再采几次。
+
+  判定顺序改成**先看稳定性、再看责任侧**：`powerless`（红跑就绿）/ `flaky`（单行部分采样
+  通过 ⇒ 修复不稳，先重跑）/ `partial`（参数化多行不全过 ⇒ 断言不普适，重跑没用）/
+  `assertion`（新断言在修后仍不成立）/ `regression`（原断言在修后挂了 ⇒ 是修复弄坏的）/
+  `mixed`。归责能成立是因为红跑用的是**只有新断言**的草稿：红跑也失败的那句一定是新断言，
+  绿跑里冒出的新句子只能来自原断言。
+
+  两处容易踩的坑一并钉住：`mergeFailures` 的「（2/3 次）」后缀在红绿两侧不同，比对前必须
+  剥掉，否则同一句会被误判成回归；`combineReadings` 把「N 行 × M 次」压成一对 `samples/passed`，
+  「1 行过 1 行没过」与「同一行 2 次里 1 次过」长得一样 —— `RunReading.rows` 就是为了分开
+  这两者（前者改断言，后者重跑）。
+
+  真机（2026-12-02）：`examples/rsi-relay` 起草成立（红 0/3 → 绿 3/3）；同一套代码在
+  `examples/rsi-blank` 上报 `修复不稳：绿跑 2/3，1 次回到修复前的行为 —— 先重跑确认，别先改断言`。
+
+- **`examples/rsi-relay`：委派形状的陌生工程**。`rsi-blank` 是单 agent + 一个技能，这里是
+  一个接单员 + 两个子 agent，缺陷埋在「其他请求自己答」与技能里「不负责落账」两处。
+  用途和第二形状本身一样：证明机制不是靠熟夹具的形状成立的。
+
 ### 修复
+
+- **`wrong_target` 判据读错了字段**（`rsi/detect/attribute.ts`）。此前判
+  `routedTo !== expectRoute`，而 `routedTo` 记的是**最终作答者** —— 委派工程里它恒等于主
+  agent（主 agent 汇总子 agent 的结论再回复）。后果是每一次**成功**的委派都被写成「派错人」。
+  现在读 `subagents`（实际被派到的那几个）。`examples/rsi-relay` 实测：`tech` 派对了、用例
+  也绿了，旧判据仍报 `triage != tech`。
+
+- **`rsi case draft` 在多 agent 工程里整个不可用**（`rsi/case/draft.ts`、`draft-run.ts`、
+  `cli/commands/rsi/case.ts`）。`runSuite` 拒绝「有多个 agent 但没指定」，而 draft 没把
+  `--agent` 透传下去 —— 三个 agent 的工程里这个子命令一跑就停在 `asset.invalid`。
+  现在透传，且 `draftsModel` 用被指定那个 agent 的模型。
 
 - **净简化配额现在也数「被成本门拒掉的尝试」**（`rsi/propose/shrink.ts`，缺省阈值 2 次）。
   此前配额只数**落盘**的改动，于是「一条都没采纳、但每轮都在加内容」的历史对它完全透明：
