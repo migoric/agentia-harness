@@ -34,12 +34,72 @@ export function discoverAssets(dirs: {
   const stubs = dirs.tools === undefined ? [] : discoverStubs(dirs.tools);
   assertToolNames(skills, agents, stubs);
   assertBusinessTools(skills, agents, stubs);
+  const warnings = collectWarnings(skills, agents, stubs);
   return {
     skills,
     agents,
     ...(stubs.length > 0 ? { stubs } : {}),
     fingerprint: setFingerprint(skills, agents, stubs),
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+/**
+ * 加载期该说出口、但不该拒载的两件事。
+ *
+ * 1. **父级收窄、子级未声明**（H-3）：`businessTools` 不继承，于是「入口收得很紧、
+ *    委派出去全放开」。父级越紧、缺口越大，而它完全静默 —— 用户以为收紧了角色，
+ *    实际只收紧了入口那一次调用。
+ * 2. **`tools` 里写着已退役的技能**（H-8 的另一半）：它不进工具表，而「减掉它」
+ *    这样的 L2 提案不会改变装配，等于白跑一轮。
+ *
+ * 两条都是**警告**而不是错误：前者在「子级本来就该拿全部」的工程里是正常配置，
+ * 后者是消融采纳后的既有状态。拒载会把合法工程挡在门外，静默又会让前面那两类
+ * 故障继续存在 —— 所以只做一次显式打印（`assetsOf` 负责说）。
+ */
+function collectWarnings(
+  skills: readonly SkillAsset[],
+  agents: readonly AgentAsset[],
+  stubs: readonly { name: string }[],
+): string[] {
+  const out: string[] = [];
+  const byName = new Map(agents.map((a) => [a.name, a]));
+  if (stubs.length > 0) {
+    for (const a of agents) {
+      if (!a.businessToolsDeclared) continue;
+      for (const sub of a.subagents) {
+        const child = byName.get(sub);
+        if (child === undefined || child.businessToolsDeclared) continue;
+        out.push(
+          `agent "${a.name}" 收窄了 businessTools（${a.businessTools.length} 个），` +
+            `但它委派的 "${sub}" 没有声明 —— 范围不继承，${sub} 会拿到全部 ` +
+            `${stubs.length} 个业务工具。要收窄子级，在 agents/${sub}.md 里也写一行 businessTools`,
+        );
+      }
+    }
+  }
+  const stubNames = new Set(stubs.map((s) => s.name));
+  const skillNames = new Set(skills.map((s) => s.name));
+  for (const a of [...skills, ...agents]) {
+    for (const name of a.tools) {
+      if (!stubNames.has(name) || skillNames.has(name)) continue;
+      out.push(
+        `${a.path}: tools 里的 "${name}" 是业务工具（tools/*.json），它挂在 businessTools 下 —— ` +
+          '这一行不生效（能力仍在：businessTools 缺省就是全部）',
+      );
+    }
+  }
+  const retired = new Set(skills.filter((s) => s.retired).map((s) => s.name));
+  for (const a of [...skills, ...agents]) {
+    for (const name of a.tools) {
+      if (!retired.has(name)) continue;
+      out.push(
+        `${a.path}: tools 里的 "${name}" 已退役 —— 它不进工具表，` +
+          '「减掉它」这类提案也不会改变装配（白跑一轮）。要恢复就删掉它的 retired 行',
+      );
+    }
+  }
+  return out;
 }
 
 function scan(dir: string, kind: AssetKind): Array<SkillAsset | AgentAsset> {

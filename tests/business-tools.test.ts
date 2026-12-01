@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -265,5 +265,76 @@ describe('装配签名：看得见委派层', () => {
         `装配挂上了 ${tool.name}，签名里却没有 —— 两处规则漂移了`,
       );
     }
+  });
+});
+
+/**
+ * H-3：父级收窄、子级未声明 ⇒ 权限被委派放大。
+ *
+ * 「未声明 = 全部」对「安静地少挂一个工具」是对的，但叠上「不继承」之后，在**权限**
+ * 这个语义上产生反向效果：父级收得越紧，未声明的子级越宽 —— 而它完全静默。
+ * 这里钉两件事：装配结果仍是「子级全给」（把当前行为写死，避免哪天悄悄改了），
+ * 以及加载期会为这个组合说一句话。
+ */
+describe('父级收窄、子级未声明：装配照旧，但要说出来', () => {
+  function project(): string {
+    const root = dir();
+    stubFile(root, 'apply_grant');
+    stubFile(root, 'queue_import');
+    assetFile(root, 'skills', 'grant_step', ['description: 开通流程']);
+    // 入口只留 queue_import，子 agent 一个字都没写
+    assetFile(root, 'agents', 'main', [
+      'description: 入口',
+      'tools: [grant_step]',
+      'subagents: [access]',
+      'businessTools: [queue_import]',
+    ]);
+    assetFile(root, 'agents', 'access', ['description: 处理权限变更']);
+    return root;
+  }
+
+  it('装配结果：子 agent 拿到全部业务工具（当前语义，钉住）', () => {
+    const set = load(project());
+    const main = need(
+      set.agents.find((a) => a.name === 'main'),
+      'main',
+    );
+    const root = buildTools(main, set, {}, new StubWorld());
+    assert.deepEqual(
+      names(root).filter((n) => n === 'apply_grant' || n === 'queue_import'),
+      ['queue_import'],
+      '入口只该有那一个',
+    );
+    const access = need(
+      set.agents.find((a) => a.name === 'access'),
+      'access',
+    );
+    const child = buildTools(access, set, {}, new StubWorld());
+    assert.deepEqual(
+      names(child).filter((n) => n === 'apply_grant' || n === 'queue_import'),
+      ['apply_grant', 'queue_import'],
+      '未声明的子 agent 拿到全部 —— 这正是要说出来的那件事',
+    );
+  });
+
+  it('加载期给出警告，点名父级与子级', () => {
+    const set = load(project());
+    const w = (set.warnings ?? []).join('\n');
+    assert.match(w, /"main"/);
+    assert.match(w, /"access"/);
+    assert.match(w, /全部 2 个业务工具/);
+  });
+
+  it('子级也声明了 ⇒ 没有这条警告（不许对正确配置唠叨）', () => {
+    const root = project();
+    assetFile(root, 'agents', 'access', [
+      'description: 处理权限变更',
+      'businessTools: [apply_grant]',
+    ]);
+    const set = load(root);
+    assert.equal(
+      (set.warnings ?? []).some((x) => x.includes('"access"')),
+      false,
+    );
   });
 });

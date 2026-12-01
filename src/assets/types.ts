@@ -118,6 +118,17 @@ export interface AssetSet {
   readonly stubs?: readonly ToolStubAsset[] | undefined;
   /** 全体资产指纹（按 `kind:name` 排序后拼接再 hash）—— 一次 run 挂这一个就够归因 */
   readonly fingerprint: string;
+  /**
+   * 加载期发现的**不致命**、但会静默改变行为的配置问题。
+   *
+   * 两条来源：父级收窄了 `businessTools` 而委派出去的子 agent 没声明（子级拿全部）、
+   * `tools` 里写着已退役的技能（装配期被丢掉，减它的 L2 提案也不会改变装配）。
+   *
+   * 为什么不是错误：两种写法都可能是**当前正确**的（消融采纳后 `tools` 里留着退役技能
+   * 是既有语义），一刀切拒载会把合法工程挡在门外。但它们必须在人看得见的地方说一次 ——
+   * 静默的权限放大与静默的空操作，是这个工程里最难查的两类故障。
+   */
+  readonly warnings?: readonly string[] | undefined;
 }
 
 /** lock/manifest 里的键：`skill:repo-triage` */
