@@ -1,0 +1,210 @@
+/**
+ * 委派读数（S1）与「空手委派」类目（S3）。
+ *
+ * 这一组测试本身就是 0.8.0 那个 bug 的回归守卫：子 agent 没挂工具 ⇒ 每次委派都空手
+ * ⇒ 结构优化把委派删干净，而报告里**一个字都看不出来**。给子 agent 挂上一个工具之后，
+ * 同一个读数必须归零。
+ *
+ * 夹具里的 `'tool.input'` 是**字面量**，这是刻意的（AGENTS.md：夹具必须是独立证人）：
+ * 生产代码从 `@migor/agentia` import 常量，夹具写死字面量 —— 上游改名时生产侧跟着变、
+ * 夹具不变，这条行为断言才会红。
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { Span, Trace } from '@migor/agentia';
+import { renderReport } from '../src/cli/render.ts';
+import { summarize } from '../src/evals/report.ts';
+import type { CaseResult } from '../src/evals/types.ts';
+import { attribute } from '../src/rsi/attribute.ts';
+import { delegationStats } from '../src/run/trace-read.ts';
+
+const USAGE = {
+  inputTokens: 10,
+  outputTokens: 5,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0,
+};
+
+function span(over: Partial<Span> & { spanId: string; kind: Span['kind'] }): Span {
+  return {
+    traceId: 't1',
+    parentSpanId: null,
+    name: over.spanId,
+    startedAt: 0,
+    status: 'ok',
+    attributes: {},
+    events: [],
+    ...over,
+  };
+}
+
+function trace(spans: readonly Span[]): Trace {
+  return {
+    traceId: 't1',
+    rootSpanId: 'root',
+    spans: [...spans],
+    status: 'ok',
+    totalUsage: USAGE,
+  };
+}
+
+/** 子 agent 的 capability span + 它自己的一次模型往返；`tools` 决定那次往返里有没有工具调用 */
+function delegation(opts: { agent: string; tools: number; parent?: string }): Span[] {
+  const id = `cap-${opts.agent}-${opts.parent ?? 'root'}`;
+  return [
+    span({
+      spanId: id,
+      kind: 'capability',
+      name: opts.agent,
+      parentSpanId: opts.parent ?? 'root',
+      attributes: { subagent: true },
+    }),
+    span({
+      spanId: `turn-${id}`,
+      kind: 'llm.turn',
+      name: 'claude-opus-5',
+      parentSpanId: id,
+      events: Array.from({ length: opts.tools }, (_, i) => ({
+        name: 'tool.input',
+        time: i,
+        body: { tool: `t${i}` },
+      })),
+    }),
+  ];
+}
+
+describe('委派读数', () => {
+  it('子 agent 用过工具 ⇒ 不算空手（0.8.0 那个 bug 的守卫）', () => {
+    const d = delegationStats(
+      trace([span({ spanId: 'root', kind: 'run' }), ...delegation({ agent: 'access', tools: 1 })]),
+    );
+    assert.equal(d.delegations, 1);
+    assert.equal(d.emptyDelegations, 0);
+    assert.deepEqual(d.emptyHanded, []);
+    assert.equal(d.depth, 1);
+  });
+
+  it('子 agent 一次工具都没调 ⇒ 记为空手，并点名是谁', () => {
+    const d = delegationStats(
+      trace([span({ spanId: 'root', kind: 'run' }), ...delegation({ agent: 'access', tools: 0 })]),
+    );
+    assert.equal(d.delegations, 1);
+    assert.equal(d.emptyDelegations, 1);
+    assert.deepEqual(d.emptyHanded, ['access']);
+  });
+
+  it('委派链的深度按层数算，不按次数算', () => {
+    const d = delegationStats(
+      trace([
+        span({ spanId: 'root', kind: 'run' }),
+        ...delegation({ agent: 'access', tools: 1 }),
+        // A → B：B 的父是 A 的 capability span
+        ...delegation({ agent: 'audit', tools: 1, parent: 'cap-access-root' }),
+        ...delegation({ agent: 'notify', tools: 1 }),
+      ]),
+    );
+    assert.equal(d.delegations, 3);
+    assert.equal(d.depth, 2, '两条同层委派仍是 2 层');
+  });
+
+  it('没有委派 ⇒ 三个读数都是 0（不是缺席：这是「确认没委派」）', () => {
+    const d = delegationStats(trace([span({ spanId: 'root', kind: 'run' })]));
+    assert.deepEqual(d, { delegations: 0, emptyDelegations: 0, depth: 0, emptyHanded: [] });
+  });
+});
+
+describe('报告把空手委派摆到第一眼', () => {
+  function caseOf(over: Partial<CaseResult> = {}): CaseResult {
+    return {
+      name: 'a',
+      task: 't',
+      passed: false,
+      failures: ['外部状态 "invoices.INV-1002.status" 是 unpaid，期望 paid'],
+      tokens: 100,
+      costUsd: 0.01,
+      iterations: 1,
+      durationMs: 5,
+      stopReason: 'end_turn',
+      excerpt: '',
+      skills: [],
+      subagents: ['access'],
+      ...over,
+    };
+  }
+
+  it('有委派且全空手 ⇒ 报告出现「空手」与排查方向', () => {
+    const r = summarize(
+      [
+        caseOf({
+          delegations: 2,
+          emptyDelegations: 2,
+          delegationDepth: 1,
+          emptyHanded: ['access'],
+        }),
+      ],
+      'fp',
+      'main',
+    );
+    assert.deepEqual(r.delegation, { calls: 2, empty: 2 });
+    const text = renderReport(r);
+    assert.match(text, /委派：2 次/);
+    assert.match(text, /空手/);
+    assert.match(text, /tools \/ businessTools/);
+  });
+
+  it('给它挂上工具之后同一条读数归零，提示消失', () => {
+    const r = summarize(
+      [caseOf({ delegations: 2, emptyDelegations: 0, delegationDepth: 1 })],
+      'fp',
+      'main',
+    );
+    const text = renderReport(r);
+    assert.match(text, /委派：2 次/);
+    assert.doesNotMatch(text, /空手/);
+  });
+
+  it('一条都没报过读数 ⇒ 字段缺席（不知道 ≠ 没委派）', () => {
+    assert.equal(summarize([caseOf()], 'fp', 'main').delegation, undefined);
+  });
+});
+
+describe('空手委派是一个独立的失败类目', () => {
+  const sample = (over: Record<string, unknown> = {}) => ({
+    case: 'b02',
+    failures: ['外部状态 "invoices.INV-1002.status" 是 unpaid，期望 paid'],
+    stopReason: 'end_turn',
+    tokens: 10,
+    iterations: 1,
+    excerpt: '',
+    skills: ['refund_policy'],
+    subagents: ['access'],
+    ...over,
+  });
+
+  it('全部委派都空手 ⇒ empty_handed，签名点名那个子 agent', () => {
+    const modes = attribute([
+      sample({
+        delegations: 1,
+        emptyDelegations: 1,
+        emptyHanded: ['access'],
+      }) as never,
+    ]);
+    assert.equal(modes[0]?.kind, 'empty_handed');
+    assert.match(modes[0]?.signature ?? '', /空手委派:access/);
+    // 候选表指向那个子 agent —— 改它才有用
+    assert.ok(modes[0]?.targets.some((t) => t.target === 'agent:access'));
+  });
+
+  it('委派用了工具（哪怕结果仍不对）⇒ 不是空手类目，回到原来的归因', () => {
+    const modes = attribute([
+      sample({ delegations: 1, emptyDelegations: 0, emptyHanded: [] }) as never,
+    ]);
+    assert.equal(modes[0]?.kind, 'omission');
+  });
+
+  it('没报委派读数（老报告）⇒ 不猜，仍按「世界没变」归因', () => {
+    const modes = attribute([sample() as never]);
+    assert.equal(modes[0]?.kind, 'omission');
+  });
+});

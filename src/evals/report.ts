@@ -108,6 +108,7 @@ export function summarize(
   const menuHashes = unionOrUnknown(cases, (c) => c.menuHash);
   const assemblyHashes = unionOrUnknown(cases, (c) => c.assemblyHash);
   const route = aggregateRoute(cases);
+  const delegation = aggregateDelegation(cases);
   const promptVersions = unionOrUnknown(cases, (c) => c.promptVersions);
 
   // 采样口径：**全部用例一致**才算有共同分母，否则整体缺席（见 EvalReport.samples）
@@ -149,6 +150,7 @@ export function summarize(
     ...(assemblyHashes !== undefined ? { assemblyHashes } : {}),
     ...(promptVersions !== undefined ? { promptVersions } : {}),
     ...route,
+    ...(delegation === undefined ? {} : { delegation }),
     skillHits: aggregateHits(cases),
     ...sliceField(cases),
     ...(env.judgeCalibration !== undefined ? { judgeCalibration: env.judgeCalibration } : {}),
@@ -183,4 +185,22 @@ function sliceField(cases: readonly CaseResult[]): { slices?: readonly SliceResu
     .map(([tag, v]) => ({ tag, total: v.total, passed: v.passed, passRate: v.passed / v.total }))
     .sort((a, b) => b.total - a.total || a.tag.localeCompare(b.tag));
   return { slices };
+}
+
+/**
+ * 委派汇总 —— 只统计**报过读数**的用例。
+ *
+ * 「没报」与「报了 0 次」是两件事：远程 runner 与老报告都没有这组字段，把它们当 0
+ * 会让「这一轮没有委派」与「这一轮看不到委派」在报告里长得一样 —— 而前者是结构
+ * 决定，后者是观测缺失。
+ */
+function aggregateDelegation(
+  cases: readonly CaseResult[],
+): { calls: number; empty: number } | undefined {
+  const known = cases.filter((c) => c.delegations !== undefined);
+  if (known.length === 0) return undefined;
+  return {
+    calls: known.reduce((sum, c) => sum + (c.delegations ?? 0), 0),
+    empty: known.reduce((sum, c) => sum + (c.emptyDelegations ?? 0), 0),
+  };
 }

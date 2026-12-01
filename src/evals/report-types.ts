@@ -229,6 +229,16 @@ export interface EvalReport {
    * 单一的 passRate 看不出来，而它同时废掉了意图层与成本模型（每次都走同一个重 agent）。
    */
   readonly routeAccuracy?: number | undefined;
+  /**
+   * 委派读数汇总（S1）：这一轮一共委派了几次、其中几次**空手**。
+   *
+   * 为什么值得一个报告级字段：结构优化的第一类故障是「委派还在、子 agent 却什么
+   * 也做不成」（0.8.0 那个 bug）。逐条读数在 `cases[]` 里，但那个位置没人会去看 ——
+   * 汇总一行才能让人第一眼就撞上「有委派但全空手」。
+   *
+   * 缺席 = 这一轮没有任何一条用例报过委派读数（老报告 / 远程）。
+   */
+  readonly delegation?: { readonly calls: number; readonly empty: number } | undefined;
   /** 参与路由计分的用例条数（分母）。缺席语义同 `routeAccuracy` */
   readonly routeCases?: number | undefined;
   /**
