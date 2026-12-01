@@ -1,0 +1,7 @@
+{
+  "name": "approve_expense",
+  "description": "把一张报销单标记为已通过并落账（立即生效）",
+  "input": { "id": "string", "amount": "number" },
+  "returns": "报销单 {{args.id}} 已通过，金额 {{args.amount}} 元",
+  "effects": [{ "set": "expenses.{{args.id}}.status", "to": "approved" }]
+}

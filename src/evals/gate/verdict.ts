@@ -14,21 +14,34 @@ export type VerdictBase = Omit<GateResult, 'ok' | 'code' | 'reason'>;
  * 判据的顺序是刻意的：**只要有一条「稳的」用例变失败，就否决**。原因是这两种错误的
  * 代价不对称 —— 放过一次真退步，它会被写进账本、成为下一轮的先验，错误就此复利；
  * 而错误地否决一次，损失只是这一轮白跑（且 `--dry-run` 下连文件都没改）。
+ *
+ * 「历史上抖过」不等于「这次也是抖」：候选里 N 次**一次都没过**（`collapsed`）说明
+ * 行为被整个改掉了，不是同一份资产跑出两种结果。这一条是第三个陌生工程压出来的：
+ * 一个提案把两条守卫用例从 3/3 打到 0/3 与 1/3，门却以「它们历史上不稳定」放行并
+ * 采纳了它 —— 账本于是记下一个「已验证」的有害改动。
  */
 export function regressionVerdict(
   common: VerdictBase,
   regressed: readonly string[],
   flaky: ReadonlySet<string> | undefined,
+  collapsed: ReadonlySet<string> | undefined,
 ): GateResult {
-  const unstable = flaky === undefined ? [] : regressed.filter((n) => flaky.has(n));
+  const known = flaky ?? new Set<string>();
+  const unstable = regressed.filter((n) => known.has(n) && !(collapsed?.has(n) ?? false));
   const solid = regressed.filter((n) => !unstable.includes(n));
   if (solid.length > 0) {
+    // 被「塌到 0」推翻豁免的那几条要点名，否则读的人会以为豁免规则没生效
+    const overruled = solid.filter((n) => known.has(n));
     return {
       ...common,
       ok: false,
       code: 'case_regression',
       reason:
         `${solid.length} 条原本通过的用例变失败：${solid.join(', ')}` +
+        (overruled.length === 0
+          ? ''
+          : `（其中 ${overruled.join(', ')} 历史上不稳定，但候选里一次都没通过 —— ` +
+            '那不是抖动，是行为被改掉了）') +
         // 把被排除的那几条**写进理由**，而不是静默剔除：读的人要能自己复核
         // 「排除得对不对」，否则这个机制会变成一块谁也不敢动的黑箱
         (unstable.length === 0

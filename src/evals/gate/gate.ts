@@ -4,7 +4,7 @@ import type { EvalReport } from '../types.js';
 import type { GateOptions, GateResult } from './gate-types.js';
 import { modelNoteOf, modelSetOf } from './model-note.js';
 import { sampleView } from './sample-view.js';
-import { significance } from './significance.js';
+import { MIN_SIGNIFICANCE_SAMPLES, significance } from './significance.js';
 import { regressionVerdict } from './verdict.js';
 
 /**
@@ -180,7 +180,20 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     };
   }
   // 历史知识（哪些用例本来就在抖）在这一条上改写结论 —— 判定在 `verdict.ts` 里
-  if (regressedCases.length > 0) return regressionVerdict(common, regressedCases, opts.flaky);
+  if (regressedCases.length > 0) {
+    // 「抖过」不足以豁免「这次一次都没过」：候选里 0/N（N 达到显著下限）说明这条用例
+    // 在新资产下根本不再成立，把它当噪声放过会把有害改动写进账本
+    const collapsed = new Set(
+      regressedCases.filter((n) => {
+        const c = cand.get(n);
+        if (c === undefined) return false;
+        const samples = c.samples ?? 1;
+        const passed = c.passedSamples ?? (c.passed ? 1 : 0);
+        return samples >= MIN_SIGNIFICANCE_SAMPLES && passed === 0;
+      }),
+    );
+    return regressionVerdict(common, regressedCases, opts.flaky, collapsed);
+  }
   if (passRateDelta < 0) {
     const sig = significance(baseline, candidate, shared);
     if (sig !== undefined && !sig.significant) {
