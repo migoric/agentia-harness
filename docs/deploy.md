@@ -225,3 +225,21 @@ unc file cat /volume1/docker/agentia-harness-nas/app/package.json   # 返回 bas
 把 `app.tar.gz` 换成上一个版本再 `up` 即可 —— 判据是 mtime，重启就会重新解包。
 库不用动：schema 只增不改，旧版本代码认不出新表但也不破坏它。
 
+
+### 重部署记录：0.8.2 → 0.9.0（2026-12-02）
+
+只换 `app.tar.gz`，工作区不动（`harness.config.json` 还在，首启不灌）。`restart` 之后
+容器打印「解开运行时包到 /app」，说明 `app.tar.gz -nt .bundle-stamp` 判据命中了。
+
+实测读数：
+
+| 项 | 值 |
+|---|---|
+| `/app/package.json` | `0.9.0` |
+| `/health` | `200` |
+| `/api/overview` | `backend=postgres`、`evals=32`、`reports=12`、`cycles=14`、`journalEntries=5` |
+| 回填 | 轮次 `更新 14`（schema 未变，只是内容指纹变了） |
+| 容器 | `RUNNING`，`8790` 被 `agentia-harness-nas-harness-1` 占用 |
+
+`unc docker compose restart` 只回执「已受理」，要轮询 `compose ls` 到 `RUNNING` 再看日志 ——
+这次日志里能看到完整的「解开包 → 回填 → 启动看板」四段。
