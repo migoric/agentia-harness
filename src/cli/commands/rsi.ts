@@ -6,7 +6,7 @@ import { parseKnobLevel } from '../../rsi/knobs.js';
 import { withRsiLock, withRsiLockAsync } from '../../rsi/lock-guard.js';
 import { LlmProposer } from '../../rsi/propose.js';
 import { type RoundStopReason, runRounds } from '../../rsi/rounds.js';
-import type { CycleReport, VerifyOutcome } from '../../rsi/types.js';
+import type { CycleReport, FailureMode, VerifyOutcome } from '../../rsi/types.js';
 import { readBalance } from '../../run/balance.js';
 import { usd } from '../../util/usd.js';
 import { boolFlag, numFlag, strFlag } from '../args.js';
@@ -278,10 +278,7 @@ function renderCycle(report: CycleReport): void {
   if ((report.historyConsulted ?? 0) > 0) {
     say(`（提案前参考了 ${report.historyConsulted} 条历史教训：试过但没成立的方向）`);
   }
-  for (const m of report.modes) {
-    const target = m.targets[0]?.target ?? '（无资产命中）';
-    say(`  [${m.kind}] ${m.signature}  ×${m.count} → 偏向改 ${target}`);
-  }
+  for (const m of report.modes) say(modeLine(m, report.baseline?.agent));
   say(
     report.billed !== undefined
       ? // 有账单就以账单为主：它才是真的扣掉的钱，估算只是同一次花的另一种算法。
@@ -334,6 +331,26 @@ function renderCycle(report: CycleReport): void {
     );
   }
   for (const r of report.rejected) say(`  拒绝 ${r.proposal.id}：${r.reason}`);
+}
+
+/**
+ * 一个失败模式那一行。
+ *
+ * 此前这一行写的是「偏向改 X」，X 取 `m.targets[0]` —— 那是**失败用例最常经过的资产**，
+ * 不是提案目标（B-2）。两者在 `omission` 下本来就分叉：候选表把主 agent 抬到第一
+ * （缺的是「谁有权决定做」），而失败用例走过的是那个只被咨询过的技能。证据就在
+ * `docs/rsi.md` 的「0.8.0 复跑」：09:05 那轮屏幕写 skill:escalation，提案实际改的
+ * 是 agent:main —— 屏幕说一个、提案改一个，读的人会去错文件里找问题。
+ *
+ * 两个数都有用，所以都打，但标签必须说清它是哪个：这一行永远报「经过」，提案目标
+ * 只在它**确实不同**时另起一段说。
+ */
+export function modeLine(m: FailureMode, rootAgent?: string | undefined): string {
+  const via = m.targets[0]?.target ?? '（无资产命中）';
+  const head = `  [${m.kind}] ${m.signature}  ×${m.count} → 失败用例最常经过 ${via}`;
+  if (m.kind !== 'omission') return head;
+  const aim = rootAgent === undefined ? '主 agent' : `agent:${rootAgent}`;
+  return `${head}；提案目标 ${aim}（该做没做先改有决策权的那份提示词）`;
 }
 
 /**
