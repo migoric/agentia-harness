@@ -15,6 +15,7 @@ import { runHoldoutStage } from './holdout-stage.js';
 import { lessonsOf } from './ledger.js';
 import { DEFAULT_SHRINK_POLICY, partitionForShrink, shrinkState } from './shrink.js';
 import { Spender } from './spender.js';
+import { successesOf } from './successes.js';
 import { filterTargets } from './target-filter.js';
 import type { CycleReport, Proposal, VerifyOutcome } from './types.js';
 import { whyNotWorthAccepting } from './verify.js';
@@ -86,6 +87,9 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   // 评测钱**之前**炸；读失败也绝不能降级成「没有历史」——那正好是「提案器重复
   // 试同一个坏方向」的成因，而它看起来完全正常。
   const lessons = lessonsOf(opts.config);
+  // 正向那一半（A3）：这个工程里成立过的改动。与教训同一次读取、同样在花钱之前 ——
+  // 账本坏了要在跑评测**之前**炸，而不是等提完案才发现
+  const successes = successesOf(opts.config);
 
   // 完整报告落盘（审计要看到全部用例），但归因与候选排序只准看 train。
   const fullBaseline = await runSuite({
@@ -163,6 +167,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   const proposed = await proposeFrom(opts, {
     modes,
     lessons,
+    successes,
     audience,
     // 只说"请简化"不够 —— 必须给出目标字数（`renderShrink`）
     shrink:
@@ -286,6 +291,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     const attempt = await alternateFrom(opts, {
       modes,
       lessons,
+      successes,
       audience,
       avoided: proposals.map((p) => p.patch.target),
       manifestFacts,
@@ -369,6 +375,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     // 「预算已用完」的轮次，看起来像闸失灵
     budget: spending.snapshot(budgetStopped || spending.exceeded()),
     historyConsulted: lessons.length,
+    successesConsulted: successes.length,
     shrink: shrinkFacts,
     ...(holdoutBatch === undefined ? {} : { holdoutBatch }),
     ...(alternate === undefined ? {} : { alternate }),

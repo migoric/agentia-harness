@@ -2,8 +2,10 @@ import { DEFAULT_PER_USD } from '../../config-balance.js';
 import { HarnessError } from '../../errors.js';
 import { lowBalanceWarning } from '../../rsi/billing.js';
 import { assertBudgetEnforceable } from '../../rsi/budget-guard.js';
+import { readCycles } from '../../rsi/cycles.js';
 import { parseKnobLevel } from '../../rsi/knobs.js';
 import { withRsiLock, withRsiLockAsync } from '../../rsi/lock-guard.js';
+import { recurringModes, recurringNote } from '../../rsi/mode-history.js';
 import { LlmProposer } from '../../rsi/propose.js';
 import { type RoundStopReason, runRounds } from '../../rsi/rounds.js';
 import type { CycleReport, FailureMode, VerifyOutcome } from '../../rsi/types.js';
@@ -188,6 +190,9 @@ async function runCycleCommand(
           onRound: (report: CycleReport, i: number) => {
             if (rounds > 1) say(`\n=== 第 ${i + 1}/${rounds} 轮 ===`);
             renderCycle(report);
+            // 跨轮聚合（C5）：**只建议**，不改判定 —— 不标清楚会被读成又一条门结论
+            const note = recurringNote(recurringModes(readCycles(ctx.config)));
+            if (note !== '') say(note);
           },
         }),
   });
@@ -273,11 +278,12 @@ function renderCycle(report: CycleReport): void {
     return;
   }
   say(`失败模式 ${report.modes.length} 个：`);
-  // 账本回灌是软约束（写进提示词），看不见就等于没有 —— 把条数打出来，
-  // 「这轮为什么又提了同一个方向」才有第一个可查的地方
-  if ((report.historyConsulted ?? 0) > 0) {
+  // 账本回灌是软约束（写进提示词），看不见就等于没有 —— 把条数打出来。两半都要：
+  // 「试过但没成立」与「成立过的改动」（A3），只记一条读数会让两者长得一样
+  if ((report.historyConsulted ?? 0) > 0)
     say(`（提案前参考了 ${report.historyConsulted} 条历史教训：试过但没成立的方向）`);
-  }
+  if ((report.successesConsulted ?? 0) > 0)
+    say(`（提案前参考了 ${report.successesConsulted} 段成立过的改动：同一资产上验证过并已落盘）`);
   for (const m of report.modes) say(modeLine(m, report.baseline?.agent));
   say(
     report.billed !== undefined

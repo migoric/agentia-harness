@@ -87,6 +87,8 @@ harness rsi case draft --case <名字>[,<名字>]   从最近一次采纳起草�
 harness rsi case draft --mode <模式id>          对**某个失败模式下的全部失败用例**一次起草
   --from <id>           指定修复来源（缺省 = 最近一条仍生效的采纳）
   --max-assertions <n>  一次最多几条（缺省 4；写多了红绿更容易碰巧成立）
+                        参数化用例（`variants`）传**行名**（`refund[1701]`）：断言写回模板，
+                        红跑那一行、绿跑全部数据行（见 rsi.md「参数化模板」）
                         退出码：至少一条 verified 才是 0
 harness rsi case list                           看草稿与它们的红绿结论
 harness rsi case promote <名字>                  把 verified 的草稿提升成留出集（分配下一批 phase）

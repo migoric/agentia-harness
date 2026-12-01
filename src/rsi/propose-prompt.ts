@@ -1,4 +1,5 @@
 import { suggestedRegions } from './region.js';
+import { renderSuccesses, type SuccessEntry } from './successes.js';
 import type { FailureKind, FailureMode, LessonEntry } from './types.js';
 
 /**
@@ -136,6 +137,13 @@ export interface PromptFacts {
    * 「先满足格式再说」，白烧一次调用。
    */
   readonly knobLevel?: number | undefined;
+  /**
+   * 这个资产上**成立过**的改动片段（A3，`successes.ts` 已经按目标筛过）。
+   *
+   * 与 `lessons`（试过但没成立）是两半：那一段说「别再这样」，这一段说「这样行过」。
+   * 缺席 / 空 = 没有可参考的成功改动，那一节不出现 —— 不编。
+   */
+  readonly successes?: readonly SuccessEntry[] | undefined;
 }
 
 /**
@@ -226,7 +234,7 @@ export function renderPrompt(facts: PromptFacts): string {
 
 ## 失败证据
 ${evidence}
-${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderShrink(shrink, current)}
+${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderSuccesses(facts.successes ?? [])}${renderShrink(shrink, current)}
 ## 当前正文（交全文，或用 edits 只改几处）
 """
 ${current}

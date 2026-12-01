@@ -85,6 +85,14 @@ export interface DraftFacts {
   readonly fixAfter: string;
   /** 这个资产实际能用到的工具（名字） */
   readonly toolkit: readonly string[];
+  /**
+   * CSV 的列名 —— 只有参数化模板（`variants`）才有。
+   *
+   * 缺席 = 普通用例，不出现那一节。给了列名，模型才知道「这条断言会被二十行数据
+   * 复用」，才可能写出与数据无关的断言或 `{{列名}}` 占位符；不给它只能抄眼前这一行的
+   * 具体值，而那种断言换一行就永远红。
+   */
+  readonly variantColumns?: readonly string[] | undefined;
 }
 
 /** 渲染起草请求。所有事实都来自**真实运行**，没有一条是猜的 */
@@ -98,7 +106,7 @@ export function renderDraftPrompt(facts: DraftFacts): string {
   return `## 用例
 名字：${evalCase.name}
 任务：${evalCase.task}
-${turns}
+${turns}${renderVariants(facts.variantColumns)}
 ## 这条用例现在已有的断言（你要**增补**，不要重复它们）
 ${existing}
 
@@ -190,6 +198,28 @@ export function shapeOf(kind: FailureKind): string {
         '- 文本断言只写「结论里必须出现的那个事实」。',
       ].join('\n');
   }
+}
+
+/**
+ * 参数化模板那一段 —— **只在它是模板时出现**。
+ *
+ * 三个事实缺一不可：这条断言会被多行复用（不写 ⇒ 模型当成一条普通用例，抄死这一行的
+ * 订单号）、可以用占位符（不写 ⇒ 它不知道有这个写法，只能写死）、以及优先什么
+ * （与数据无关的判据）。写死值会被 `case-draft-variants.ts` 的规则拒掉，而拒一条
+ * 已经花过钱的稿子，不如第一次就告诉它。
+ */
+function renderVariants(columns: readonly string[] | undefined): string {
+  if (columns === undefined) return '';
+  return `
+## 这条用例是参数化模板（一条正文 × N 行数据）
+中间的任务与断言是模板：跑的时候会用 CSV 的每一行填充占位符。可用的列：${columns
+    .map((c) => `\`${c}\``)
+    .join('、')}。
+- 你写的断言对**每一行**都生效 —— 不许把这一行的具体值（订单号、金额、姓名）写死在
+  断言里，那种断言在这一行上红绿都对，换一行就永远红；
+- 要指代某一行的数据，用占位符 \`{{列名}}\`（与任务里已有的写法一致），它会被逐行替换；
+- 与数据无关的判据（调过哪个工具、调了几次、状态路径、收尾方式）天然对每一行成立，优先它们。
+`;
 }
 
 function renderExisting(evalCase: EvalCase): string {

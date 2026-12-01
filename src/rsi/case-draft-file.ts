@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
-import { loadCaseFile, loadEvalCases } from '../evals/load.js';
+import { loadEvalCases } from '../evals/load.js';
 import type { EvalCase, EvalExpect } from '../evals/types.js';
 import type { RunReading } from './case-draft.js';
 import { atomicWrite } from './journal.js';
@@ -135,6 +135,12 @@ export function renderDraft(
       head.push(`memory_keys: [${base.memoryKeys.join(', ')}]`);
     }
   }
+  // 参数化模板（C2）：草稿住在 `_drafts/` 下，而 CSV 在模板旁边 —— 照抄模板里的相对
+  // 路径会从草稿目录解析、指向一个不存在的文件。先写绝对路径；`promoteDraft` 把文件
+  // 搬进 `evals/` 时会改回相对写法（那份是要进仓库的，不该带本机绝对路径）
+  if (base.variants !== undefined) {
+    head.push(`variants: ${resolve(dirname(base.path), base.variants)}`);
+  }
   for (const [key, values] of Object.entries(assertions)) {
     // 单值写标量、多值写块数组：行内数组按逗号切，而断言值里常有逗号
     if (values.length === 1) head.push(`${key}: ${values[0]}`);
@@ -256,8 +262,25 @@ export function promoteDraft(config: HarnessConfig, name: string): PromoteResult
   }
   // 批次号在**这里**分配（H-4）：起草时写死的号，等到提升时可能已经被用掉了
   const phase = nextPhase(config);
-  atomicWrite(from, stampPhase(readFileSync(from, 'utf8'), phase));
+  // 参数化草稿的 `variants` 是绝对路径（起草时从 `_drafts/` 解析不了相对的 CSV），
+  // 提升时改回相对 `evals/` 的写法 —— 这一份文件会进仓库，不能带本机路径
+  atomicWrite(
+    from,
+    relativizeVariants(stampPhase(readFileSync(from, 'utf8'), phase), config.evalsDir),
+  );
   renameSync(from, to);
   rmSync(side, { force: true });
   return { from, to, phase };
+}
+
+/** 把 frontmatter 里的绝对 `variants` 改成相对 `evals/` 的写法（其余行原样） */
+function relativizeVariants(text: string, evalsDir: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const m = /^variants\s*:\s*(\S.*?)\s*$/.exec(line);
+      if (m === null || m[1] === undefined || !isAbsolute(m[1])) return line;
+      return `variants: ${relative(evalsDir, m[1])}`;
+    })
+    .join('\n');
 }

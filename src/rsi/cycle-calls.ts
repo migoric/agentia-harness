@@ -16,12 +16,15 @@ import type { CycleOptions } from './cycle-options.js';
 import type { ManifestFacts } from './manifest.js';
 import type { ProposeResult } from './propose.js';
 import type { AudienceOf } from './propose-prompt.js';
+import type { SuccessEntry } from './successes.js';
 import type { FailureMode, LessonEntry, Proposal, VerifyOutcome } from './types.js';
 import { verifyProposal } from './verify.js';
 
 export interface ProposeArgs {
   readonly modes: readonly FailureMode[];
   readonly lessons: readonly LessonEntry[];
+  /** 这个工程里成立过的改动（A3）—— 按目标筛在提案器里做（只有它知道改哪个资产） */
+  readonly successes: readonly SuccessEntry[];
   readonly audience: AudienceOf;
   /** 简化轮指令；缺席 = 不是简化轮 */
   readonly shrink: { readonly reason: string; readonly minReduction: number } | undefined;
@@ -40,7 +43,7 @@ export async function proposeFrom(
   args: ProposeArgs,
 ): Promise<ProposeResult> {
   if (args.modes.length === 0) return { proposals: [], cost: { usd: 0, known: true } };
-  const { modes, lessons, audience, shrink, manifestFacts } = args;
+  const { modes, lessons, successes, audience, shrink, manifestFacts } = args;
   return opts.proposer.propose({
     modes,
     assets: opts.assets,
@@ -49,6 +52,7 @@ export async function proposeFrom(
     ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     history: lessons,
+    successes,
     audience,
     manifestFacts,
     // 只说"请简化"不够 —— 必须给出目标字数（`renderShrink`），否则模型交出的
@@ -87,6 +91,7 @@ export function alternateFrom(
   args: {
     readonly modes: ProposeArgs['modes'];
     readonly lessons: readonly LessonEntry[];
+    readonly successes: readonly SuccessEntry[];
     readonly audience: AudienceOf;
     readonly avoided: readonly string[];
     readonly manifestFacts: ManifestFacts;
@@ -95,6 +100,7 @@ export function alternateFrom(
   return proposeAlternate({
     modes: args.modes,
     history: args.lessons,
+    successes: args.successes,
     audience: args.audience,
     avoided: args.avoided,
     manifestFacts: args.manifestFacts,

@@ -23,8 +23,10 @@ import {
   renderPrompt,
   tightenPrompt,
 } from './propose-prompt.js';
+import { assertSaneProposal, stripFence } from './sane-proposal.js';
 import { settingFacts } from './setting-facts.js';
 import { parseProposalBody, type Settings } from './settings.js';
+import { SUCCESSES_PER_TARGET, type SuccessEntry } from './successes.js';
 import { targetCandidates } from './targets.js';
 import { toolkitOf } from './toolkit.js';
 import type { FailureMode, LessonEntry, Proposal } from './types.js';
@@ -115,6 +117,8 @@ export interface ProposeContext {
    * 所以「允许」与「告知」必须是同一个数，不能一处按 CLI、一处按资产类型各算一遍。
    */
   readonly knobLevel?: KnobLevel | undefined;
+  /** 这个工程里**成立过**的改动（A3，`successes.ts`）。给全量，按目标筛在提案器里做 */
+  readonly successes?: readonly SuccessEntry[] | undefined;
 }
 
 /** 提案这一步的产出与它自己的花费（两个都要，缺一个就得靠「先调再读属性」的时序约定） */
@@ -165,6 +169,7 @@ export class LlmProposer implements Proposer {
     this.known = true;
     const model = this.effectiveModel(ctx);
     const lessons = ctx.history ?? [];
+    const successes = ctx.successes ?? [];
     const knobLevel = ctx.knobLevel ?? 0;
     let seq = 0;
     for (const mode of modes) {
@@ -182,6 +187,10 @@ export class LlmProposer implements Proposer {
           model,
           lessons,
           audience: ctx.audience?.(target.key),
+          // 只给**这个资产**上成立过的改动：别处的成功改法与这份正文的写法无关
+          successes: successes
+            .filter((s) => s.target === target.key)
+            .slice(0, SUCCESSES_PER_TARGET),
         };
         let parsed = await this.ask(ask, target.asset, knobLevel);
         if (parsed === null) continue; // 模型明确说改不出
@@ -194,7 +203,7 @@ export class LlmProposer implements Proposer {
           const tighter = await this.ask({ ...ask, prev: parsed.body }, target.asset, knobLevel);
           if (tighter !== null) parsed = { ...parsed, body: tighter.body };
         }
-        this.assertSane(mode, target.body, parsed.body, target.key);
+        assertSaneProposal(mode, target.body, parsed.body, target.key);
 
         out.push({
           id: `p-${Date.now()}-${seq++}`,
@@ -286,6 +295,7 @@ export class LlmProposer implements Proposer {
       model: string;
       lessons: readonly LessonEntry[];
       audience?: Audience | undefined;
+      successes?: readonly SuccessEntry[] | undefined;
       prev?: string | undefined;
     },
     asset: Asset,
@@ -295,7 +305,7 @@ export class LlmProposer implements Proposer {
     settings: Settings;
     expectMenuChange?: boolean | undefined;
   } | null> {
-    const { mode, current, ctx, model, lessons, prev, audience } = req;
+    const { mode, current, ctx, model, lessons, prev, audience, successes } = req;
     const app = new AgentApp({
       name: 'harness-proposer',
       system: new SystemPrompt().add('role', PROPOSER_SYSTEM),
@@ -311,6 +321,7 @@ export class LlmProposer implements Proposer {
       lessons,
       shrink: ctx.shrink,
       ...(audience !== undefined ? { audience } : {}),
+      ...(successes !== undefined && successes.length > 0 ? { successes } : {}),
       // 工具边界是**事实**，不是建议：先前它只被一句「不许假设有新工具」约束着，
       // 于是模型会写出这个工程里根本不存在的工具名（2026-11-30 真机）
       toolkit: toolkitOf(ctx.assets, asset),
@@ -364,31 +375,4 @@ export class LlmProposer implements Proposer {
         : {}),
     };
   }
-
-  /** 机器能查的合理性检查 —— 省掉一轮「提案本身就坏了」的昂贵评测 */
-  private assertSane(mode: FailureMode, before: string, after: string, target: string): void {
-    if (after.trim() === '') {
-      throw new HarnessError('rsi.no_signal', `提案把 ${target} 改成空正文（模式 ${mode.id}）`);
-    }
-    if (after.trim() === before.trim()) {
-      throw new HarnessError('rsi.no_signal', `提案没有实际改动 ${target}（模式 ${mode.id}）`);
-    }
-    const limit = maxAfterChars(before);
-    if (after.trim().length > limit) {
-      throw new HarnessError(
-        'rsi.no_signal',
-        `提案把 ${target} 扩张到 ${after.trim().length} 字（原文 ${before.trim().length}，上限 ${limit}）` +
-          ' —— 超出这个量级几乎总是模型在复述任务而非改进',
-      );
-    }
-    if (after.trimStart().startsWith('---')) {
-      throw new HarnessError('rsi.no_signal', `提案把 frontmatter 一起输出了（${target}）`);
-    }
-  }
-}
-
-/** 模型习惯包 ``` 围栏；剥掉它，否则正文里会混进 Markdown 代码块标记 */
-function stripFence(text: string): string {
-  const m = /^```[a-zA-Z]*\n([\s\S]*?)\n```$/.exec(text.trim());
-  return (m?.[1] ?? text).trim();
 }

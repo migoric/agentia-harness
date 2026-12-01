@@ -4,6 +4,7 @@ import type { HarnessConfig } from '../config.js';
 import type { ManifestFacts } from './manifest.js';
 import type { Proposer } from './propose.js';
 import type { AudienceOf } from './propose-prompt.js';
+import type { SuccessEntry } from './successes.js';
 import { targetCandidates } from './targets.js';
 import type { FailureMode, LessonEntry, Proposal } from './types.js';
 
@@ -34,6 +35,8 @@ export interface AlternateOptions {
   /** 本轮已经试过的目标（提案里的 `patch.target`） */
   readonly avoided: readonly string[];
   readonly history: readonly LessonEntry[];
+  /** 见 `ProposeContext.successes`（成立过的改动，备用目标同样该看到） */
+  readonly successes?: readonly SuccessEntry[] | undefined;
   /** 见 `ProposeContext.audience`（回归门的前置告知，备用目标同样需要） */
   readonly audience?: AudienceOf | undefined;
   readonly agent?: string | undefined;
@@ -77,6 +80,7 @@ export async function proposeAlternate(
     ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     history: opts.history,
+    ...(opts.successes !== undefined ? { successes: opts.successes } : {}),
     ...(opts.audience !== undefined ? { audience: opts.audience } : {}),
     ...(opts.manifestFacts !== undefined ? { manifestFacts: opts.manifestFacts } : {}),
     ...(opts.knobLevel !== undefined && opts.knobLevel > 0

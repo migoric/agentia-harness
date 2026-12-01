@@ -96,6 +96,14 @@ export interface CycleReport {
    */
   readonly historyConsulted?: number | undefined;
   /**
+   * 本轮提案器**实际看到**的「成立过的改动」条数（A3）。
+   *
+   * 与 `historyConsulted` 同一套三态（缺席 = 没走到提案；0 = 提了但仓里还没有成功
+   * 改动可参考；N = 提示词里带了 N 段）。分开记的理由：这两段是**相反方向**的软化，
+   * 一条读数合并会让「提案器只看到失败史」与「两条都看到了」长得一样。
+   */
+  readonly successesConsulted?: number | undefined;
+  /**
    * 这一轮**实际用了哪一批**留出集，以及用之前它被用过几次。
    *
    * 缺席三义（读的人必须分得开，别压平）：

@@ -7,7 +7,7 @@ import type { ModelClient } from '@migor/agentia';
 import { discoverAssets } from '../src/assets/discover.ts';
 import type { AssetSet } from '../src/assets/types.ts';
 import { loadConfig } from '../src/config.ts';
-import { loadCaseFile, loadEvalCases } from '../src/evals/load.ts';
+import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../src/evals/load.ts';
 import type { EvalCase } from '../src/evals/types.ts';
 import {
   assetsBeforeFix,
@@ -610,5 +610,164 @@ describe('批量 / 去重 / 判据形状', () => {
       readFileSync(`${r.outcomes[0]?.path ?? ''}`.replace(/\.md$/, '.json'), 'utf8'),
     );
     assert.deepEqual(side.assertionKinds, { contains: 1 });
+  });
+});
+
+/**
+ * 参数化用例（`variants`）的起草（C2）。
+ *
+ * 与普通用例的差别只有三处，三条都要被钉住：
+ * 1. 断言写回**模板**（行没有自己的文件），所以草稿名是 `<模板>--strict`；
+ * 2. 红跑只跑**出事的那一行**（判别力由它承担），绿跑跑**全部行**（模板断言对每行生效）；
+ * 3. 把这一行的具体值写死 ⇒ 拒 —— 那种断言在这一行上红绿都对，换一行就永远红。
+ */
+function variantFixture(): Fixture {
+  const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+  writeFileSync(
+    join(f.root, 'evals', 'refund.csv'),
+    ['id,amount', '1701,10', '1702,20', ''].join('\n'),
+    'utf8',
+  );
+  writeFileSync(
+    join(f.root, 'evals', 'refund.md'),
+    [
+      '---',
+      'name: refund',
+      'variants: refund.csv',
+      'expect_contains: 已退款',
+      '---',
+      '',
+      '请处理订单 {{id}} 的退款，金额 {{amount}}',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  return f;
+}
+
+describe('参数化用例：模板身份与逐行判定', () => {
+  it('展开出来的每一行都带模板身份（草稿要写回模板，不能写到行上）', () => {
+    const f = variantFixture();
+    const rows = loadEvalCases(f.config.evalsDir).filter((c) => c.template !== undefined);
+    assert.deepEqual(
+      rows.map((c) => [c.name, c.template?.name, c.template?.key]),
+      [
+        ['refund[1701]', 'refund', '1701'],
+        ['refund[1702]', 'refund', '1702'],
+      ],
+    );
+    assert.equal(rows[0]?.task, '请处理订单 1701 的退款，金额 10');
+  });
+
+  it('红跑一行、绿跑全部行 ⇒ verified；草稿带 variants 且能展开', async () => {
+    const f = variantFixture();
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['refund[1701]'],
+      kind: 'wrong_answer',
+      client: client('expect_contains: 预计 3 天到账\n---\n修复前只回「处理中」', 'FIXED'),
+    });
+    const o = r.outcomes[0];
+    assert.equal(o?.status, 'verified', o?.note);
+    assert.equal(o?.red?.samples, 1, '红跑只跑出事的那一行');
+    assert.equal(o?.green?.samples, 2, '绿跑跑全部数据行');
+    assert.equal(o?.green?.passed, 2);
+    assert.match(o?.note ?? '', /参数化模板 refund：红跑 1 行，绿跑全部 2 行/);
+    // 落盘的草稿是模板形态：带 variants，展开后两行同名不同主键
+    const draftRows = loadCaseFileExpanded(o?.path ?? '');
+    assert.deepEqual(
+      draftRows.map((c) => c.name),
+      ['refund--strict[1701]', 'refund--strict[1702]'],
+    );
+    assert.match(readFileSync(o?.path ?? '', 'utf8'), /^variants: .*refund\.csv$/m);
+  });
+
+  it('把这一行的具体值写死 ⇒ 拒（那种断言换一行就永远红）', async () => {
+    const f = variantFixture();
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['refund[1701]'],
+      client: client('expect_effects: orders.1701.status=refunded\n---\n按这一单写的', 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'rejected');
+    assert.match(r.outcomes[0]?.note ?? '', /写死了这一行的具体值「1701」/);
+    assert.match(r.outcomes[0]?.note ?? '', /\{\{id\}\}/, '要给出改法，而不只是拒绝');
+  });
+
+  it('同一模板的两行一起起草 ⇒ 只花一次钱，第二行说清为什么跳过', async () => {
+    const f = variantFixture();
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['refund[1701]', 'refund[1702]'],
+      kind: 'wrong_answer',
+      client: client('expect_contains: 预计 3 天到账\n---\n同一份断言对两行都成立', 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'verified', r.outcomes[0]?.note);
+    assert.equal(r.outcomes[1]?.status, 'skipped');
+    assert.match(r.outcomes[1]?.note ?? '', /断言写在模板里/);
+  });
+
+  it('绿跑里有任何一行不通过 ⇒ rejected（模板断言对每行都生效）', async () => {
+    const f = variantFixture();
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['refund[1701]'],
+      kind: 'wrong_answer',
+      // 假端点看**任务文本**决定回什么：1702 那单仍在「处理中」⇒ 绿跑必须红
+      client: {
+        messages: {
+          stream(params: { system?: unknown; messages?: unknown }) {
+            const sys = systemText(params.system);
+            const said = JSON.stringify(params.messages ?? '');
+            const text = sys.includes('断言起草人')
+              ? 'expect_contains: 预计 3 天到账\n---\nx'
+              : sys.includes('FIXED') && !said.includes('1702')
+                ? '已按流程处理：已退款，预计 3 天到账'
+                : '正在处理中';
+            return {
+              on() {
+                /* 不消费增量 */
+              },
+              async finalMessage() {
+                return message(text);
+              },
+            };
+          },
+        },
+      },
+    });
+    assert.equal(r.outcomes[0]?.status, 'rejected');
+    assert.match(r.outcomes[0]?.note ?? '', /修复后仍然失败/);
+    assert.match(r.outcomes[0]?.green?.failures[0] ?? '', /\[1702\]/, '失败描述要点名是哪一行');
+  });
+
+  it('提升之后 variants 改回相对路径（那份文件要进仓库，不能带本机绝对路径）', async () => {
+    const f = variantFixture();
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['refund[1701]'],
+      kind: 'wrong_answer',
+      client: client('expect_contains: 预计 3 天到账\n---\nx', 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'verified', r.outcomes[0]?.note);
+    const promoted = promoteDraft(f.config, 'refund--strict');
+    const text = readFileSync(promoted.to, 'utf8');
+    assert.match(text, /^variants: refund\.csv$/m);
+    assert.match(text, /^phase: 1$/m);
+    assert.ok(!text.includes(f.root), '不许把本机绝对路径写进用例文件');
+    const names = loadEvalCases(f.config.evalsDir)
+      .filter((c) => c.template !== undefined)
+      .map((c) => c.name);
+    assert.ok(names.includes('refund--strict[1702]'), '提升后的模板照常展开');
   });
 });

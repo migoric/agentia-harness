@@ -112,6 +112,17 @@ export function loadCaseFile(path: string): EvalCase {
   return parseCase(path);
 }
 
+/**
+ * 读一个文件并**展开参数化** —— 起草一份 `variants` 草稿时用。
+ *
+ * 与 `loadCaseFile` 分开而不是让它多一个参数：绝大多数调用方要的是「一条用例」，
+ * 而展开后会变成 N 条（名字带主键）。把两种形状塞进一个函数，调用方就得记「这次
+ * 拿到的是模板还是行」，而那正是这个仓最不想让下游知道的事。
+ */
+export function loadCaseFileExpanded(path: string): EvalCase[] {
+  return expandVariants(parseCase(path), readText);
+}
+
 /** 一目录一用例，或直接 `<name>.md`（与资产同一套布局口径） */ function collect(
   dir: string,
 ): string[] {

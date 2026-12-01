@@ -130,6 +130,13 @@ export interface EvalCase {
    */
   readonly variants?: string | undefined;
   /**
+   * 模板身份（只有 `variants` 展开的行有）：草案要改模板，`key` 用来对上失败的那一行。
+   * 展开对下游透明是刻意的，唯一例外是自动产生判据 —— 见 `case-draft-variants.ts`。
+   */
+  readonly template?:
+    | { readonly name: string; readonly path: string; readonly key: string }
+    | undefined;
+  /**
    * 评分清单（frontmatter `judge: rubrics/refund.md`，加载期读成 `Rubric`）。
    *
    * 清单是逐条问句，判官只答 yes/no，聚合是算术（见 `evals/judge.ts`）。默认只留读数、

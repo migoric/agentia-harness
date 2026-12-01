@@ -1,35 +1,26 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AgentApp, type ModelClient, resolveDefaultModel, SystemPrompt } from '@migor/agentia';
+import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../assets/types.js';
-import { findAsset } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
-import { loadCaseFile, loadEvalCases } from '../evals/load.js';
-import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
-import type { EvalCase, EvalReport } from '../evals/types.js';
-import { effectiveModel } from '../run/app.js';
-import { costOf } from '../run/cost.js';
-import { ensureEndpointEnv } from '../run/endpoint.js';
+import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../evals/load.js';
+import type { SuiteTuning } from '../evals/run.js';
+import type { EvalCase } from '../evals/types.js';
 import { coveredBy } from './case-draft-cover.js';
 import { draftsDir, renderDraft, writeSidecar } from './case-draft-file.js';
 import { assetsBeforeFix, resolveFix } from './case-draft-fix.js';
-import {
-  DRAFTER_SYSTEM,
-  type DraftFacts,
-  parseDraft,
-  renderDraftPrompt,
-} from './case-draft-prompt.js';
-import { draftsModel, excerptOf, isGreen, type RunReading } from './case-draft-reading.js';
+import { isGreen, type RunReading } from './case-draft-reading.js';
+import { compose, runCases } from './case-draft-run.js';
 import {
   assertionKindsOf,
   inferKind,
   redundancyProblem,
   shapeProblem,
 } from './case-draft-shape.js';
+import { rowSpecificProblem, variantFacts } from './case-draft-variants.js';
 import { atomicWrite } from './journal.js';
-import { toolkitOf } from './toolkit.js';
-import type { FailureKind, FailureSample, JournalEntry } from './types.js';
+import type { FailureKind, JournalEntry } from './types.js';
 
 /**
  * 自动产生判据 —— 「从一条被修好的失败里，长出一条能区分修前修后的用例」。
@@ -113,6 +104,8 @@ export async function draftCases(opts: CaseDraftOptions): Promise<DraftReport> {
   const known = new Map(all.map((c) => [c.name, c]));
   const maxAssertions = opts.maxAssertions ?? 4;
   const outcomes: CaseDraftOutcome[] = [];
+  /** 本次已起草过的参数化模板（按模板文件路径）：同一模板的多行只该花一次钱 */
+  const draftedTemplates = new Set<string>();
   let spentUsd = 0;
   let knownCost = true;
 
@@ -125,9 +118,27 @@ export async function draftCases(opts: CaseDraftOptions): Promise<DraftReport> {
         `没有叫 "${name}" 的用例（现有：${[...known.keys()].join(', ')}）`,
       );
     }
+    const tpl = base.template;
+    // 断言写在模板里，所以同一个模板的 N 行只起草一次：第二行会写出同一份草稿，
+    // 而它连名字都撞（`<模板>--strict`）—— 除了多花一遍模型钱没有别的结果
+    if (tpl !== undefined) {
+      if (draftedTemplates.has(tpl.path)) {
+        outcomes.push({
+          case: base.name,
+          status: 'skipped',
+          note: `同一参数化模板（${tpl.name}）的其它行已在本次起草中处理 —— 断言写在模板里，对全部数据行同时生效`,
+          assertions: [],
+        });
+        continue;
+      }
+      draftedTemplates.add(tpl.path);
+    }
     // 去重（C3）在**花钱之前**：同一场景已经有另一条用例在测时，起草出来的东西
-    // 只会是重复项，而红绿双跑本身要跑两遍评测。拒它不花一分钱
-    const cover = coveredBy(base, all, opts.cases);
+    // 只会是重复项，而红绿双跑本身要跑两遍评测。拒它不花一分钱。
+    // 参数化模板的比较池里要先剔掉它自己展开出来的行：那些行的任务文本就是模板的
+    // 任务文本，互相比较会把「自己」当成覆盖者
+    const pool = tpl === undefined ? all : all.filter((c) => c.template?.path !== tpl.path);
+    const cover = coveredBy(base, pool, opts.cases);
     if (cover !== undefined) {
       outcomes.push({
         case: base.name,
@@ -159,20 +170,13 @@ async function draftOne(args: {
   maxAssertions: number;
 }): Promise<{ outcome: CaseDraftOutcome; costUsd?: number; costKnown: boolean }> {
   const { opts, base, entry, preAssets } = args;
-  if (base.variants !== undefined) {
-    return {
-      outcome: {
-        case: base.name,
-        status: 'skipped',
-        note: '参数化用例（variants）不支持起草 —— 一条模板 × N 行数据，断言该写在模板里',
-        assertions: [],
-      },
-      costKnown: true,
-    };
-  }
+  const tpl = base.template;
+  // 断言写回**模板**（对 N 行同时生效），而不是写到这一行上 —— 行没有自己的文件
+  const target = tpl === undefined ? base : loadCaseFile(tpl.path);
   // ① 修复前必红。它在修复前已经通过 ⇒ 这条用例本来就没抓住那个失败，
-  //    起草出来的断言也无从判别。
-  const before = await runCase(opts, preAssets, base, false);
+  //    起草出来的断言也无从判别。参数化时只跑**出事的那一行**：判别力由它承担，
+  //    全量留给绿跑（那是一份断言对其它数据行是否成立的检查）
+  const before = await runCases(opts, preAssets, [base], false);
   if (isGreen(before)) {
     return {
       outcome: {
@@ -188,11 +192,12 @@ async function draftOne(args: {
   // 失败类目：`--mode` 给的最准（它来自归因），没给就地规则式推一次。
   // 它只影响提示词给哪一类断言模板（C4），不参与红绿判定 —— 判定永远是事实
   const kind = args.opts.kind ?? inferKind(base, before);
+  const facts = tpl === undefined ? undefined : variantFacts(target);
   // ② 起草。格式跑偏（把解释写进断言行、写了不在白名单里的键）算这一条被拒，
   //    不拖垮整批 —— 同一次运行里其它用例的起草仍然有价值
   let drafted: Awaited<ReturnType<typeof compose>>;
   try {
-    drafted = await compose(opts, base, entry, before, kind);
+    drafted = await compose(opts, base, entry, before, kind, facts?.columns);
   } catch (e) {
     return {
       outcome: {
@@ -218,75 +223,63 @@ async function draftOne(args: {
     };
   }
   const { assertions, rationale, costUsd, costKnown } = drafted;
+  const reject = (
+    note: string,
+  ): { outcome: CaseDraftOutcome; costUsd?: number; costKnown: boolean } => ({
+    outcome: { case: base.name, status: 'rejected', note, assertions, rationale, red: before },
+    ...(costUsd !== undefined ? { costUsd } : {}),
+    costKnown,
+  });
   if (assertions.length > args.maxAssertions) {
-    return {
-      outcome: {
-        case: base.name,
-        status: 'rejected',
-        note: `起草了 ${assertions.length} 条断言，超过上限 ${args.maxAssertions} —— 断言越多，红绿越可能是碰巧`,
-        assertions,
-        rationale,
-        red: before,
-      },
-      ...(costUsd !== undefined ? { costUsd } : {}),
-      costKnown,
-    };
+    return reject(
+      `起草了 ${assertions.length} 条断言，超过上限 ${args.maxAssertions} —— 断言越多，红绿越可能是碰巧`,
+    );
   }
   // ③ 去重第二段（C3）：这几条是不是已经一字不差地写在用例里了
   const redundant = redundancyProblem(assertions, base);
-  if (redundant !== undefined) {
-    return {
-      outcome: {
-        case: base.name,
-        status: 'rejected',
-        note: redundant,
-        assertions,
-        rationale,
-        red: before,
-      },
-      ...(costUsd !== undefined ? { costUsd } : {}),
-      costKnown,
-    };
-  }
+  if (redundant !== undefined) return reject(redundant);
   // ④ 判据形状（C4）：omission 的正确判据是状态断言，全 contains 等于没测它
   const shape = assertionKindsOf(assertions);
   const wrongShape = shapeProblem(kind, assertions);
-  if (wrongShape !== undefined) {
-    return {
-      outcome: {
-        case: base.name,
-        status: 'rejected',
-        note: wrongShape,
-        assertions,
-        rationale,
-        red: before,
-      },
-      ...(costUsd !== undefined ? { costUsd } : {}),
-      costKnown,
-    };
-  }
+  if (wrongShape !== undefined) return reject(wrongShape);
+  // ④' 参数化模板多一条：不许把这一行的具体值写死（那种断言换一行就永远红）
+  const rowSpecific =
+    facts === undefined || tpl === undefined
+      ? undefined
+      : rowSpecificProblem(assertions, facts, tpl.key);
+  if (rowSpecific !== undefined) return reject(rowSpecific);
   // ⑤ 草稿只含**新断言**：红绿必须由新断言自己成立，不能靠原断言兜着
-  const draftName = `${base.name}--strict`;
+  const draftName = `${target.name}--strict`;
   const draftPath = join(draftsDir(opts.config), `${draftName}.md`);
   mkdirSync(draftsDir(opts.config), { recursive: true });
-  atomicWrite(draftPath, renderDraft(base, assertions, { split: false }));
-  const draft = loadCaseFile(draftPath);
-  const red = await runCase(opts, preAssets, draft, true);
+  atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));
+  const redCases =
+    tpl === undefined
+      ? loadCaseFileExpanded(draftPath)
+      : keyedRow(loadCaseFileExpanded(draftPath), tpl, target.name);
+  const red = await runCases(opts, preAssets, redCases, true);
   // 绿跑跑**并集**（= 落盘的形态，H-5）：只跑新断言会验一个不会落盘的形状 ——
   // 原断言若在新资产上仍不成立，提升后的用例立刻红，而账本会把这次写成「已验证」。
   // 差别只在绿跑这一侧：红跑的判别力仍由新断言自己承担（那是刻意的）
-  atomicWrite(draftPath, renderDraft(base, assertions, { split: true }));
-  const union = loadCaseFile(draftPath);
-  const green = await runCase(opts, opts.assets, union, true);
+  atomicWrite(draftPath, renderDraft(target, assertions, { split: true }));
+  const greenCases = loadCaseFileExpanded(draftPath);
+  const green = await runCases(opts, opts.assets, greenCases, true);
   const ok = !isGreen(red) && isGreen(green);
-  const note = ok
-    ? '红绿双跑成立：修复前失败、修复后通过（绿跑用的是并集，与落盘的形态同一份）'
-    : !isGreen(red)
-      ? '修复后仍然失败 —— 断言写过头了，或者这次修复没有真的解决它'
-      : '修复前就通过 —— 这些断言没有判别力（很可能抄了当时的实际行为）';
+  // 参数化时多一句「跑了几行」：一份断言对 N 行同时生效，绿跑的样本数就是这件事的证据
+  const rowsNote =
+    tpl === undefined
+      ? ''
+      : `（参数化模板 ${target.name}：红跑 ${redCases.length} 行，绿跑全部 ${greenCases.length} 行）`;
+  const note = `${
+    ok
+      ? '红绿双跑成立：修复前失败、修复后通过（绿跑用的是并集，与落盘的形态同一份）'
+      : !isGreen(red)
+        ? '修复后仍然失败 —— 断言写过头了，或者这次修复没有真的解决它'
+        : '修复前就通过 —— 这些断言没有判别力（很可能抄了当时的实际行为）'
+  }${rowsNote}`;
   const status = ok ? 'verified' : 'rejected';
   // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条，而不是并集
-  if (!ok) atomicWrite(draftPath, renderDraft(base, assertions, { split: false }));
+  if (!ok) atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));
   writeSidecar(draftPath, {
     case: draftName,
     status,
@@ -307,90 +300,23 @@ async function draftOne(args: {
   };
 }
 
-/* ---------------------------------------------------------------- 起草与判定 */
-
-async function compose(
-  opts: CaseDraftOptions,
-  base: EvalCase,
-  entry: JournalEntry,
-  red: RunReading,
-  kind: FailureKind,
-): Promise<{
-  assertions: readonly string[];
-  rationale: string;
-  costUsd?: number;
-  costKnown: boolean;
-} | null> {
-  const asset = findAsset(opts.assets, entry.target);
-  if (asset === undefined) {
-    throw new HarnessError('asset.missing', `找不到资产 ${entry.target}`);
+/**
+ * 草稿展开后只留出事的那一行（红跑用）。
+ *
+ * 找不到就报错而不是「随便挑一行」：那说明 CSV 在起草过程中变了（行被删/主键改了），
+ * 此时跑哪一行都不是这次失败的那一行，红/绿结论也就无从谈起。
+ */
+function keyedRow(
+  rows: readonly EvalCase[],
+  tpl: NonNullable<EvalCase['template']>,
+  name: string,
+): EvalCase[] {
+  const hit = rows.filter((r) => r.template?.key === tpl.key);
+  if (hit.length === 0) {
+    throw new HarnessError(
+      'eval.invalid',
+      `草稿展开后没有 ${name}[${tpl.key}] 这一行 —— variants 的数据行在起草过程中变了吗`,
+    );
   }
-  const facts: DraftFacts = {
-    evalCase: base,
-    kind,
-    redFailures: red.failures,
-    redExcerpt: excerptOf(base.name, red),
-    target: entry.target,
-    fixBefore: entry.before,
-    fixAfter: entry.after,
-    toolkit: toolkitOf(opts.assets, asset).names,
-  };
-  const app = new AgentApp({
-    name: 'harness-drafter',
-    system: new SystemPrompt().add('role', DRAFTER_SYSTEM),
-    model: draftsModel(opts.config, opts.assets),
-    ...(Object.keys(opts.config.pricing).length > 0
-      ? { priceOverrides: { ...opts.config.pricing } }
-      : {}),
-  });
-  ensureEndpointEnv(opts.config);
-  const { result } = await app.run([{ role: 'user', content: renderDraftPrompt(facts) }], {
-    ...(opts.client !== undefined ? { client: opts.client } : {}),
-    ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-  });
-  const c = costOf(result.trace);
-  const parsed = parseDraft(result.finalText, `draft:${base.name}`);
-  if (parsed === null) {
-    return {
-      assertions: [],
-      rationale: '',
-      costKnown: c !== undefined,
-      ...(c !== undefined ? { costUsd: c } : {}),
-    };
-  }
-  return {
-    assertions: parsed.lines,
-    rationale: parsed.rationale,
-    ...(c !== undefined ? { costUsd: c } : {}),
-    costKnown: c !== undefined,
-  };
-}
-
-async function runCase(
-  opts: CaseDraftOptions,
-  assets: AssetSet,
-  evalCase: EvalCase,
-  extra: boolean,
-): Promise<RunReading> {
-  const report: EvalReport = await runSuite({
-    config: opts.config,
-    assets,
-    only: [evalCase.name],
-    // 原用例已经在 `evals/` 里了，再作为 extra 传一次会撞名（加载器会拒重复）
-    ...(extra ? { extraCases: [evalCase] } : {}),
-    // 与起草共用同一个 client：测试注入脚本客户端时红绿跑必须也走它，否则会退到
-    // 真实端点（无 key ⇒ 每一步都 error ⇒ 红绿全失败的假结论）
-    ...(opts.client !== undefined ? { client: opts.client } : {}),
-    ...pickTuning(opts),
-  });
-  const row = report.cases.find((c) => c.name === evalCase.name);
-  if (row === undefined) {
-    throw new HarnessError('eval.invalid', `报告里没有 ${evalCase.name} 的结果（不该发生）`);
-  }
-  const samples = row.samples ?? 1;
-  return {
-    samples,
-    passed: row.passedSamples ?? (row.passed ? 1 : 0),
-    failures: row.failures,
-  };
+  return hit;
 }

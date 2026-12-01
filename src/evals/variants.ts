@@ -118,6 +118,8 @@ function substitute(c: EvalCase, row: VariantRow): EvalCase {
     name: `${c.name}[${row.key}]`,
     // 路径带主键：报错定位要能指回「是哪一行」，否则 20 条用例报同一个文件同一行
     path: `${c.path}#${row.key}`,
+    // 模板身份：下游一律不看它（透明），只有起草器需要 —— 断言要写回模板而不是某一行
+    template: { name: c.name, path: c.path, key: row.key },
     task: fill(c.task),
     ...(c.followUps === undefined ? {} : { followUps: c.followUps.map(fill) }),
     ...(c.seed === undefined ? {} : { seed: c.seed.map((a) => fillAssign(a, fill)) }),
