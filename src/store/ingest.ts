@@ -2,12 +2,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { PgClient } from '@migor/agentia-pg';
 import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
-import { readCycles } from '../rsi/cycles.js';
-import { readJournal } from '../rsi/journal.js';
-import { spendWindowPath } from '../rsi/spend-ledger.js';
-import { listReports, loadReport } from '../server/read/reports.js';
+import { readCycles } from '../rsi/record/cycles.js';
+import { readJournal } from '../rsi/record/journal.js';
+import { spendWindowPath } from '../rsi/record/spend-ledger.js';
 import { storeWorkspace } from './connect.js';
 import { casesFromReport, summaryFromReport } from './normalize.js';
+import { listReports, loadReport } from './read/reports.js';
 import { contentHash } from './types.js';
 
 /**

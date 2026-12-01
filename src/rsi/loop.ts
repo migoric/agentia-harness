@@ -1,24 +1,24 @@
 import { pickTuning, runSuite } from '../evals/run.js';
-import type { CycleOptions } from './cycle-options.js';
+import type { CycleOptions } from './options.js';
 
-export type { CycleOptions } from './cycle-options.js';
+export type { CycleOptions } from './options.js';
 
 import { splitReport } from '../evals/split.js';
-import { type AblateQueue, ablateQueue, DEFAULT_ABLATE_GAIN } from './ablate.js';
-import { acceptProposal } from './accept.js';
-import { attribute, collectFailures } from './attribute.js';
-import { audienceFrom } from './audience.js';
-import { alternateFrom, proposeFrom, verifyWith } from './cycle-calls.js';
-import { makeSink } from './cycle-sink.js';
-import { makeCycleId } from './cycles.js';
-import { runHoldoutStage } from './holdout-stage.js';
-import { lessonsOf } from './ledger.js';
-import { DEFAULT_SHRINK_POLICY, partitionForShrink, shrinkState } from './shrink.js';
-import { Spender } from './spender.js';
-import { successesOf } from './successes.js';
-import { filterTargets } from './target-filter.js';
+import { acceptProposal } from './accept/accept.js';
+import { Spender } from './budget/spender.js';
+import { alternateFrom, proposeFrom, verifyWith } from './cycle/cycle-calls.js';
+import { makeSink } from './cycle/cycle-sink.js';
+import { attribute, collectFailures } from './detect/attribute.js';
+import { audienceFrom } from './propose/audience.js';
+import { DEFAULT_SHRINK_POLICY, partitionForShrink, shrinkState } from './propose/shrink.js';
+import { successesOf } from './propose/successes.js';
+import { filterTargets } from './propose/target-filter.js';
+import { makeCycleId } from './record/cycles.js';
+import { lessonsOf } from './record/ledger.js';
 import type { CycleReport, Proposal, VerifyOutcome } from './types.js';
-import { whyNotWorthAccepting } from './verify.js';
+import { type AblateQueue, ablateQueue, DEFAULT_ABLATE_GAIN } from './verify/ablate.js';
+import { runHoldoutStage } from './verify/holdout-stage.js';
+import { whyNotWorthAccepting } from './verify/verify.js';
 
 /** 「没有任何用例变好」的原话 —— 简化轮在这句上换成简化轮的说法 */
 const NOT_BETTER = '没有任何用例变好（仅"没变差"，不值得改动资产）';
@@ -394,4 +394,4 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
 
 // 轮次记录的读写都在 `cycles.ts`（那一侧是「记录长什么样」的唯一定义处，
 // 读写分家时 schema 与版本迁移迟早会对不上）。这里 re-export 保持既有导入面不变。
-export { makeCycleId, writeCycle } from './cycles.js';
+export { makeCycleId, writeCycle } from './record/cycles.js';

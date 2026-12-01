@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import type { WorkspacePaths } from '../../config.js';
 import { HarnessError } from '../../errors.js';
 import { fingerprint } from '../../util/hash.js';
-import { appendJournal, liveAccepted, readJournal } from '../journal.js';
-import { revertNoteOf } from '../revert-note.js';
+import { appendJournal, liveAccepted, readJournal } from '../record/journal.js';
+import { revertNoteOf } from '../record/revert-note.js';
 import type { JournalEntry } from '../types.js';
 import type { CodeFileState, CodePatch, CodeVerify } from './types.js';
 

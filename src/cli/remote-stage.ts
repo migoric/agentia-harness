@@ -14,8 +14,8 @@
 
 import type { AssetSet } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
-import { type PreflightRow, RemoteStager, remoteToken } from '../rsi/remote.js';
 import type { StageHook } from '../rsi/types.js';
+import { type PreflightRow, RemoteStager, remoteToken } from '../rsi/verify/remote.js';
 import type { CaseRunner } from '../run/case-runner.js';
 import { createRemoteRunner } from '../run/remote.js';
 import { boolFlag, strFlag } from './args.js';

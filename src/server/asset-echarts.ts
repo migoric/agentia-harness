@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
 
-/** 看板里引用的固定路径。改这里必须同步改 `page.ts` 的 `<script src>` */
+/** 看板里引用的固定路径。改这里必须同步改 `page/shell.ts` 的 `<script src>` */
 export const ECHARTS_PATH = '/assets/echarts.js';
 
 interface Asset {

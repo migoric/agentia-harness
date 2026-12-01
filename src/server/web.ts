@@ -2,11 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config.js';
 import { buildOverview, type ReadStore } from '../store/index.js';
+import { isSafeReportName } from '../store/read/reports.js';
+import { workspaceOverview } from '../store/read/workspace.js';
 import { serveEcharts } from './asset-echarts.js';
 import { authorized } from './http.js';
-import { BOARD_HTML } from './page.js';
-import { isSafeReportName } from './read/reports.js';
-import { workspaceOverview } from './read/workspace.js';
+import { BOARD_HTML } from './page/shell.js';
 import { type MatchResult, matchPath, matchRoute, openApiDocument, ROUTES } from './routes.js';
 
 /**

@@ -191,7 +191,7 @@ unc docker compose up --name agentia-harness-nas --path /volume1/docker/agentia-
    将来引入带原生模块的依赖，这条路就断了，必须回到镜像构建。
 4. **tar 必须排除 `._*` 和 `.DS_Store`。** macOS 的 AppleDouble `._x.json` 是二进制元数据
    却带 `.json` 后缀，跟着进包后会让「坏记录拒绝跳过」的策略整体失败、容器无限重启
-   （`src/rsi/cycles.ts` 已改成跳过 `.` 开头的条目，包这边也要排）。
+   （`src/rsi/record/cycles.ts` 已改成跳过 `.` 开头的条目，包这边也要排）。
 5. **改 compose 必须 `delete` 再 `up`**（同名项目 2054 拒绝重建；`restart` 不会重读 YAML）。
    删项目不删卷，`pgdata` 里的库和 `ENABLE` 过的数据会留下。
 6. **重部署要能换代码，判据不能只看"文件在不在"。** 首版只判 `dist/cli.js` 存在，

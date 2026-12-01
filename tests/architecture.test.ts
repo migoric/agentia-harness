@@ -192,6 +192,89 @@ describe('架构守卫', () => {
     }
   });
 
+  /**
+   * `rsi/` 的子域 —— 一张「谁可以依赖谁」的表。
+   *
+   * 为什么要有这张表：这个域曾经是 72 个文件平铺在一个目录里，改名、找文件、判断
+   * 「改这处会不会波及验证」全靠文件名前缀。分区之后，如果没有断言，下一次赶工会
+   * 从 `propose/` 直接 import `accept/`，两个域就重新长在一起了 —— 而 TS 不会抱怨。
+   *
+   * 数字是**阶段顺序**，不是重要性：读到小的可以往下，读到大的不行。
+   * `budget` 是服务（只依赖根），放在最底；`cycle` 是编排者，谁都能用、它用所有人。
+   */
+  const RSI_RANK: Record<string, number> = {
+    record: 1,
+    budget: 1,
+    detect: 2,
+    propose: 3,
+    verify: 4,
+    accept: 5,
+    case: 5,
+    code: 5,
+    cycle: 6,
+  };
+
+  it('rsi/ 根目录只放域入口与共享词汇', () => {
+    const ALLOWED = new Set(['loop.ts', 'types.ts', 'options.ts', 'paths.ts']);
+    const files = readdirSync(join(SRC, 'rsi')).filter((n) => n.endsWith('.ts'));
+    const extra = files.filter((n) => !ALLOWED.has(n));
+    assert.deepEqual(
+      extra,
+      [],
+      `rsi/ 根目录多了 ${extra.join('、')} —— 根是入口（loop）+ 共享词汇（types/options/paths），` +
+        '新模块要落到对应子域，否则又会退回「72 个文件平铺」',
+    );
+  });
+
+  it('rsi/ 子域之间只许向下依赖（不许从验证回指提案之外的更晚阶段）', () => {
+    const RSI = join(SRC, 'rsi');
+    const region = (file: string): string => {
+      const parts = relative(RSI, file).split('/');
+      return parts.length === 1 ? '(root)' : (parts[0] ?? '(root)');
+    };
+    for (const file of walk(RSI)) {
+      const from = region(file);
+      if (from === '(root)') continue; // 根是装配面：入口按定义要认识所有阶段
+      for (const imp of importsOf(file)) {
+        if (imp.resolved === null || !imp.resolved.startsWith(RSI)) continue;
+        const to = region(imp.resolved);
+        if (to === '(root)' || to === from) continue;
+        assert.ok(
+          (RSI_RANK[to] ?? 99) <= (RSI_RANK[from] ?? 99),
+          `${label(file)} 依赖了 ${to}/（${imp.spec}）—— ${from} 属于更晚的阶段，` +
+            '回指会让两个域重新耦合；共用的词汇请放到 rsi/types.ts 或 rsi/options.ts',
+        );
+      }
+    }
+  });
+
+  it('store/ 不依赖宿主层（server/、cli/）', () => {
+    for (const file of walk(join(SRC, 'store'))) {
+      for (const imp of importsOf(file)) {
+        if (imp.resolved === null) continue;
+        const host =
+          imp.resolved.startsWith(join(SRC, 'server')) || imp.resolved.startsWith(join(SRC, 'cli'));
+        assert.ok(
+          !host,
+          `${label(file)} 依赖了 ${imp.spec} —— store 是数据层，宿主与它方向相反；` +
+            '读数适配器放 store/read/，不要在 server 里反向供应',
+        );
+      }
+    }
+  });
+
+  it('文件名不用序号后缀（`-2.ts` 是拆分的产物，不是职责）', () => {
+    const offenders = walk(SRC)
+      .map(label)
+      .filter((p) => /-\d+\.ts$/.test(p));
+    assert.deepEqual(
+      offenders,
+      [],
+      `这些文件靠序号区分：${offenders.join('、')} —— 按内容命名（views-audit 而不是 views2），` +
+        '否则读者只能靠打开文件才知道差别',
+    );
+  });
+
   it('公共出口不暴露 cli/ 与 server/（它们不是库的一部分）', () => {
     const index = readFileSync(join(SRC, 'index.ts'), 'utf8');
     for (const m of index.matchAll(/from\s+'\.\/([^']+)'/g)) {

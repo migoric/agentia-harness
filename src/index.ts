@@ -1,17 +1,23 @@
 /**
  * `@migor/agentia-harness` —— 基于 `@migor/agentia` 的 Agent harness 工程基座。
  *
- * 三层职责，刻意不重叠：
+ * 四层职责，刻意不重叠：
  *
  * | 层 | 做什么 | 依赖 |
  * |---|---|---|
  * | `assets/` | 把 Markdown 变成可装配、可锁版本的能力 | 无（纯文件） |
  * | `run/` + `evals/` | 装配、执行、断言、回归门 | agentia |
  * | `rsi/` | 采集→归因→提案→验证→采纳（`code/` 是 L2：补丁验证与回滚） | 上面两层 |
+ * | `store/` | 盘/库两个后端 + `read/` 里的读数适配器 | `rsi/` 与下面诸层 |
  *
  * `rsi/` 不直接调用模型做「归因」，只在「提案」一步用模型 —— 归因必须确定，
  * 否则闭环的每一步都在猜。L2（`rsi/code/`）连提案都不用模型：它只负责把外部给的
  * diff 验证、留痕、落盘、回滚。
+ *
+ * `rsi/` 里 72 个文件曾经平铺在一个目录。现在按闭环阶段分区（`record/` `budget/`
+ * `detect/` `propose/` `verify/` `accept/` `case/` `code/` `cycle/`），根目录只留
+ * `loop.ts`（入口）与 `types.ts` / `options.ts` / `paths.ts`（共享词汇）。「谁可以依赖谁」
+ * 不是注释里的约定：`tests/architecture.test.ts` 逐条断言，`AGENTS.md` 第一节是同一张表。
  */
 
 export { discoverAssets } from './assets/discover.js';
@@ -73,8 +79,8 @@ export {
   journalPath,
   type RevertResult,
   revertLast,
-} from './rsi/accept.js';
-export { attribute, classify, collectFailures } from './rsi/attribute.js';
+} from './rsi/accept/accept.js';
+export { readProposal, writeProposal } from './rsi/accept/manual.js';
 export {
   type ApplyOptions,
   applyCodePatch,
@@ -88,53 +94,22 @@ export {
   verifyInSandbox,
 } from './rsi/code/sandbox.js';
 export type { CodeFileState, CodeJournal, CodePatch, CodeVerify } from './rsi/code/types.js';
-export { CYCLE_SCHEMA, type CycleRecord, readCycles, writeCycle } from './rsi/cycles.js';
-export {
-  buildEvidenceCorpus,
-  type EvidenceCorpus,
-  type EvidenceItem,
-  type EvidenceOptions,
-} from './rsi/evidence.js';
-export { type HoldoutOptions, validateHoldout } from './rsi/holdout.js';
-export {
-  appendHoldoutUse,
-  type BatchPick,
-  type BatchProgress,
-  describeProgress,
-  type HoldoutProgress,
-  type HoldoutUse,
-  holdoutProgress,
-  holdoutUsePath,
-  pickHoldoutBatch,
-  readHoldoutUses,
-} from './rsi/holdout-batch.js';
-export {
-  appendJournal,
-  atomicWrite,
-  type JournalRepair,
-  liveAccepted,
-  readJournal,
-  repairJournal,
-} from './rsi/journal.js';
-export { type LedgerEntry, lessonsOf, readLedger } from './rsi/ledger.js';
-export { type CycleOptions, runCycle } from './rsi/loop.js';
-export { type ChangeManifest, manifestFor, validateManifest } from './rsi/manifest.js';
-export { readProposal, writeProposal } from './rsi/manual.js';
-export { cyclesDir } from './rsi/paths.js';
-export { LlmProposer, type ProposeContext, type Proposer } from './rsi/propose.js';
-export {
-  checkRegression,
-  lastAccepted,
-  type Regression,
-  type RegressOptions,
-  type RegressReport,
-} from './rsi/regress.js';
 export {
   type RoundStopReason,
   type RoundsReport,
   type RunRoundsOptions,
   runRounds,
-} from './rsi/rounds.js';
+} from './rsi/cycle/rounds.js';
+export { attribute, classify, collectFailures } from './rsi/detect/attribute.js';
+export {
+  buildEvidenceCorpus,
+  type EvidenceCorpus,
+  type EvidenceItem,
+  type EvidenceOptions,
+} from './rsi/detect/evidence.js';
+export { type CycleOptions, runCycle } from './rsi/loop.js';
+export { cyclesDir } from './rsi/paths.js';
+export { LlmProposer, type ProposeContext, type Proposer } from './rsi/propose/propose.js';
 export {
   DEFAULT_SHRINK_POLICY,
   isShrinkPatch,
@@ -142,7 +117,18 @@ export {
   type ShrinkState,
   shrinkState,
   shrinkStateOf,
-} from './rsi/shrink.js';
+} from './rsi/propose/shrink.js';
+export { CYCLE_SCHEMA, type CycleRecord, readCycles, writeCycle } from './rsi/record/cycles.js';
+export {
+  appendJournal,
+  atomicWrite,
+  type JournalRepair,
+  liveAccepted,
+  readJournal,
+  repairJournal,
+} from './rsi/record/journal.js';
+export { type LedgerEntry, lessonsOf, readLedger } from './rsi/record/ledger.js';
+export { type ChangeManifest, manifestFor, validateManifest } from './rsi/record/manifest.js';
 export type {
   AssetPatch,
   CycleReport,
@@ -158,13 +144,33 @@ export type {
 } from './rsi/types.js';
 // 运行时常量（外部提案校验要用），不能放进下面的 export type —— 那会被 TS 整段擦掉
 export { FAILURE_KINDS } from './rsi/types.js';
+export { type HoldoutOptions, validateHoldout } from './rsi/verify/holdout.js';
+export {
+  appendHoldoutUse,
+  type BatchPick,
+  type BatchProgress,
+  describeProgress,
+  type HoldoutProgress,
+  type HoldoutUse,
+  holdoutProgress,
+  holdoutUsePath,
+  pickHoldoutBatch,
+  readHoldoutUses,
+} from './rsi/verify/holdout-batch.js';
+export {
+  checkRegression,
+  lastAccepted,
+  type Regression,
+  type RegressOptions,
+  type RegressReport,
+} from './rsi/verify/regress.js';
 export {
   applyPatch,
   isWorthAccepting,
   renderFile,
   type VerifyOptions,
   verifyProposal,
-} from './rsi/verify.js';
+} from './rsi/verify/verify.js';
 export { type BuildAppOptions, type BuiltApp, buildApp, effectiveModel } from './run/app.js';
 export {
   assertEndpointKey,

@@ -6,16 +6,42 @@
 ## 一、依赖方向
 
 ```
-cli / server          ← 宿主入口（不进公共导出面）
+cli / server                  ← 宿主入口（不进公共导出面）；server/page/ 是看板渲染
      ↓
-    rsi               ← 闭环：采集→归因→提案→验证→采纳（含 code/ 的 L2 通道）
+   store                      ← 数据层：盘/库两个后端 + read/ 里的读数适配器
      ↓
-run / evals           ← 装配、执行、断言、回归门（这一层起依赖 agentia）
+   rsi                        ← 闭环：采集→归因→提案→验证→采纳（含 code/ 的 L2 通道）
      ↓
-  assets              ← 纯文件层：不依赖 agentia，谁都不依赖
+run / evals                   ← 装配、执行、断言、回归门（这一层起依赖 agentia）
+     ↓
+  assets                      ← 纯文件层：不依赖 agentia，谁都不依赖
 
-util/                 ← 横切：所有层都能用，但它自己只依赖 util/
+util/                         ← 横切：所有层都能用，但它自己只依赖 util/
 ```
+
+### `rsi/` 内部：根是入口，子域按阶段分层
+
+```
+rsi/loop.ts · types.ts · options.ts · paths.ts     ← 域入口 + 共享词汇（根只放这四个）
+  record/    账本、轮次、锁、待判定、变更清单      ← 谁都要读；它谁都不认识
+  budget/    成本闸、钱袋子、余额计量              ← 只依赖根
+  detect/    采集与归因（确定性，不用模型）
+  propose/   造提案（唯一用模型的一步）
+  verify/    该不该采纳（门、留出集、回归、消融、远程）
+  accept/    落盘、采纳、回灌素材
+  case/      判据生成（起草 → 红绿双跑 → 提升）
+  code/      L2 通道：外部 diff 的验证、留痕、回滚
+  cycle/     一轮的编排与记录（用它下面的所有域）
+```
+
+规则（`tests/architecture.test.ts` 逐条断言）：
+
+- 子域之间**只许向下依赖**（按上表从上到下的顺序）。读到更晚的阶段不行 —— 共用的词汇放
+  `rsi/types.ts` 或 `rsi/options.ts`，而不是让 `propose/` 去 import `accept/`。
+- `rsi/` 根目录只放那四个文件。新模块落到对应子域，否则又会退回「72 个文件平铺」。
+- `store/` **不许** import `server/` 与 `cli/`。读数适配器住 `store/read/`；宿主反过来依赖它。
+
+其它：
 
 - `assets/` 不 import 任何 agentia 的东西，也不 import `run/`。它是纯文件层，因此在
   任何环境（含测试）都能单独跑。
@@ -26,8 +52,9 @@ util/                 ← 横切：所有层都能用，但它自己只依赖 ut
 - `cli/` 与 `server/` 是**宿主入口**，不进 `index.ts` 的公共导出面。
 - 本仓**不改 agentia**。需要 agentia 的新能力时，问「能不能在本仓绕过去」，绕不过去
   才去改上游，并单独发版。
+- 文件名不用序号后缀（`views2.ts`）。序号说明的是「拆的时候放不下」，不是职责。
 
-以上五条由 `tests/architecture.test.ts` 执行，不是文档约定。
+以上由 `tests/architecture.test.ts` 执行，不是文档约定。
 
 ## 二、RSI 的八条不变量
 
@@ -46,7 +73,7 @@ util/                 ← 横切：所有层都能用，但它自己只依赖 ut
    回滚会把状态改到更糟的地方。
 8. **加能力只准加已存在的**。`tools` / `businessTools` 可以加，但只能加工程里真的有的
    名字（现役技能 / 工具桩），而且那个资产必须在本轮**失败**用例的轨迹里走过。
-   四条前置在 `knob-add.ts`（名字与证据）与 `knobs.ts`（`expect_menu_change`、装配签名）
+   四条前置在 `rsi/propose/knob-add.ts`（名字与证据）与 `rsi/propose/knobs.ts`（`expect_menu_change`、装配签名）
    里判，都在跑评测之前 —— 不满足时跑一轮只是花钱。**不要**把它放宽成「模型觉得该有
    这个能力」：装配期对 agent 的 `tools` 是静默过滤，凭空发明的名字在报告里只表现成
    「模型不会用」，而那会被归因成提示词问题。
@@ -105,8 +132,8 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   本仓依赖它们的下限因此是 0.10.16（发布顺序见 CHANGELOG 的 0.4.0 节）。
   此前那份本地副本（`run/trace-events.ts`）已随 0.10.14 删除。删的理由不是整洁：抄字面量
   在上游改名后**不报错**，只静默读到 0 条 —— 工具序列变空、成本判据恒真。
-- **测试夹具要反过来写成字面量**，这是刻意的：`tests/evals.test.ts` 用真实调用产出的 trace
-  断言工具序列非空、`tests/model-read.test.ts` 用 `'llm.fallback'` 构造输入。如果夹具也
+- **测试夹具要反过来写成字面量**，这是刻意的：`tests/evals/evals.test.ts` 用真实调用产出的 trace
+  断言工具序列非空、`tests/evals/model-read.test.ts` 用 `'llm.fallback'` 构造输入。如果夹具也
   import 常量，上游改名时夹具跟着一起变，那条行为断言就永远绿 —— 夹具必须是**独立证人**。
 - 生产代码里出现这 10 个字面量会被 `tests/architecture.test.ts` 拦下（注释里的举例不算，
   它按代码区扫描）。这条守卫与上面那条「夹具用字面量」是一对，缺了任一半都会退化。
@@ -118,7 +145,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
 - 改 `gate()` 的判定规则时，必须同步 README 里那张表。那张表是使用者对「什么算变好」
   的唯一解释权。
 - **磁盘上同一份数据只能有一个读入口**。`.workspace/rsi/cycles/*.json` 走
-  `rsi/cycles.ts#readCycles`，`journal.jsonl` 走 `rsi/journal.ts#readJournal`。这不是
+  `rsi/record/cycles.ts#readCycles`，`journal.jsonl` 走 `rsi/record/journal.ts#readJournal`。这不是
   「为了整洁」：此前 `cycles/` 有四份读取实现，容忍度各不相同 —— 同一份坏文件在
   `rsi regress` 下报错、在 `rsi status` 下静默少一条，最难查的正是这种「不同子命令
   说法不一样」。加新读点前先看现有仓储能不能长一个方法。
@@ -126,7 +153,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   （可修，走 `rsi journal --repair`，先备份再截，截完必须用同一套解析复核）；中间行坏 =
   真损坏（拒绝修，报第几行）。**不许**在读的时候宽容跳过 —— 那会让「回滚基于不完整的
   历史」变成静默行为。
-- **预算状态只能在一处改**：`Budget`（`rsi/budget.ts`）。加新的花钱点要
+- **预算状态只能在一处改**：`Budget`（`rsi/budget/budget.ts`）。加新的花钱点要
   `budget.charge(usd, known)`，不要在外面 `spent +=`。「花费不可知」是 `known: false`
   而不是 `0` —— 后者会让预算闸静默失效，且长得像合法读数。
 - 动 `server/` 时守住 `http.ts`（协议怎么表达）与 `serve.ts`（请求怎么执行）的边界：
@@ -172,7 +199,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   （见 `toolkit/capability-loop.ts` 的边界段）：端点不会分裂，**模型名会** —— 不给
   `model` 就落到 `claude-opus-5`。harness 在 `buildApp` 把生效模型传给 `buildTools`，
   再由技能 / 子 agent 装配透传（资产自己的 `model` 优先）。改这条要看
-  `tests/multi-agent.test.ts` 的模型继承用例与离线 e2e 的同名断言。
+  `tests/run/multi-agent.test.ts` 的模型继承用例与离线 e2e 的同名断言。
 - **`pricing` 的 `cacheRead` / `cacheWrite` 是相对 `in` 的乘数，不是绝对价**。把
   DeepSeek 的 $0.003（缓存读）当成乘数填进去，缓存命中那部分会便宜 100 倍，而成本
   数字看上去「很正常」。`tests/config.test.ts` 只守形状，口径靠人守 —— 改这块先读
@@ -190,7 +217,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   它的花费经 `costUsd` / `costKnown` 回到 `CycleBudget`，预算闸别再只记基线与候选。
 - **成本读数只有一个实现**：`run/cost.ts` 的 `costOf()` / `usageReported()`。
   runner 与提案器都用它，别再各写一份 `usage.missing` 字面量。
-- **RSI 的 cycle JSON 与 journal 一样原子写**（`journal.ts` 的 `atomicWrite`）：
+- **RSI 的 cycle JSON 与 journal 一样原子写**（`rsi/record/journal.ts` 的 `atomicWrite`）：
   半截审计记录比没有更糟。
 - **工具事件只有一个出口**：`evals/tool-events.ts` 的 `toolInvocations()`。序列、次数、
   参数三种断言共用同一份扫描；上游把 `tool.input` 改名时，靠真实 trace 的测试报警
@@ -203,7 +230,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
   校验必须挡住路径逃逸；`patch.before` 与正文逐字不等时在乐观锁处就拒。
 - **`rsi revert <id>` 是确认阀，不是任意回滚**：只接受最近一条采纳的 id —— 回滚依据
   仍是 journal 的 before，退中间一条会覆盖后续改动。原有指纹保护不能因为加了 id 而放松。
-- **采纳门槛只有一个判据**：`rsi/verify.ts` 的 `isWorthAccepting(outcome)`。`gate.ok`
+- **采纳门槛只有一个判据**：`rsi/verify/verify.ts` 的 `isWorthAccepting(outcome)`。`gate.ok`
   只保证「没退步」—— 通过率不变时它也返回 true；「没有任何用例变好」的 no-op 不许落盘，
   否则 git 历史会被看不出效果的改动污染。自动 RSI 与手写提案都走它，新增采纳入口别另写一份。
 - **报告必须能回溯任务**：`CaseResult.task` 由 `runOne` 透传，`harvest --from-report` 靠它反查。
@@ -218,8 +245,8 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
 - **已回滚的采纳不算「还生效」**：journal 是 append-only，回滚只追加记录、不改原
   accepted 行，所以只看 `status === 'accepted'` 会把已作废的采纳当成还有效 ——
   `rsi regress` 盯错基准、二次回滚把「已经回过了」报成「资产被手改过」。「仍生效的
-  采纳」唯一判法是 `journal.ts` 的 `liveAccepted()`；「这条是不是回滚」唯一判法是
-  `revert-note.ts` 的 `isRevertEntry()`（`reverted` 字段优先，老记录靠 reason 前缀兜底）。
+  采纳」唯一判法是 `rsi/record/journal.ts` 的 `liveAccepted()`；「这条是不是回滚」唯一判法是
+  `rsi/record/revert-note.ts` 的 `isRevertEntry()`（`reverted` 字段优先，老记录靠 reason 前缀兜底）。
   新增「找最近采纳 / 识别回滚」的读取点别自己写过滤条件。
 - **`/v1/run` 的超时闸必须在入队的那个回调里造**，不能在入队前造。入队前造 = 排队时间
   算进超时：队列 8 个 × 单任务 10 分钟时，最后的请求「还没跑就超时」，它拿到的 504 会被
@@ -239,13 +266,13 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
 参考 Superagentic AI 那套 Agentic Harness Engineering 的思路，本仓把「闭环为什么可信」
 拆成三层。每层都有对应的物理产物与不可变量：
 
-1. **经验可观测**：`rsi/evidence.ts` 把评测报告 + traces 蒸馏成 `overview / detail / raw`
+1. **经验可观测**：`rsi/detect/evidence.ts` 把评测报告 + traces 蒸馏成 `overview / detail / raw`
    三层语料。原始 trace **不整坨塞进提示词** —— 那会被噪声淹没且烧掉成本。
    trace 文件解析只有 `run/trace-read.ts` 一处实现；报告有 traceId 但文件缺失时记进
    `missingTraces`，不能装作没发生；语料目录**不覆盖**，证据是历史物。
-2. **决策可观测**：`rsi/manifest.ts` 的清单在提案时生成（验证之前），含依据 / 假设 /
+2. **决策可观测**：`rsi/record/manifest.ts` 的清单在提案时生成（验证之前），含依据 / 假设 /
    预测 / 风险。预测**不许事后倒推**，否则验证结果会污染假设。清单随采纳进 journal；
-   `rsi/ledger.ts` 再把它与 cycle 的实际门结果拼成「当初的预测兑现了没有」。
+   `rsi/record/ledger.ts` 再把它与 cycle 的实际门结果拼成「当初的预测兑现了没有」。
    被拒的提案也进账本 —— RSI 最值钱的知识往往是「试过但没兑现」。
 3. **留出可观测**：`evals/split.ts` 拆 train / holdout。归因与候选排序**只准看 train**；
    留出集在赢家选定后只跑**一次**，用**默认门**，不过就整轮不采纳 —— 回头试第二个
@@ -272,7 +299,7 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
      两次跑不同」就是设计如此而不是抖动 —— 不声明就没法判断评测与线上是不是同一个东西。
      缝在 **run 级**（`RunOptions.memory`），不是装配级：agentia 的语义就是 run 边界
      水合/回写。每次尝试一个新空 store，重试带着上次残留就不是「同样条件再来一次」。
-2. **自进化必须跨轮有记忆**：`rsi/rounds.ts` 连续跑 N 轮，每轮一个新提案器；每轮**重新
+2. **自进化必须跨轮有记忆**：`rsi/cycle/rounds.ts` 连续跑 N 轮，每轮一个新提案器；每轮**重新
    发现资产**（采纳只写磁盘，复用快照会让第 2 轮基线用的还是改前的正文，且 accept 的
    乐观锁必抛）。`maxCostUsd` 是**整次运行**的上限（`priorSpentUsd` 跨轮累加），不是每轮
    一份；跑完才发现超限也算「用完」，否则会多跑一整轮基线才发现没钱。
@@ -317,6 +344,6 @@ server 不是产品，但它**能被别的进程调到**，所以这五条是契
    另外超时必须由 `Promise.race([run, gate.expired])` 在本层兑现 —— 只把 signal 传下去
    等于依赖下游配合。
 
-`tests/server.test.ts` 的「HTTP 面的闸」守前两条：401 三态、空 key 拒启、429 与恢复、
+`tests/server/server.test.ts` 的「HTTP 面的闸」守前两条：401 三态、空 key 拒启、429 与恢复、
 鉴权先于读请求体（没凭据的连接不该有机会占内存）。超时起点、错误码映射、坏请求体
 各有一条独立用例。

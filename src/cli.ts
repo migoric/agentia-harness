@@ -10,7 +10,7 @@ import { harvestCommand } from './cli/commands/harvest.js';
 import { historyCommand } from './cli/commands/history.js';
 import { diffCommand, reportCommand, traceCommand } from './cli/commands/observe.js';
 import { patchCommand } from './cli/commands/patch.js';
-import { rsiCommand } from './cli/commands/rsi.js';
+import { rsiCommand } from './cli/commands/rsi/main.js';
 import { evalCommand, runCommand } from './cli/commands/run.js';
 import { serveCommand } from './cli/commands/serve.js';
 import type { CliContext } from './cli/context.js';

@@ -5,6 +5,7 @@ import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { createRunner, type Runner, type RunOutcome } from '../run/runner.js';
 import { openReadStore, type ReadStore } from '../store/index.js';
+import { fingerprintOnDisk } from '../store/read/workspace.js';
 import { combineAbort } from '../util/abort.js';
 import {
   authorized,
@@ -15,7 +16,6 @@ import {
   statusOf,
   TIMED_OUT,
 } from './http.js';
-import { fingerprintOnDisk } from './read/workspace.js';
 import { handleReadRoute, type LastRun, type ReadRuntime } from './web.js';
 
 /**
