@@ -178,8 +178,10 @@ function renderSettings(
   const notes: string[] = [];
   if (level >= 2) {
     notes.push(
-      '改 `tools` 时头里还要写 `expect_menu_change: true` —— 它换掉的是工具表本身；' +
-        '不写这句，或者写了却没能让菜单真的变，都会被拒。',
+      '改 `tools` / `businessTools` 时头里还要写 `expect_menu_change: true` —— 它们换掉的是' +
+        '工具表本身；不写这句，或者写了却没能让菜单真的变，都会被拒。',
+      '**加**能力与减能力走同一条路，但只能加**上面事实里出现过**的名字，而且那个资产' +
+        '必须在本轮失败用例的轨迹里真的走过 —— 否则加了也测不出效果，提案会被前置条件拒掉。',
     );
   }
   if (level >= 3) {

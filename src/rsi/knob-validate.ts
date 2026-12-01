@@ -1,5 +1,6 @@
 import type { Asset } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
+import { type CapabilityMenu, nameProblem, sameNameSet } from './knob-add.js';
 
 /**
  * 旋钮值的校验 —— 从 `knobs.ts` 拆出来（那个文件到 400 行上限了）。
@@ -23,12 +24,23 @@ export function toolNames(raw: string): string[] {
  * 校验并规范化一个旋钮值。
  *
  * 三条共同纪律：**必须真的改了**（与现值相同 ⇒ 拒，省一轮评测）、**必须合法**
- * （写错的名字会让工具表少一项而报告看起来正常）、**不许悄悄放宽**（`tools` 只能减）。
+ * （写错的名字会让工具表少一项而报告看起来正常）、**不许凭空加**（`tools` /
+ * `businessTools` 只能加工程里**已经存在**的名字 —— 见 `knob-add.ts`）。
+ *
+ * `menu` 缺席时 `tools` / `businessTools` 退回**只许减**：没有清单就无从判断
+ * 「这个名字是不是真的存在」，而放行等于允许模型凭空发明能力。手里有 `AssetSet`
+ * 的调用方都应该传它（提案边界、验证边界各一处）。
  */
-export function validateKnob(key: string, raw: string, asset: Asset, source: string): string {
+export function validateKnob(
+  key: string,
+  raw: string,
+  asset: Asset,
+  source: string,
+  menu?: CapabilityMenu,
+): string {
   if (key === 'description') return validateDescription(raw, asset, source);
-  if (key === 'tools') return validateTools(raw, asset, source);
-  if (key === 'businessTools') return validateBusinessTools(raw, asset, source);
+  if (key === 'tools') return validateTools(raw, asset, source, menu);
+  if (key === 'businessTools') return validateBusinessTools(raw, asset, source, menu);
   if (key === 'model') return validateModel(raw, asset, source);
   throw new HarnessError('asset.invalid', `${source}: 不认识的旋钮 "${key}"`);
 }
@@ -59,7 +71,12 @@ function validateDescription(raw: string, asset: Asset, source: string): string 
   return v;
 }
 
-function validateTools(raw: string, asset: Asset, source: string): string {
+function validateTools(
+  raw: string,
+  asset: Asset,
+  source: string,
+  menu: CapabilityMenu | undefined,
+): string {
   if (asset.kind !== 'agent') {
     throw new HarnessError(
       'asset.invalid',
@@ -81,15 +98,11 @@ function validateTools(raw: string, asset: Asset, source: string): string {
   if (dup !== undefined) {
     throw new HarnessError('asset.invalid', `${source}: tools 里有重复项 "${dup}"`);
   }
-  const unknown = names.filter((n) => !asset.tools.includes(n));
-  if (unknown.length > 0) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: tools 里出现当前没挂的名字 ${unknown.join(', ')} —— 只许减不许加` +
-        `（现在是 ${asset.tools.join(' / ')}）。加能力要走代码通道，不该由 RSI 提`,
-    );
-  }
-  if (names.length === asset.tools.length) {
+  allowAdditions('tools', names, asset.tools, menu, source);
+  // 按**集合**判「没有改动」而不是按长度：`[a, b] → [a, c]` 长度相同但是一次真实的
+  // 替换（减一个、加一个）。按长度判会把它说成「与现在完全相同」，而那句话既不真、
+  // 也挡掉了唯一一种能同时纠正「挂错了」的改法
+  if (sameNameSet(names, asset.tools)) {
     throw new HarnessError(
       'asset.invalid',
       `${source}: tools 与现在完全相同 —— 没有改动就没有可验证的东西`,
@@ -101,10 +114,15 @@ function validateTools(raw: string, asset: Asset, source: string): string {
 /**
  * `businessTools` 的校验。
  *
- * 与 `tools` 同一条纪律（没声明就不许减、只许减、必须真的少了），但对象不同：
+ * 与 `tools` 同一条纪律（没声明就不许减、只准加已存在的、必须真的改了），但对象不同：
  * 它管的是**业务工具**这一层，agent 与 skill 都有。
  */
-function validateBusinessTools(raw: string, asset: Asset, source: string): string {
+function validateBusinessTools(
+  raw: string,
+  asset: Asset,
+  source: string,
+  menu: CapabilityMenu | undefined,
+): string {
   if (!asset.businessToolsDeclared) {
     throw new HarnessError(
       'asset.invalid',
@@ -117,21 +135,43 @@ function validateBusinessTools(raw: string, asset: Asset, source: string): strin
   if (dup !== undefined) {
     throw new HarnessError('asset.invalid', `${source}: businessTools 里有重复项 "${dup}"`);
   }
-  const unknown = names.filter((n) => !asset.businessTools.includes(n));
-  if (unknown.length > 0) {
-    throw new HarnessError(
-      'asset.invalid',
-      `${source}: businessTools 里出现当前没挂的名字 ${unknown.join(', ')} —— 只许减不许加` +
-        `（现在是 ${asset.businessTools.join(' / ') || '（空）'}）。加权限是人的决定，不该由 RSI 提`,
-    );
-  }
-  if (names.length === asset.businessTools.length) {
+  allowAdditions('businessTools', names, asset.businessTools, menu, source);
+  if (sameNameSet(names, asset.businessTools)) {
     throw new HarnessError(
       'asset.invalid',
       `${source}: businessTools 与现在完全相同 —— 没有改动就没有可验证的东西`,
     );
   }
   return `[${names.join(', ')}]`;
+}
+
+/**
+ * 「当前没挂的名字」这一关：有清单就必须**真的存在**，没清单就退回只许减。
+ *
+ * 这条判据只回答「这个名字是不是工程里真有的能力」。另外三条前置（显式声明菜单会变、
+ * 该资产本轮走过、装配签名真的变）看的是这一轮的事实，在 `knobBlocked` 里判 ——
+ * 两处混在一起时，「名字写错了」与「这个改动测不出来」会共用一句错误信息。
+ */
+function allowAdditions(
+  key: string,
+  names: readonly string[],
+  current: readonly string[],
+  menu: CapabilityMenu | undefined,
+  source: string,
+): void {
+  const unknown = names.filter((n) => !current.includes(n));
+  if (unknown.length === 0) return;
+  if (menu === undefined) {
+    throw new HarnessError(
+      'asset.invalid',
+      `${source}: ${key} 里出现当前没挂的名字 ${unknown.join(', ')} —— 只许减不许加` +
+        `（现在是 ${current.join(' / ') || '（空）'}）。加能力要有工程的能力清单`,
+    );
+  }
+  for (const name of unknown) {
+    const why = nameProblem(key, name, menu);
+    if (why !== undefined) throw new HarnessError('asset.invalid', `${source}: ${why}`);
+  }
 }
 
 function validateModel(raw: string, asset: Asset, source: string): string {

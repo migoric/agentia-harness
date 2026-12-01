@@ -13,6 +13,7 @@ import type { CaseRunner } from '../run/case-runner.js';
 import { unpricedHint } from '../run/endpoint.js';
 
 import { ablateVerdict, isAblatePatch } from './ablate.js';
+import { menuOf } from './knob-add.js';
 import { knobBlocked, knobUnconfirmed, MAX_KNOB_LEVEL } from './knobs.js';
 import { applyPatch } from './patch-apply.js';
 import { isShrinkPatch } from './shrink.js';
@@ -220,6 +221,8 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
     expectMenuChange: opts.proposal.expectMenuChange,
     retiredTools: opts.assets.skills.filter((s) => s.retired).map((s) => s.name),
     modelPriced: (m) => unpricedHint(opts.config, m) === undefined,
+    // 「加」的第四条前置要它：名字必须真的存在于这个工程的能力清单里
+    menu: menuOf(opts.assets),
   });
   if (blocked !== undefined) throw new HarnessError('rsi.gate_blocked', blocked);
   // 远程：候选必须先写进服务读的那个文件才可能被看见。`withStage` 保证撤台执行，
