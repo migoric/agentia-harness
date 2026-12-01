@@ -138,6 +138,7 @@ export function summarize(
     // 条件展开而不是写 `model: env.model`：`exactOptionalPropertyTypes` 下
     // 「键存在但值为 undefined」与「键缺席」是两件事，而老报告里这两者要能区分
     ...(env.caseFingerprint !== undefined ? { caseFingerprint: env.caseFingerprint } : {}),
+    ...(env.routeObservable !== undefined ? { routeObservable: env.routeObservable } : {}),
     ...(env.harnessVersion !== undefined ? { harnessVersion: env.harnessVersion } : {}),
     ...(env.finishedAt !== undefined ? { finishedAt: env.finishedAt } : {}),
     ...(env.model !== undefined ? { model: env.model } : {}),

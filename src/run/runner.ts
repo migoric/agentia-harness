@@ -178,11 +178,8 @@ export class Runner {
   /** 生效的模型名 —— `harness run` 用它判断「这个模型有没有定价」 */
   readonly model: string;
   /**
-   * 装配签名（含委派层，见 `menu-tree.ts`）。
-   *
-   * 与 trace 上的 `tools.menuHash` 互补：那个只覆盖 run 根，改子 agent 的菜单
-   * 它不变。RSI 的 L2 门槛必须看这一份，否则「给子 agent 减一个技能」这种改动
-   * 会被判成「工具表没变」。
+   * 装配签名（含委派层，见 `menu-tree.ts`）。与 trace 上的 `tools.menuHash` 互补：
+   * 那个只覆盖 run 根，改子 agent 的菜单它不变，而 L2 门槛必须看得见那一层。
    */
   readonly assembly: AssemblyMenu;
   /**
@@ -195,6 +192,8 @@ export class Runner {
    * Runner（装配是纯内存操作，代价可以忽略）。
    */
   readonly world: StubWorld | undefined;
+  /** 路由在本地是恒等的（`--agent` 定谁就每条都记谁）—— 见 `CaseRunner` */
+  readonly routeObservable = false;
   private readonly built: ReturnType<typeof buildApp>;
   private readonly skillNames: ReadonlySet<string>;
 

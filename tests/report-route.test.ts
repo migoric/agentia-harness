@@ -204,3 +204,66 @@ describe('路由分片：谁被抢了', () => {
     );
   });
 });
+
+/**
+ * 抖动不当判据（H-1）。
+ *
+ * 意图层是 LLM 派单，同一份资产两次可能派给不同的人。`--repeat 3` 下一条用例
+ * 2/3 派对了，旧实现把「派错那次」写进报告 ⇒ 100% → 0% ⇒ 整条提案被路由否决。
+ * 这条路径此前只对通过率做了样本聚合，路由没有。
+ */
+describe('路由有采样分歧时，下降不作判据', () => {
+  it('分歧路线上 100% → 50% ⇒ 不因路由否决，但理由里点明分歧', () => {
+    const baseline = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'billing' }),
+    ]);
+    const candidate = report([
+      // 3 次采样里 2 次派对 ⇒ 多数派 billing，但带 1 个分歧样本
+      caseResult({
+        name: 'a1',
+        expectRoute: 'billing',
+        routedTo: 'billing',
+        routeDisagreement: 1,
+      }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'billing' }),
+    ]);
+    const why = whyNotWorthAccepting(
+      outcome(baseline, candidate, { passRateDelta: 0, fixedCases: [] }),
+    );
+    assert.doesNotMatch(why ?? '', /路由准确率在这些目标上下降/, '不作否决');
+    assert.match(why ?? '', /没有任何用例变好/, '结论仍由「没有收益」给出');
+    assert.match(why ?? '', /不一致/, '但要说清这次读数为什么不可判');
+  });
+
+  it('没有分歧时，同样的下降照旧否决 —— 别把这条纪律读成「路由不看了」', () => {
+    const baseline = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'billing' }),
+    ]);
+    const candidate = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'support' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'support' }),
+    ]);
+    const why = whyNotWorthAccepting(
+      outcome(baseline, candidate, { passRateDelta: 0.2, fixedCases: ['x'] }),
+    );
+    assert.match(why ?? '', /路由准确率在这些目标上下降/);
+  });
+
+  it('有分歧的那条不算命中：3 次里 2 次派对仍计为未命中（宁可错拒）', () => {
+    const r = report([
+      caseResult({
+        name: 'a1',
+        expectRoute: 'billing',
+        routedTo: 'billing',
+        routeDisagreement: 1,
+      }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'billing' }),
+    ]);
+    assert.equal(r.routeAccuracy, 0.5);
+    assert.deepEqual(r.routeSlices, [
+      { route: 'billing', cases: 2, hit: 1, accuracy: 0.5, disagreement: 1 },
+    ]);
+  });
+});

@@ -318,6 +318,17 @@ export interface CaseResult {
    * 否则「没测」会被算成「测错」。
    */
   readonly routedTo?: string | undefined;
+  /**
+   * 重复采样里「派给谁」不一致的样本数（0 或缺席 = 每次都一致）。
+   *
+   * 路由**不是**确定性的：规则式路由是，而真实的意图层是 LLM 派单（agentia-service
+   * `src/intent/`）。同一份资产、同一条用例两次派给不同的 agent 是采样抖动，不是
+   * 「路由坏了」—— 把它当判决就等于拿噪声否决提案。
+   *
+   * 所以命中判定是**保守**的：有分歧的那条不算命中（宁可错拒），而下降判定会
+   * 把它单独挑出来、不参与否决（见 `route-slices.ts`）。
+   */
+  readonly routeDisagreement?: number | undefined;
 }
 
 // 报告侧类型定义在 `report-types.ts`：本文件已到 400 行上限，而两者的变化原因不同 ——

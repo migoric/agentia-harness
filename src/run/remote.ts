@@ -157,6 +157,8 @@ export function createRemoteRunner(opts: RemoteRunnerOptions): CaseRunner {
     },
     // 能力位：声明了才可能在预检里放行副作用断言（见 `CaseRunner.worldCapability`）
     worldCapability: opts.world === true ? 'reported' : 'none',
+    // 远程由服务的意图层派单，`routedTo` 是服务报回来的事实（不是本地那条恒等赋值）
+    routeObservable: true,
     /**
      * 服务报过就返回它，没报就 `undefined` —— 后者会让 `check` 把这条断言判失败
      * （「验不了」不是「验过、通过了」）。刻意不返回 `{}`：空对象会让断言报

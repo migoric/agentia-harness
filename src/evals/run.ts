@@ -222,6 +222,9 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
       harnessVersion: harnessVersion(),
       finishedAt: new Date().toISOString(),
       caseFingerprint: caseSetFingerprint(cases),
+      // 路由读数可不可观测由 runner 自己说（本地恒等 ⇒ false）。RSI 的 L1 门槛
+      // 读它来拒绝「本地改 description」—— 那种报告里的 routeAccuracy 是个常数
+      ...(runner.routeObservable === undefined ? {} : { routeObservable: runner.routeObservable }),
       // 判官的校准事实随报告落盘：没有它，读报告的人无法判断「那条 judge 失败」
       // 是不是一个可信的结论 —— 而这正是判官这个特性最容易被误读的地方
       ...(judgeReady?.calibration === undefined

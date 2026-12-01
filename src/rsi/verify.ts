@@ -6,7 +6,7 @@ import type { HarnessConfig } from '../config.js';
 import { HarnessError } from '../errors.js';
 import { type GateOptions, gate } from '../evals/gate.js';
 import { flakyCases } from '../evals/history.js';
-import { routeDropNote } from '../evals/route-slices.js';
+import { noisyRouteNote, routeDropNote } from '../evals/route-slices.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../evals/run.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CaseRunner } from '../run/case-runner.js';
@@ -121,11 +121,22 @@ export function whyNotWorthAccepting(
   //
   // 分片先判：一条路由掉了、另一条涨了，总额可能持平甚至更高 —— 那是**流量转移**，
   // 而它对被抢的那个 agent 是硬损失。只报全局就永远看不见这件事。
+  //
+  // **只认没有采样分歧的下降**（H-1）：路由本身也会抖（意图层是 LLM 派单），
+  // 把「这次采样派歪了」当判决，就是拿噪声否决一条正确修复。有分歧的下降单独
+  // 记一句，进 reason 但不参与否决 —— 与 `case_regression_flaky` 同一条纪律。
   const routeNote = routeDropNote(outcome.baseline.routeSlices, outcome.candidate.routeSlices);
   if (routeNote !== undefined) return routeNote;
+  const noisy = noisyRouteNote(outcome.baseline.routeSlices, outcome.candidate.routeSlices);
   const rb = outcome.baseline.routeAccuracy;
   const rc = outcome.candidate.routeAccuracy;
-  if (rb !== undefined && rc !== undefined && rc < rb) return '路由准确率下降';
+  // 全局读数同样受分歧影响：候选里有任何一条路由带分歧，就说明这一轮的读数不可判
+  const candidateNoisy = (outcome.candidate.routeSlices ?? []).some(
+    (s) => (s.disagreement ?? 0) > 0,
+  );
+  if (rb !== undefined && rc !== undefined && rc < rb && !candidateNoisy) {
+    return withNoise('路由准确率下降', noisy);
+  }
   // 结构改动声明的效果**必须真的发生**：说「工具表会变」却两份菜单签名一模一样，
   // 说明这一轮的通过率差跟那次删除无关 —— 采纳它会把噪声写进账本。
   const unconfirmed = knobUnconfirmed(
@@ -133,23 +144,28 @@ export function whyNotWorthAccepting(
     outcome.baseline,
     outcome.candidate,
   );
-  if (unconfirmed !== undefined) return unconfirmed;
+  if (unconfirmed !== undefined) return withNoise(unconfirmed, noisy);
   if (outcome.gate.fixedCases.length > 0 || outcome.gate.passRateDelta > 0) return undefined;
   if (isAblatePatch(outcome.proposal.patch)) {
     const v = ablateVerdict(outcome, opts.ablateMinGain);
-    return v.ok ? undefined : v.reason;
+    return v.ok ? undefined : withNoise(v.reason, noisy);
   }
   if (opts.mode?.kind === 'struggle') {
     return struggleImproved(outcome, opts.mode)
       ? undefined
-      : '挣扎读数没有下降（每条用例都不变差、且总分严格下降才算收益）';
+      : withNoise('挣扎读数没有下降（每条用例都不变差、且总分严格下降才算收益）', noisy);
   }
   // 平时「只变小、没变好」不值得落盘（会污染 git 历史）；简化轮例外 ——
   // 那一轮的目标就是变小，而变小本身是**可机械核对**的收益
   if (opts.shrink === true && isShrinkPatch(outcome.proposal.patch, opts.minReduction)) {
     return undefined;
   }
-  return '没有任何用例变好（仅"没变差"，不值得改动资产）';
+  return withNoise('没有任何用例变好（仅"没变差"，不值得改动资产）', noisy);
+}
+
+/** 把「有分歧的下降」挂到拒绝理由后面：不是拒绝原因，而是这次读数为何不可判 */
+function withNoise(reason: string, noisy: string | undefined): string {
+  return noisy === undefined ? reason : `${reason}；另注：${noisy}`;
 }
 
 export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome> {

@@ -62,6 +62,17 @@ export interface ReportEnv {
   readonly caseFingerprint?: string | undefined;
   /** 判官校准事实（只有 `judge_gate` 用例存在时才有） */
   readonly judgeCalibration?: JudgeCalibrationInfo | undefined;
+  /**
+   * 这一轮的路由读数**是否可观测**（H-2）。
+   *
+   * 本地 runner 的路由是恒等的（`--agent` 定谁就每条都派给谁），所以本地跑出来的
+   * `routeAccuracy` 是一个与 `description` 无关的常数 —— 它「能算出一个数」并不等于
+   * 「测到了东西」。远程服务（意图层派单）才是真的可观测。
+   *
+   * 缺席 = 老报告 / 不知道。这个字段只用来**拒绝**（`--knobs l1` 的前提），
+   * 不参与任何通过率判据。
+   */
+  readonly routeObservable?: boolean | undefined;
 }
 
 /**
@@ -97,6 +108,14 @@ export interface RouteSlice {
   readonly hit: number;
   /** `hit / cases` */
   readonly accuracy: number;
+  /**
+   * 这条路由里有采样分歧的用例数（缺席 = 一条都没有）。
+   *
+   * 它决定这条路由的下降**能不能**当判据：有分歧的下降只报不算（见 `route-slices.ts`）。
+   * 单独一个读数而不是把分歧折进 accuracy —— 折进去之后「派错了」与「派稳了但派错」
+   * 会变成同一个数字，而前者是模型抖动、后者才是描述改坏了。
+   */
+  readonly disagreement?: number | undefined;
 }
 
 export interface EvalReport {
@@ -220,6 +239,13 @@ export interface EvalReport {
    * 与 `tags` 分片同一条纪律：只做可见性，不单独否决（否决仍看全局那一条）。
    */
   readonly routeSlices?: readonly RouteSlice[] | undefined;
+  /**
+   * 这一轮的路由读数是不是**真的**测到了东西（见 `ReportEnv.routeObservable`）。
+   *
+   * 缺席 = 老报告。`false` 时 `routeAccuracy` 仍然存在，但它与描述无关 ——
+   * 拿它当判据就是在读一个常数。
+   */
+  readonly routeObservable?: boolean | undefined;
   /** 本轮被用到的资产（按用例数降序）—— 提案选目标的数据来源 */
   readonly skillHits: readonly AssetHit[];
   /**

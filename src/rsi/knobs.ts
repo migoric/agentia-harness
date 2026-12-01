@@ -219,10 +219,22 @@ function blockedOne(key: string, value: string, ctx: KnobGateContext): string | 
  */
 function descriptionEvidence(ctx: KnobGateContext): string | undefined {
   if (ctx.asset.kind === 'agent') {
+    // 本地 runner 的路由恒等：`--agent` 定谁，每条用例都记那个名字。于是
+    // `routeAccuracy` 是一个与 description 无关的常数 —— 有 route 用例也测不到东西。
+    // 「有 route 用例」这个前置条件本身是对的，但它只对**能派单的执行器**成立。
+    if (ctx.baseline.routeObservable === false) {
+      return (
+        `改 ${ctx.target} 的 description 只影响意图路由，而这一轮是本地 runner 跑的 —— ` +
+        '它的路由恒等（`--agent` 定谁就每条都记谁），routeAccuracy 是个与描述无关的常数，' +
+        '改与不改都读不出差别。要验它，把同一批用例跑到**会派单的服务**上：`--remote <url>` ' +
+        '（见 docs/eval-remote.md）'
+      );
+    }
     if ((ctx.baseline.routeCases ?? 0) > 0) return undefined;
     return (
       `改 ${ctx.target} 的 description 只影响意图路由，而这一轮没有一条用例声明 route —— ` +
-      '改动不可观测。给至少一条用例写 `route: <agent>` 再开 --knobs l1'
+      '改动的效果在报告里没有读数可查。给至少一条用例写 `route: <agent>`（并在会派单的' +
+      '执行器上跑，本地 runner 的路由是恒等的）'
     );
   }
   const hit = ctx.baseline.skillHits.find((h) => h.target === ctx.target);

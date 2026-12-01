@@ -49,6 +49,16 @@ export interface CaseRunner {
    * 去改提示词诚实得多。
    */
   readonly worldCapability?: 'reported' | 'none' | undefined;
+  /**
+   * 这个 runner 的「路由」是不是真实发生的（H-2）。
+   *
+   * 本地 runner 的路由**恒等**：`--agent` 定谁，每条用例都记那个名字。于是
+   * `routeAccuracy` 是一个与资产无关的常数 —— 报告里能算出来，但它什么都没测到。
+   * 远程服务（意图层派单）才是可观测的。
+   *
+   * 缺席 = 不知道（自定义 runner），按「不知道 ≠ 是 0」处理：不拿它否决。
+   */
+  readonly routeObservable?: boolean | undefined;
   runTurns?(
     turns: readonly string[],
     opts?: { readonly signal?: AbortSignal },

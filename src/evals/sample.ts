@@ -102,7 +102,7 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     skills: union(samples.map((s) => s.skills)),
     subagents: union(samples.map((s) => s.subagents)),
     ...(c.route === undefined ? {} : { expectRoute: c.route }),
-    ...(rep.routedTo === undefined ? {} : { routedTo: rep.routedTo }),
+    ...routeField(samples),
     ...consistentModels(samples),
     ...consistentScalar(samples, (s) => s.menuHash, 'menuHash'),
     ...consistentScalar(samples, (s) => s.assemblyHash, 'assemblyHash'),
@@ -232,6 +232,42 @@ function consistentScalar<K extends 'menuHash' | 'assemblyHash' | 'promptVersion
 function sameList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+/**
+ * 路由读数：N 次采样**全部一致**才写「确定值」，不一致时写多数派并记下分歧数。
+ *
+ * 此前这里取的是代表样本（`rep.routedTo`），而 `rep` 是**失败样本优先**的那份 ——
+ * 在 `--repeat 3` 下，一条用例 2/3 派对了，写进报告的却是「派错的那次」，于是
+ * 路由准确率看起来从 100% 掉到 0%，`routeDropNote` 直接否决整条提案。通过率那一侧
+ * 早就按样本聚合过，路由这一侧没有 —— 同一个「抖动当判决」的错误，只出现在这一处。
+ *
+ * 三条口径：
+ * - 全部一致 ⇒ 写该值，不带 `routeDisagreement`（0 与「字段缺席」在报告里同义，
+ *   少写一个键让老报告的读法不变）；
+ * - 不一致 ⇒ 写**多数派**（平票按字典序，保证同一批样本聚两次得到同一份报告），
+ *   并记 `routeDisagreement` = 少数派样本数；
+ * - 有样本没报路由 ⇒ 整体缺席。这时候「多数派」是把不完整读成完整，而路由缺席的
+ *   语义是「这条不在分母里」（见 `routeSlices`），不是「派给了默认 agent」。
+ */
+function routeField(
+  samples: readonly CaseResult[],
+): Pick<CaseResult, 'routedTo' | 'routeDisagreement'> | Record<string, never> {
+  const seen: string[] = [];
+  for (const s of samples) {
+    if (s.routedTo === undefined) return {};
+    seen.push(s.routedTo);
+  }
+  const first = seen[0];
+  if (first === undefined) return {};
+  if (seen.every((v) => v === first)) return { routedTo: first };
+
+  const counts = new Map<string, number>();
+  for (const v of seen) counts.set(v, (counts.get(v) ?? 0) + 1);
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const top = ranked[0];
+  if (top === undefined) return {};
+  return { routedTo: top[0], routeDisagreement: seen.length - top[1] };
 }
 
 /**

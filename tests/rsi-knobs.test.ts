@@ -441,6 +441,15 @@ describe('落盘：内存 patched 资产与文件是同一份推导', () => {
       ) + '正文\n',
       'utf8',
     );
+    // `tools: [a, b]` 要指向真的技能（H-8：未知名字在加载期就拒）
+    for (const n of ['a', 'b']) {
+      mkdirSync(join(root, 'skills'), { recursive: true });
+      writeFileSync(
+        join(root, 'skills', `${n}.md`),
+        `---\nname: ${n}\ndescription: 技能 ${n}\n---\n正文\n`,
+        'utf8',
+      );
+    }
     const assets = discoverAssets({ skills: join(root, 'skills'), agents: join(root, 'agents') });
     const patched = applyPatch(assets, {
       target: 'agent:main',
@@ -497,6 +506,15 @@ describe('验证入口：前置条件不满足时连评测都不跑', () => {
       ) + '正文\n',
       'utf8',
     );
+    // `tools: [a, b]` 要指向真的技能（H-8：未知名字在加载期就拒）
+    for (const n of ['a', 'b']) {
+      mkdirSync(join(root, 'skills'), { recursive: true });
+      writeFileSync(
+        join(root, 'skills', `${n}.md`),
+        `---\nname: ${n}\ndescription: 技能 ${n}\n---\n正文\n`,
+        'utf8',
+      );
+    }
     const assets = discoverAssets({ skills: join(root, 'skills'), agents: join(root, 'agents') });
     await assert.rejects(
       verifyProposal({
@@ -608,5 +626,53 @@ describe('applyPatch 与环境（工具桩）', () => {
     // 不一致就意味着「同一套资产有两个指纹」，而报告里的指纹是唯一凭据。
     const noop = applyPatch(assets, { target: 'agent:main', before: '正文', after: '正文' });
     assert.equal(noop.fingerprint, assets.fingerprint);
+  });
+});
+
+/**
+ * H-2：本地 runner 的路由恒等，改 description 在本地**不可观测**。
+ *
+ * 旧前置只看「有没有 route 用例」。照它做（写一条 route 用例、用本地 runner 跑）
+ * 之后门会放行、账本写「已验证」，而这次改动对真实路由的影响一个像素都没测到 ——
+ * 报告里的 routeAccuracy 是个常数。
+ */
+describe('L1 description：本地 runner 下不可观测', () => {
+  const ctx = (over: Partial<EvalReport>) => ({
+    target: 'agent:main',
+    asset: agent(),
+    baseline: report([row({ name: 'a' })], over),
+    repeat: 1,
+    expectMenuChange: undefined,
+  });
+
+  it('本地报告（routeObservable=false）即使有 route 用例也拒，理由点名本地', () => {
+    const reason = knobBlocked(
+      { description: '新的描述' },
+      ctx({ routeCases: 4, routeAccuracy: 1, routeObservable: false }),
+    );
+    assert.match(reason ?? '', /本地/);
+    assert.match(reason ?? '', /--remote/);
+  });
+
+  it('远程报告（routeObservable=true）+ 有 route 用例 ⇒ 放行', () => {
+    assert.equal(
+      knobBlocked(
+        { description: '新的描述' },
+        ctx({ routeCases: 4, routeAccuracy: 1, routeObservable: true }),
+      ),
+      undefined,
+    );
+  });
+
+  it('老报告没有这个字段 ⇒ 按「不知道」处理，仍看 route 用例（不误拒）', () => {
+    assert.equal(
+      knobBlocked({ description: '新的描述' }, ctx({ routeCases: 4, routeAccuracy: 1 })),
+      undefined,
+    );
+  });
+
+  it('没有 route 用例时，文案不再教人「写一条 route 再开 l1」这条死路', () => {
+    const reason = knobBlocked({ description: 'x' }, ctx({ routeCases: 0 }));
+    assert.match(reason ?? '', /恒等/);
   });
 });
