@@ -1,4 +1,5 @@
 import type { FailureKind, FailureMode, LessonEntry } from '../types.js';
+import { renderNumerals } from './numerals.js';
 import { suggestedRegions } from './region.js';
 import { renderSuccesses, type SuccessEntry } from './successes.js';
 
@@ -46,16 +47,18 @@ export const PROPOSER_SYSTEM = `你是一个 agent 提示词工程师。你的�
    写任何**不在那一节里**的字段（name / version / subagents / version 等）会让
    **整份提案被拒** —— 不会只采纳你写对的那部分。
 2. 不许假设有新的工具、新的技能、新的文件可读。你只能改措辞、结构、检查清单、输出格式要求，
-   以及上面那一节明确列出的字段。
+   正文里**已有的**数值常量，以及上面那一节明确列出的字段。
 3. 不许删掉原文里已有的关键要求。默认的改动方向是**增补或收紧**，而不是缩减。
-   唯一的例外是「简化轮」：那时正文里会明确写出来，按那一节的指令做。
+   两个例外：一是「简化轮」，那时正文里会明确写出来，按那一节的指令做；二是**修正一个
+   写错的数值** —— 把「300 元以内」改成「200 元以内」不是删要求，是把要求改对，而它
+   往往比再加一段流程更省 token、也更不容易碰坏别的用例。
 4. 正文必须自包含：它会被单独当作一次子运行的 system prompt 使用，看不到对话历史。
 5. 小改动优先用**最小编辑**：如果只会动正文里的一两处，输出一个 JSON 对象
    \`{"edits":[{"find":"…原文逐字…","replace":"…新写法…"}]}\`。\`find\` 必须逐字取自当前正文
    且**只出现一次**（找不到、出现两次都会被拒，不许猜）。改动跨段落、或要重排结构时，
    仍然交正文全文 —— 两种输出都会被折算成同一份 patch，区别只在「改了几处」是否可审计。
 
-判断依据：如果失败是「该调的工具没调」，就在正文里写清触发条件与调用顺序；如果是「结论不对」，就在正文里固定输出格式与必须覆盖的要点；如果是「太贵/太长」，就收紧步骤数与输出长度。唯独「反复压缩 / 上下文撑爆」这类失败：正文里写「少调几次、压缩输出」只是**软约束**，模型下一次仍可能把长原文塞回去 —— 真正的硬门是运行时预算，所以**优先改那一节提供的上下文预算字段**，正文改动只作为辅助。
+判断依据：如果失败是「该调的工具没调」，就在正文里写清触发条件与调用顺序；如果是「结论不对」，就在正文里固定输出格式与必须覆盖的要点；如果是「太贵/太长」，就收紧步骤数与输出长度。三件事都修不好时再看数值：失败证据与正文里都有具体数字，而判定结论反了（该拒的放了），那多半是某个阈值写错了 —— **改那个数字**比再加一段流程有效得多，也更省 token。唯独「反复压缩 / 上下文撑爆」这类失败：正文里写「少调几次、压缩输出」只是**软约束**，模型下一次仍可能把长原文塞回去 —— 真正的硬门是运行时预算，所以**优先改那一节提供的上下文预算字段**，正文改动只作为辅助。
 
 先想清楚「这条改动为什么能让这条用例从失败变通过」，再动笔。改不出有把握的方案时，输出单个词 NONE。`;
 
@@ -209,11 +212,15 @@ ${notes.length > 0 ? `${notes.join('\n')}\n` : ''}要改就在正文前加 \`---
 
 export function renderPrompt(facts: PromptFacts): string {
   const { mode, current, lessons, shrink } = facts;
+  const failures = mode.samples.flatMap((s) => s.failures);
+  // 数值对照要把**实际输出**也算进来：断言失败描述里通常只有状态与工具次数，真正
+  // 能指出「阈值写错」的是模型自己复述的那个数（`限额为 300 元，250 元未超限`）。
+  // `examples/rsi-ledger` 上只抽 failures 时，证据里剩下的只有采样刻度 2/3 —— 那一节
+  // 等于没写，提案器继续加流程。段级定位仍只用 failures：excerpt 是全篇输出，拿它
+  // 定位会把整段正文都算成「候选段落」。
+  const hints = mode.samples.flatMap((s) => [...s.failures, s.excerpt]);
   // 段级定位（A2）：只进提示词，不进判决。定位不到就整节不出现 —— 不猜
-  const regions = suggestedRegions(
-    current,
-    mode.samples.flatMap((s) => s.failures),
-  );
+  const regions = suggestedRegions(current, failures);
   const evidence = mode.samples
     .map(
       (s, i) =>
@@ -234,7 +241,7 @@ export function renderPrompt(facts: PromptFacts): string {
 
 ## 失败证据
 ${evidence}
-${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderSuccesses(facts.successes ?? [])}${renderShrink(shrink, current)}
+${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderNumerals(current, hints)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderSuccesses(facts.successes ?? [])}${renderShrink(shrink, current)}
 ## 当前正文（交全文，或用 edits 只改几处）
 """
 ${current}

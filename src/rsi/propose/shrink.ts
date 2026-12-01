@@ -192,7 +192,10 @@ export function shrinkStateOf(
     // 被成本拒的尝试同样跳过：预览跑了什么不该改变排期。
     if (record.dryRun) continue;
     // 简化轮已经踩过一次刹车：被拒计数从这里重新开始（见函数注释）
-    if (record.shrink === true) costRejects = 0;
+    // 注意 `shrink` 在记录里是**对象**（`{required, reason, sinceShrink…}`），不是布尔：
+    // 早期写成 `record.shrink === true` 时这条复位从未生效过 —— 两次成本被拒之后就永久
+    // 卡在简化轮，而「改一个写错的数字」这类提案字数几乎不变，永远过不了 5% 的缩减门槛。
+    if (record.shrink?.required === true) costRejects = 0;
     const acceptedIds = new Set(record.accepted.map((proposal) => proposal.id));
     for (const proposal of record.accepted) {
       if (isShrinkPatch(proposal.patch, p.minReduction)) {

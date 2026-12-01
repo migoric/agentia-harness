@@ -20,6 +20,7 @@ import {
   renderDraft,
   resolveFix,
 } from '../../src/rsi/case/draft.ts';
+import { assertionsOf } from '../../src/rsi/case/draft-file.ts';
 import { parseDraft, renderDraftPrompt } from '../../src/rsi/case/draft-prompt.ts';
 import { appendJournal, journalPath } from '../../src/rsi/record/journal.ts';
 import type { JournalEntry } from '../../src/rsi/types.ts';
@@ -281,8 +282,18 @@ describe('断言并集：一条都不能丢', () => {
     assert.deepEqual(merged.expect_tool_args, ['issue_refund:1701']);
   });
 
-  it('标量键写两条 ⇒ 拒（加载器会说「应为标量」，那时已经花了评测钱）', () => {
-    assert.throws(() => mergeAssertions({ matches: '^a' }, ['expect_matches: ^b']), /标量字段/);
+  it('两条 matches 合并成一条 OR 正则（模型常把「任一即可」写成两行）', () => {
+    const merged = mergeAssertions({ matches: '^a' }, ['expect_matches: ^b']);
+    assert.deepEqual(merged.expect_matches, ['(?:^a)|(?:^b)']);
+    // 合并结果要能直接当正则用：`^a` 与 `^b` 各自仍然成立
+    const re = new RegExp(merged.expect_matches?.[0] ?? '');
+    assert.equal(re.test('a1'), true);
+    assert.equal(re.test('b1'), true);
+    assert.equal(re.test('c1'), false);
+  });
+
+  it('expect_ok 写两条 ⇒ 仍拒（它不是「或」的关系）', () => {
+    assert.throws(() => mergeAssertions({ ok: true }, ['expect_ok: false']), /标量字段/);
   });
 
   it('没有冒号的断言是写错了', () => {
@@ -742,7 +753,9 @@ describe('参数化用例：模板身份与逐行判定', () => {
     assert.match(readFileSync(o?.path ?? '', 'utf8'), /^variants: .*refund\.csv$/m);
   });
 
-  it('把这一行的具体值写死 ⇒ 拒（那种断言换一行就永远红）', async () => {
+  it('把这一行的具体值写死 ⇒ 自动换成 {{列名}} 续跑，而不是整份拒', async () => {
+    // 拒绝并给出正确改法是上一版的行为，但它白花一次模型调用：替换是确定性的，
+    // `orders.1701.status` 与 `orders.{{id}}.status` 在这一行上完全等价
     const f = variantFixture();
     journal(f, [accepted()]);
     const r = await draftCases({
@@ -751,9 +764,14 @@ describe('参数化用例：模板身份与逐行判定', () => {
       cases: ['refund[1701]'],
       client: client('expect_effects: orders.1701.status=refunded\n---\n按这一单写的', 'FIXED'),
     });
+    assert.deepEqual(
+      r.outcomes[0]?.assertions,
+      ['expect_effects: orders.{{id}}.status=refunded'],
+      '断言要落成模板形态，否则换一行就永远红',
+    );
+    // 这个夹具没有工具桩，effects 断言无法判定 ⇒ 起草应当说清原因后收手，而不是抛异常中断整批
     assert.equal(r.outcomes[0]?.status, 'rejected');
-    assert.match(r.outcomes[0]?.note ?? '', /写死了这一行的具体值「1701」/);
-    assert.match(r.outcomes[0]?.note ?? '', /\{\{id\}\}/, '要给出改法，而不只是拒绝');
+    assert.match(r.outcomes[0]?.note ?? '', /工具桩/);
   });
 
   it('同一模板的两行一起起草 ⇒ 只花一次钱，第二行说清为什么跳过', async () => {
@@ -829,5 +847,12 @@ describe('参数化用例：模板身份与逐行判定', () => {
       .filter((c) => c.template !== undefined)
       .map((c) => c.name);
     assert.ok(names.includes('refund--strict[1702]'), '提升后的模板照常展开');
+  });
+});
+
+describe('断言渲染：必须能被加载器读回来', () => {
+  it('tool_counts 用冒号（等号格式会让草稿在解析期整份被拒）', () => {
+    const out = assertionsOf({ toolCounts: { approve_expense: 0, expense_policy: 1 } });
+    assert.deepEqual(out.expect_tool_counts, ['approve_expense:0', 'expense_policy:1']);
   });
 });

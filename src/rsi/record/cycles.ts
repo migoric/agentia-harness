@@ -35,6 +35,48 @@ import { atomicWrite } from './journal.js';
  */
 export const CYCLE_SCHEMA = 3;
 
+/**
+ * 简化轮记录 —— 这一轮只接受净简化提案时的排期状态。
+ *
+ * 形状必须与写入侧（`cycle/cycle-report.ts`）**一致**。2026-12-02 之前这里声明成
+ * `boolean`，解析时也按 boolean 过滤：写入的是一个对象，于是对象被**静默丢弃**，
+ * `shrinkStateOf` 读遍历史也看不到任何一次简化轮 —— 「走过一轮简化轮就复位」这条规则
+ * 从未生效，连续两次成本被拒之后就永久卡在简化轮，而「改一个写错的数字」这类提案
+ * 字数几乎不变，永远过不了 5% 的缩减门槛。
+ *
+ * 只校验 `required` 是布尔：其余字段用于审计与理由渲染，坏一条不该让整本账读不出来。
+ */
+export interface ShrinkRecord {
+  readonly required: boolean;
+  readonly reason?: string | undefined;
+  readonly sinceShrink: number;
+  readonly growth: number;
+  readonly basis: 'cost' | 'tokens' | 'mixed' | 'unknown';
+  readonly costRejects?: number | undefined;
+}
+
+function isShrinkRecord(v: unknown): v is ShrinkRecord {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    typeof (v as { required?: unknown }).required === 'boolean'
+  );
+}
+
+/**
+ * 读一条 `shrink` 字段 —— 对象与**早期布尔**两种形状都要认。
+ *
+ * 0.8.x 之前写的是 `shrink: shrink.required`（裸布尔），之后改成了完整状态对象。读侧
+ * 只认一种，另一半记录就会被静默丢弃：先认对象时老的轮次「不是简化轮」，先认布尔时
+ * 新的轮次全都不是 —— 而简化轮配额正是靠这份历史判「要不要刹车」。
+ */
+function shrinkRecordOf(v: unknown): ShrinkRecord | undefined {
+  if (typeof v === 'boolean') {
+    return { required: v, sinceShrink: 0, growth: 0, basis: 'unknown' };
+  }
+  return isShrinkRecord(v) ? v : undefined;
+}
+
 export interface CycleRecord {
   readonly path: string;
   /** 记录格式版本；0 = 版本化之前写下的（那时连 `at` 都没有） */
@@ -60,7 +102,7 @@ export interface CycleRecord {
    */
   readonly tokens?: number | undefined;
   readonly costUsd?: number | undefined;
-  readonly shrink?: boolean | undefined;
+  readonly shrink?: ShrinkRecord | undefined;
   readonly holdoutBatch?: string | undefined;
   /**
    * 这一轮采集到的失败模式（原样，含 `cases` 与 `targets`）。
@@ -123,7 +165,10 @@ function readCycle(path: string): CycleRecord {
     accepted,
     ...(typeof raw.tokens === 'number' ? { tokens: raw.tokens } : {}),
     ...(typeof raw.costUsd === 'number' ? { costUsd: raw.costUsd } : {}),
-    ...(typeof raw.shrink === 'boolean' ? { shrink: raw.shrink } : {}),
+    ...(() => {
+      const shrink = shrinkRecordOf(raw.shrink);
+      return shrink === undefined ? {} : { shrink };
+    })(),
     ...(typeof raw.holdoutBatch === 'string' ? { holdoutBatch: raw.holdoutBatch } : {}),
     // 只做「是个数组」这一层校验：模式对象的字段由 `FailureMode` 的类型保证，
     // 而手工改坏一条模式不该让整本账读不出来（坏记录策略只管结构，不管内容）

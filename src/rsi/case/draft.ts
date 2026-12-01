@@ -27,7 +27,7 @@ import {
   shapeProblem,
   withEffectFallback,
 } from './draft-shape.js';
-import { rowSpecificProblem, variantFacts } from './draft-variants.js';
+import { placeholderize, rowSpecificProblem, variantFacts } from './draft-variants.js';
 
 /**
  * 自动产生判据 —— 「从一条被修好的失败里，长出一条能区分修前修后的用例」。
@@ -247,7 +247,20 @@ async function draftOne(args: {
    * 用例自己声明过的，模型漏写它时不该把整份草稿判死 —— 少了这条，这份草稿测的
    * 就不是「世界变没变」，而那是这类失败的全部内容。
    */
-  const assertions = withEffectFallback(kind, drawn, before.failures);
+  let assertions: readonly string[] = withEffectFallback(kind, drawn, before.failures);
+  // ④' 参数化模板：把这一行的具体值换成 {{列}}，而不是拒掉整份草稿。
+  // `expenses.A-201.status=pending` 与 `expenses.{{id}}.status=pending` 在这一行上等价，
+  // 后者才对所有行成立 —— 机械可做的替换不该再花一次模型调用让人回来改
+  let placeholderNote = '';
+  if (facts !== undefined && tpl !== undefined) {
+    const fixed = placeholderize(assertions, facts, tpl.key);
+    if (fixed.replaced.length > 0) {
+      assertions = fixed.assertions;
+      placeholderNote = `；断言里的 ${fixed.replaced
+        .map((r) => `${r.from} → ${r.to}`)
+        .join('、')} 已按模板列名占位符化`;
+    }
+  }
   const reject = (
     note: string,
   ): { outcome: CaseDraftOutcome; costUsd?: number; costKnown: boolean } => ({
@@ -267,7 +280,7 @@ async function draftOne(args: {
   const shape = assertionKindsOf(assertions);
   const wrongShape = shapeProblem(kind, assertions);
   if (wrongShape !== undefined) return reject(wrongShape);
-  // ④' 参数化模板多一条：不许把这一行的具体值写死（那种断言换一行就永远红）
+  // ④' 参数化模板多一条：占位符化之后仍然写死的话才拒（那种断言换一行就永远红）
   const rowSpecific =
     facts === undefined || tpl === undefined
       ? undefined
@@ -282,13 +295,27 @@ async function draftOne(args: {
     tpl === undefined
       ? loadCaseFileExpanded(draftPath)
       : keyedRow(loadCaseFileExpanded(draftPath), tpl, target.name);
-  const red = await runCases(opts, preAssets, redCases, true);
+  // 评测期抛错（例如断言声明了 `expect_effects` 但工程没有工具桩）不能中断整批起草：
+  // 那是一次「这份草稿不可判定」，不是「这次起草跑了」。转成 rejected 并保留原因。
+  let red: RunReading;
+  try {
+    red = await runCases(opts, preAssets, redCases, true);
+  } catch (err) {
+    if (err instanceof HarnessError) return reject(`红跑没能开始：${err.message}`);
+    throw err;
+  }
   // 绿跑跑**并集**（= 落盘的形态，H-5）：只跑新断言会验一个不会落盘的形状 ——
   // 原断言若在新资产上仍不成立，提升后的用例立刻红，而账本会把这次写成「已验证」。
   // 差别只在绿跑这一侧：红跑的判别力仍由新断言自己承担（那是刻意的）
   atomicWrite(draftPath, renderDraft(target, assertions, { split: true }));
   const greenCases = loadCaseFileExpanded(draftPath);
-  const green = await runCases(opts, opts.assets, greenCases, true);
+  let green: RunReading;
+  try {
+    green = await runCases(opts, opts.assets, greenCases, true);
+  } catch (err) {
+    if (err instanceof HarnessError) return reject(`绿跑没能开始：${err.message}`);
+    throw err;
+  }
   const verdict = judgeDraft(red, green);
   const ok = verdict.ok;
   // 参数化时多一句「跑了几行」：一份断言对 N 行同时生效，绿跑的样本数就是这件事的证据
@@ -296,7 +323,7 @@ async function draftOne(args: {
     tpl === undefined
       ? ''
       : `（参数化模板 ${target.name}：红跑 ${redCases.length} 行，绿跑全部 ${greenCases.length} 行）`;
-  const note = `${verdict.note}${rowsNote}`;
+  const note = `${verdict.note}${rowsNote}${placeholderNote}`;
   const status = ok ? 'verified' : 'rejected';
   // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条，而不是并集
   if (!ok) atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));

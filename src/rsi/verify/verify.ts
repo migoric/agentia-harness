@@ -5,6 +5,7 @@ import { findAsset } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config.js';
 import { HarnessError } from '../../errors.js';
 import { type GateOptions, gate } from '../../evals/gate/gate.js';
+import { significance } from '../../evals/gate/significance.js';
 import { flakyCases } from '../../evals/report/history.js';
 import { noisyRouteNote, routeDropNote } from '../../evals/report/route-slices.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../../evals/run/run.js';
@@ -159,7 +160,32 @@ export function whyNotWorthAccepting(
     outcome.candidate,
   );
   if (unconfirmed !== undefined) return withNoise(unconfirmed, note);
-  if (outcome.gate.fixedCases.length > 0 || outcome.gate.passRateDelta > 0) return undefined;
+  if (outcome.gate.fixedCases.length > 0) return undefined;
+  if (outcome.gate.passRateDelta > 0) {
+    /*
+     * 「通过率涨了」不等于「修好了」：`--repeat 3` 下 15 个采样里多过一次就是 +6.7pt，
+     * 那完全可以只是抽样波动。2026-12-02 在 `examples/rsi-ledger` 上连采纳两条这样的
+     * 提案（都没有任何用例由挂变过），事后 `case draft` 的红绿双跑把它们揭穿了：
+     * 修复后的绿跑 0/6，原断言照样挂。
+     *
+     * 与下降侧对称：那边「不显著就不否决」，这边「不显著就不算收益」。判据是同一个
+     * 双比例 z 检验，只是方向相反。
+     */
+    const sig = significance(outcome.baseline, outcome.candidate);
+    const proven = sig !== undefined && !sig.underpowered && sig.z >= 1.645;
+    if (!proven) {
+      const detail =
+        sig === undefined
+          ? '两边采样数不一致或缺失'
+          : `${sig.baseRate} → ${sig.candRate}，z=${sig.z.toFixed(2)}（需 ≥ 1.645）`;
+      return withNoise(
+        `通过率涨了 ${(outcome.gate.passRateDelta * 100).toFixed(1)}pt，但没有任何用例由挂变过，` +
+          `而且这个涨幅撑不起结论（${detail}）—— 加大 --repeat 再判，别把一次抽样波动写进账本`,
+        note,
+      );
+    }
+    return undefined;
+  }
   if (isAblatePatch(outcome.proposal.patch)) {
     const v = ablateVerdict(outcome, opts.ablateMinGain);
     return v.ok ? undefined : withNoise(v.reason, note);

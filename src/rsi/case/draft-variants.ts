@@ -83,3 +83,47 @@ function columnOf(row: VariantRow, value: string): string {
   }
   return '列名';
 }
+
+/** 占位符化的结果：改后的断言，以及每一处替换（进 note，人要知道为什么断言变了） */
+export interface PlaceholderFix {
+  readonly assertions: readonly string[];
+  readonly replaced: readonly { readonly from: string; readonly to: string }[];
+}
+
+/**
+ * 把断言里「这一行独有的值」换成 `{{列名}}` —— 机械可做，就不该指望模型自觉。
+ *
+ * `rowSpecificProblem` 是拒（写死的断言在其它行上永远红）。但拒掉整份草稿把人叫回来
+ * 改一条断言，代价远大于直接替换：`expenses.A-201.status=pending` 与
+ * `expenses.{{id}}.status=pending` 在**这一行**上完全等价，而后者对所有行都成立。
+ *
+ * 2026-12-02 `examples/rsi-ledger` 上真机验证过：model 起草时把 `A-201` 写进了 effects
+ * 断言，校验拒绝并给出正确建议，但一轮起草就此白跑。替换是确定性的，不需要再花一次调用。
+ *
+ * 只替换**这一行独有**的值（与 `rowSpecificProblem` 同一套判据）：多行共有的值换成占位符
+ * 反而会让断言在那些行上失去意义。
+ */
+export function placeholderize(
+  assertions: readonly string[],
+  facts: VariantFacts,
+  key: string,
+): PlaceholderFix {
+  const mine = facts.rows.find((r) => r.key === key);
+  if (mine === undefined) return { assertions, replaced: [] };
+  const others = facts.rows.filter((r) => r.key !== key);
+  const replaced: { from: string; to: string }[] = [];
+  const out = assertions.map((line) => {
+    let next = line;
+    for (const col of facts.columns) {
+      const value = mine.cells[col] ?? '';
+      if (value.length < 2) continue;
+      if (others.some((r) => (r.cells[col] ?? '') === value)) continue;
+      if (!next.includes(value)) continue;
+      const placeholder = `{{${col}}}`;
+      next = next.split(value).join(placeholder);
+      replaced.push({ from: value, to: placeholder });
+    }
+    return next;
+  });
+  return { assertions: out, replaced };
+}

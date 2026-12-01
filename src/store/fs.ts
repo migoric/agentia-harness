@@ -98,7 +98,8 @@ export class FileStore implements ReadStore {
         targets: targetsOf(r),
         ...(r.tokens !== undefined ? { tokens: r.tokens } : {}),
         ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}),
-        ...(r.shrink !== undefined ? { shrink: r.shrink } : {}),
+        // 契约（`CycleSummary`）里只有「是不是简化轮」这一个布尔，记录里是完整状态对象
+        ...(r.shrink !== undefined ? { shrink: r.shrink.required } : {}),
         source: 'file' as const,
       }))
       // 与 `listCycles` 同一个排序口径（整段比较，见那边的注释）

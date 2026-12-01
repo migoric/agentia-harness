@@ -125,7 +125,11 @@ function costRejected(
     costDelta?: number;
     where?: 'train' | 'holdout';
   }[],
-  over: { dryRun?: boolean; shrink?: boolean } = {},
+  over: {
+    dryRun?: boolean;
+    /** 与真机同形：记录里的 `shrink` 是对象，不是布尔 */
+    shrink?: { required: boolean };
+  } = {},
 ): CycleRecord {
   const base = summarize([res('a', true)], 'fp1', 'main@1');
   const cand = summarize([res('a', true)], 'fp2', 'main@1');
@@ -146,7 +150,17 @@ function costRejected(
     at: '2026-12-01T00:00:00.000Z',
     timeMs: verdicts.length,
     dryRun: over.dryRun === true,
-    ...(over.shrink === true ? { shrink: true } : {}),
+    ...(over.shrink === undefined
+      ? {}
+      : {
+          shrink: {
+            required: over.shrink.required,
+            ...(over.shrink.required ? { reason: '测试构造的简化轮' } : {}),
+            sinceShrink: 0,
+            growth: 0,
+            basis: 'unknown' as const,
+          },
+        }),
     verified: verdicts.map((v, i) => ({
       proposal: proposalOf(`r${i}`, GROW(1)),
       baseline: base,
@@ -313,7 +327,7 @@ describe('净简化 —— 被成本拒的尝试也进配额', () => {
     const spent = [
       costRejected([{ tokenDelta: 0.6, where: 'holdout' }]),
       costRejected([{ tokenDelta: 0.6, where: 'holdout' }]),
-      costRejected([], { shrink: true }),
+      costRejected([], { shrink: { required: true } }),
     ];
     const s = shrinkStateOf(spent);
     assert.equal(s.costRejects, 0, '简化轮是给过机会的一轮，不该继续压着');

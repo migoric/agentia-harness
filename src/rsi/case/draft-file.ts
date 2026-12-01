@@ -69,8 +69,15 @@ export function mergeAssertions(
     if (value === '') throw new HarnessError('eval.invalid', `断言 "${line}" 的值为空`);
     const prev = out[key] ?? [];
     if (prev.includes(value)) continue;
-    // 标量键只允许一个值：`expect_matches` 写两个会让加载器报「应为标量」
-    if ((key === 'expect_matches' || key === 'expect_ok') && prev.length > 0) {
+    // `expect_matches` 是标量，但模型经常把「这些说法任一即可」写成两条 —— 合并成一条
+    // OR 正则，而不是整份草稿作废（2026-12-02 rsi-ledger 上就是这样丢掉一轮的）。
+    // 合并只会更宽松；判别力下降由红绿双跑兜底（红跑也过 ⇒ powerless 被拒）。
+    if (key === 'expect_matches' && prev.length > 0) {
+      out[key] = [`(?:${prev[0] ?? ''})|(?:${value})`];
+      continue;
+    }
+    // 其余标量键只允许一个值：`expect_ok` 写两个会让加载器报「应为标量」
+    if (key === 'expect_ok' && prev.length > 0) {
       throw new HarnessError(
         'eval.invalid',
         `起草结果里有两条 ${key} —— 它是标量字段，一条用例只能有一个`,
@@ -96,9 +103,11 @@ export function assertionsOf(expect: EvalExpect): Record<string, readonly string
   put('expect_not_contains', expect.notContains ?? []);
   put('expect_matches', expect.matches === undefined ? [] : [expect.matches]);
   put('expect_tools', expect.tools ?? []);
+  // 冒号而不是等号：加载器写的是「工具名:非负整数」，等号格式会在解析期整份拒掉。
+  // 0.8.1 修的是**提示词**里的这一处，渲染侧漏了 —— 带计数的草稿因此必然加载失败。
   put(
     'expect_tool_counts',
-    Object.entries(expect.toolCounts ?? {}).map(([k, v]) => `${k}=${v}`),
+    Object.entries(expect.toolCounts ?? {}).map(([k, v]) => `${k}:${v}`),
   );
   put(
     'expect_tool_args',

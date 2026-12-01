@@ -215,3 +215,42 @@ describe('findFailureMode：按模式 id 取最近一轮的失败用例', () => 
     assert.equal(findFailureMode(config, 'omission:abc'), undefined);
   });
 });
+
+describe('cycles 读取：简化轮记录（形状必须与写入侧一致）', () => {
+  /**
+   * 写入的是 `ShrinkState` 对象，读侧却声明成 boolean 并按 boolean 过滤 —— 对象被
+   * 静默丢弃，于是 `shrinkStateOf` 读遍历史也看不到任何一次简化轮，「走过一轮简化轮
+   * 就复位」这条规则从未生效，连续两次成本被拒之后永久卡在简化轮。
+   */
+  it('对象形状的 shrink 要读回来，不能按 boolean 丢掉', () => {
+    const config = project();
+    put(
+      config,
+      '2026-01-01T00-00-00-000Z.json',
+      base({
+        shrink: {
+          required: true,
+          reason: '连续 2 次改写因成本被拒',
+          sinceShrink: 1,
+          growth: 0.2,
+          basis: 'tokens',
+          costRejects: 2,
+        },
+      }),
+    );
+    const [record] = readCycles(config);
+    assert.equal(record?.shrink?.required, true);
+    assert.equal(record?.shrink?.costRejects, 2);
+    assert.equal(record?.shrink?.basis, 'tokens');
+  });
+
+  it('坏形状（不是对象 / 缺 required）⇒ 当缺席，不让整本账读不出来', () => {
+    const config = project();
+    put(config, 'a.json', base({ shrink: 'yes' }));
+    put(config, 'b.json', base({ shrink: { reason: '没有 required' } }));
+    const records = readCycles(config);
+    assert.equal(records.length, 2);
+    assert.equal(records[0]?.shrink, undefined);
+    assert.equal(records[1]?.shrink, undefined);
+  });
+});

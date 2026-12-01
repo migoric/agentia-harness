@@ -250,7 +250,8 @@ export async function recordCycle(
       record.dryRun,
       record.schemaVersion,
       record.holdoutBatch ?? null,
-      record.shrink ?? null,
+      // 库里的列是 boolean（「这一轮是不是简化轮」），记录里是完整状态对象
+      record.shrink?.required ?? null,
       record.verified.length,
       record.accepted.length,
       record.tokens ?? null,
