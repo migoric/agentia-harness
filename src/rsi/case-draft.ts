@@ -11,7 +11,7 @@ import type { EvalCase, EvalReport } from '../evals/types.js';
 import { effectiveModel } from '../run/app.js';
 import { costOf } from '../run/cost.js';
 import { ensureEndpointEnv } from '../run/endpoint.js';
-import { draftsDir, nextPhase, renderDraft, writeSidecar } from './case-draft-file.js';
+import { draftsDir, renderDraft, writeSidecar } from './case-draft-file.js';
 import { assetsBeforeFix, resolveFix } from './case-draft-fix.js';
 import {
   DRAFTER_SYSTEM,
@@ -221,7 +221,7 @@ async function draftOne(args: {
     // 正式形态：原断言 + 新断言（并集），转留出集、分配下一批
     atomicWrite(
       draftPath,
-      renderDraft(base, assertions, { split: true, phase: nextPhase(opts.config) }),
+      renderDraft(base, assertions, { split: true }),
     );
   }
   writeSidecar(draftPath, {

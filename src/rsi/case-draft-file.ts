@@ -104,13 +104,16 @@ function assertionsOf(expect: EvalExpect): Record<string, readonly string[]> {
 export function renderDraft(
   base: EvalCase,
   extra: readonly string[],
-  mode: { split: false } | { split: true; phase: number },
+  mode: { split: false } | { split: true; phase?: number },
 ): string {
   const name = `${base.name}--strict`;
   const assertions = mode.split ? mergeAssertions(base.expect, extra) : mergeAssertions({}, extra);
   const head: string[] = ['---', `name: ${name}`];
   if (mode.split) {
-    head.push('split: holdout', `phase: ${mode.phase}`);
+    // 批次号**不在这里定**：起草与提升之间可能隔很久，那时「下一批」早换了人用
+    // （另一份草稿先被提升、并在一轮里被用掉）。提升时再写（见 `promoteDraft` / H-4）
+    head.push('split: holdout');
+    if (mode.phase !== undefined) head.push(`phase: ${mode.phase}`);
     if (base.route !== undefined) head.push(`route: ${base.route}`);
     if (base.tags !== undefined && base.tags.length > 0) {
       head.push(`tags: [${base.tags.join(', ')}]`);
@@ -128,6 +131,29 @@ export function renderDraft(
   const turns =
     base.followUps === undefined ? [] : base.followUps.flatMap((t) => ['', '<!-- turn -->', '', t]);
   return `${[...head, base.task, ...turns].join('\n')}\n`;
+}
+
+/**
+ * 给一份已渲染的草稿补上批次号（H-4）。
+ *
+ * 只在**提升**那一刻算：起草时算出来的号，放到半天后可能已经被别的草稿用掉了，
+ * 于是新用例挂着一个「已经消耗过」的批号 —— 表现是它从此不参与验证，而批次数
+ * 还会提前见底。写成纯文本改写（而不是重新渲染）是为了不动断言与正文：
+ * 提升这一步只该改这一个字段。
+ */
+export function stampPhase(text: string, phase: number): string {
+  const lines = text.split('\n');
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  if (end === -1) return text;
+  const head = lines.slice(0, end);
+  const at = head.findIndex((l) => /^phase\s*:/.test(l));
+  if (at !== -1) {
+    lines[at] = `phase: ${phase}`;
+    return lines.join('\n');
+  }
+  const splitAt = head.findIndex((l) => /^split\s*:/.test(l));
+  lines.splice(splitAt === -1 ? end : splitAt + 1, 0, `phase: ${phase}`);
+  return lines.join('\n');
 }
 
 /** 下一批留出集的批次号 —— 已用到的最大 phase + 1（没有分期就从 1 开始） */
@@ -213,7 +239,10 @@ export function promoteDraft(config: HarnessConfig, name: string): PromoteResult
   if (existsSync(to)) {
     throw new HarnessError('eval.invalid', `evals/${name}.md 已存在 —— 提升会覆盖它，拒绝`);
   }
+  // 批次号在**这里**分配（H-4）：起草时写死的号，等到提升时可能已经被用掉了
+  const phase = nextPhase(config);
+  atomicWrite(from, stampPhase(readFileSync(from, 'utf8'), phase));
   renameSync(from, to);
   rmSync(side, { force: true });
-  return { from, to, phase: loadCaseFile(to).phase ?? 0 };
+  return { from, to, phase };
 }
