@@ -267,3 +267,38 @@ describe('路由有采样分歧时，下降不作判据', () => {
     ]);
   });
 });
+
+/**
+ * B-1：全局路由判据此前只挡候选侧噪声。
+ *
+ * 分片判据（`routeDrops` / `noisyRouteDrops`）两侧都看，但 `routeAccuracy` 那条只看
+ * 候选侧 —— 于是「基线抖过一次（保守口径已把那次算成未命中）、候选恰好干净」这种组合，
+ * 会把一个**本身不可判**的读数当成确定下降（或确定没下降）。前者的方向是「放过」，
+ * 与「宁可错拒」相反。
+ */
+describe('基线侧的采样分歧同样让读数不可判（B-1）', () => {
+  it('基线有分歧 + 候选干净 + 准确率下降 ⇒ 不因路由否决，理由点明不可判', () => {
+    const baseline = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'billing' }),
+      // 3 次采样里派歪过一次：保守口径下不算命中，所以基线那个数**已经被低估**
+      caseResult({ name: 'a3', expectRoute: 'billing', routedTo: 'support', routeDisagreement: 1 }),
+    ]);
+    const candidate = report([
+      caseResult({ name: 'a1', expectRoute: 'billing', routedTo: 'billing' }),
+      caseResult({ name: 'a2', expectRoute: 'billing', routedTo: 'support' }),
+      caseResult({ name: 'a3', expectRoute: 'billing', routedTo: 'support' }),
+    ]);
+    assert.ok(
+      (candidate.routeAccuracy ?? 1) < (baseline.routeAccuracy ?? 0),
+      '前提：候选全局准确率确实更低',
+    );
+    const why = whyNotWorthAccepting(
+      outcome(baseline, candidate, { passRateDelta: 0, fixedCases: [] }),
+    );
+    assert.doesNotMatch(why ?? '', /路由准确率下降/, '基线有分歧 ⇒ 这条读数不作判据');
+    assert.match(why ?? '', /不可判/);
+    assert.match(why ?? '', /基线有 1 条分歧/);
+    assert.match(why ?? '', /候选无分歧/);
+  });
+});

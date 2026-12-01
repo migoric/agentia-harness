@@ -3,13 +3,14 @@ import { after, describe, it } from 'node:test';
 import type { Flags } from '../src/cli/args.ts';
 import { balanceCommand } from '../src/cli/commands/balance.ts';
 import { historyCommand } from '../src/cli/commands/history.ts';
-import { rsiCommand } from '../src/cli/commands/rsi.ts';
+import { modeLine, rsiCommand } from '../src/cli/commands/rsi.ts';
 import { doctor } from '../src/cli/commands/rsi-doctor.ts';
 import { journal, ledger, status } from '../src/cli/commands/rsi-inspect.ts';
 import { watchCommand } from '../src/cli/commands/rsi-watch.ts';
 import type { CliContext } from '../src/cli/context.ts';
 import { loadConfig } from '../src/config.ts';
 import { HarnessError } from '../src/errors.ts';
+import type { FailureMode } from '../src/rsi/types.ts';
 import { cleanupFixtures, storeFixture, write } from './helpers/store-fixture.ts';
 
 /**
@@ -242,5 +243,47 @@ describe('balance · 没有余额接口时要说清怎么开', () => {
         return true;
       },
     );
+  });
+});
+
+/**
+ * B-2：「偏向改 X」这个标签与提案目标相反。
+ *
+ * 那一行取的是 `m.targets[0]`（失败用例**最常经过**的资产），而 `omission` 模式下
+ * 候选表把主 agent 抬到第一。于是屏幕说 `skill:escalation`、提案改 `agent:main` ——
+ * 读的人会去错文件里找问题。两个数都有用，但标签必须说清它是哪个。
+ */
+describe('rsi 轮次回执 · 「经过」不等于「提案目标」（B-2）', () => {
+  const mode = (kind: FailureMode['kind'], targets: FailureMode['targets']): FailureMode => ({
+    id: `${kind}:x`,
+    kind,
+    signature: '外部状态没改:status',
+    count: 2,
+    cases: ['b02'],
+    samples: [],
+    targets,
+  });
+
+  it('omission：两个数都在，且各自的标签不混', () => {
+    const line = modeLine(
+      mode('omission', [{ target: 'skill:escalation', cases: ['b02'] }]),
+      'main',
+    );
+    assert.match(line, /失败用例最常经过 skill:escalation/);
+    assert.match(line, /提案目标 agent:main/);
+    assert.doesNotMatch(line, /偏向改/, '「偏向改」是错的标签：它说的不是提案目标');
+  });
+
+  it('非 omission：只报经过，不替提案器许一个目标', () => {
+    const line = modeLine(
+      mode('wrong_answer', [{ target: 'skill:refund_policy', cases: ['b01'] }]),
+      'main',
+    );
+    assert.match(line, /失败用例最常经过 skill:refund_policy/);
+    assert.doesNotMatch(line, /提案目标/);
+  });
+
+  it('没有任何资产被走过时如实说，而不是印一个空目标', () => {
+    assert.match(modeLine(mode('unknown', []), 'main'), /（无资产命中）/);
   });
 });
