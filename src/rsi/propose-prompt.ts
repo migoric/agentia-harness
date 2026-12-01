@@ -1,3 +1,4 @@
+import { suggestedRegions } from './region.js';
 import type { FailureKind, FailureMode, LessonEntry } from './types.js';
 
 /**
@@ -48,6 +49,10 @@ export const PROPOSER_SYSTEM = `你是一个 agent 提示词工程师。你的�
 3. 不许删掉原文里已有的关键要求。默认的改动方向是**增补或收紧**，而不是缩减。
    唯一的例外是「简化轮」：那时正文里会明确写出来，按那一节的指令做。
 4. 正文必须自包含：它会被单独当作一次子运行的 system prompt 使用，看不到对话历史。
+5. 小改动优先用**最小编辑**：如果只会动正文里的一两处，输出一个 JSON 对象
+   \`{"edits":[{"find":"…原文逐字…","replace":"…新写法…"}]}\`。\`find\` 必须逐字取自当前正文
+   且**只出现一次**（找不到、出现两次都会被拒，不许猜）。改动跨段落、或要重排结构时，
+   仍然交正文全文 —— 两种输出都会被折算成同一份 patch，区别只在「改了几处」是否可审计。
 
 判断依据：如果失败是「该调的工具没调」，就在正文里写清触发条件与调用顺序；如果是「结论不对」，就在正文里固定输出格式与必须覆盖的要点；如果是「太贵/太长」，就收紧步骤数与输出长度。唯独「反复压缩 / 上下文撑爆」这类失败：正文里写「少调几次、压缩输出」只是**软约束**，模型下一次仍可能把长原文塞回去 —— 真正的硬门是运行时预算，所以**优先改那一节提供的上下文预算字段**，正文改动只作为辅助。
 
@@ -194,6 +199,11 @@ ${notes.length > 0 ? `${notes.join('\n')}\n` : ''}要改就在正文前加 \`---
 
 export function renderPrompt(facts: PromptFacts): string {
   const { mode, current, lessons, shrink } = facts;
+  // 段级定位（A2）：只进提示词，不进判决。定位不到就整节不出现 —— 不猜
+  const regions = suggestedRegions(
+    current,
+    mode.samples.flatMap((s) => s.failures),
+  );
   const evidence = mode.samples
     .map(
       (s, i) =>
@@ -214,8 +224,8 @@ export function renderPrompt(facts: PromptFacts): string {
 
 ## 失败证据
 ${evidence}
-${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderShrink(shrink, current)}
-## 当前正文（你的输出将完整替换它）
+${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderShrink(shrink, current)}
+## 当前正文（交全文，或用 edits 只改几处）
 """
 ${current}
 """
@@ -228,6 +238,28 @@ ${current}
 
 ## 你的任务
 ${shrink === undefined ? '改写上面这段正文，使这类失败不再发生。直接输出新正文。改不出有把握的方案就输出 NONE。' : '在满足简化轮要求的前提下改写上面这段正文（能顺手修掉这次失败更好，但**变小**是硬要求）。直接输出新正文；这段正文确实没有可删的冗余就输出 NONE。'}`;
+}
+
+/**
+ * 候选段落 —— **位置提示，不是判决**。
+ *
+ * 措辞必须写死这一句：模型会把提示词里的任何内容当成约束，而「第 12 行附近」被当成
+ * 约束时，它会为了动那一段而把一次无关的改写塞进去。定位是**规则**做的（关键词命中），
+ * 所以它只可能帮上忙、不可能是对的保证。
+ */
+function renderRegions(regions: readonly import('./region.js').Region[]): string {
+  if (regions.length === 0) return '';
+  const blocks = regions
+    .map((r) => `### 第 ${r.line} 行附近（命中：${r.hits.join('、')}）\n\`\`\`\n${r.text}\n\`\`\``)
+    .join('\n\n');
+  return `
+## 候选段落（规则定位，仅供参考）
+失败证据里的关键词落在下面这些行上。这是**位置提示**，不是判决：改哪里由你判断。
+如果这次要改的是措辞，先看这里；与失败无关的小节不要顺手改（回归门会逐条比较）。
+
+${blocks}
+
+`;
 }
 
 /**
