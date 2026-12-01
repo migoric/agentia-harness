@@ -5,6 +5,8 @@ import {
   listDrafts,
   promoteDraft,
 } from '../../rsi/case-draft.js';
+import { findFailureMode } from '../../rsi/cycles.js';
+import type { FailureKind } from '../../rsi/types.js';
 import { boolFlag, numFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
 import { json, say, warn } from '../output.js';
@@ -32,6 +34,7 @@ export async function rsiCaseCommand(
       'config.invalid',
       '用法：harness rsi case <draft|list|promote>\n' +
         '  draft --case <名字>[,<名字>]   从最近一次采纳起草断言（红绿双跑，不通过不留下）\n' +
+        '  draft --mode <模式id>          对某个失败模式下的**所有**失败用例一次起草\n' +
         '  list                            看草稿与它们的红绿结论\n' +
         '  promote <名字>                  把 verified 的草稿提升进 evals/（留出集+批次）',
     );
@@ -62,17 +65,15 @@ export async function rsiCaseCommand(
 
 async function draftCommand(ctx: CliContext): Promise<number> {
   const raw = strFlag(ctx.flags, 'case');
-  if (raw === undefined || raw.trim() === '') {
+  const modeId = strFlag(ctx.flags, 'mode');
+  if (raw !== undefined && modeId !== undefined) {
     throw new HarnessError(
       'config.invalid',
-      '--case 必填：给一条（或逗号分隔的几条）**这次修复所针对的**用例名。' +
-        'journal 里没有记录「改了哪条用例」，靠猜会对着无关用例起草',
+      '--case 与 --mode 不能一起用：一个是点名用例，一个是「那个失败模式下的全部用例」',
     );
   }
-  const cases = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s !== '');
+  const picked = modeId !== undefined ? casesOfMode(ctx, modeId) : casesOfFlag(raw);
+  const cases = picked.cases;
   const maxAssertions = numFlag(ctx.flags, 'max-assertions');
   // draft 会调模型（起草）并跑两次评测。`needsModel` 只按子命令判，这里显式开闸：
   // 漏了它，缺 key 时会在第一次模型调用处抛一个 401，而不是「你先配 key」
@@ -84,6 +85,8 @@ async function draftCommand(ctx: CliContext): Promise<number> {
     cases,
     ...(strFlag(ctx.flags, 'from') !== undefined ? { from: strFlag(ctx.flags, 'from') } : {}),
     ...(maxAssertions !== undefined ? { maxAssertions } : {}),
+    ...(modeId !== undefined ? { modeId } : {}),
+    ...(picked.kind !== undefined ? { kind: picked.kind } : {}),
     ...tuningOf(ctx, assets),
   });
   if (boolFlag(ctx.flags, 'json')) {
@@ -98,8 +101,67 @@ async function draftCommand(ctx: CliContext): Promise<number> {
     `\n${report.outcomes.length} 条：${verified} 条通过红绿双跑` +
       (verified > 0 ? '（看一遍再 `rsi case promote`）' : ''),
   );
-  // 起草失败不是「命令失败」：它是一次正常的判定结果（模型写不出有判别力的断言）
-  return 0;
+  // 退出码按「至少一条 verified」给：批量起草时，全部被拒说明这一次什么都没长出来，
+  // CI 与脚本要能不看输出就分开这两种结局。单条起草同样适用（一条 verified 就是 0）
+  return verified > 0 ? 0 : 1;
+}
+
+/**
+ * `--case a,b,c` → 用例名列表。
+ *
+ * journal 里没有记录「改了哪条用例」，所以必须点名，不许猜 —— 猜错会对着无关用例
+ * 起草，而红绿双跑会把它拒掉，白花两遍评测钱。
+ */
+function casesOfFlag(raw: string | undefined): {
+  readonly cases: readonly string[];
+  readonly kind?: FailureKind | undefined;
+} {
+  if (raw === undefined || raw.trim() === '') {
+    throw new HarnessError(
+      'config.invalid',
+      '要么 --case 给一条（或逗号分隔的几条）**这次修复所针对的**用例名，' +
+        '要么 --mode 给一个失败模式 id（对那个模式下的全部失败用例一次起草）。' +
+        'journal 里没有记录「改了哪条用例」，靠猜会对着无关用例起草',
+    );
+  }
+  return {
+    cases: raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== ''),
+  };
+}
+
+/**
+ * `--mode <id>` → 那个模式下**所有**失败用例（C1）。
+ *
+ * 一次一条是人工的一条一条发起：判据起草这一步仍然没自动化完，而它恰恰是「自动产生
+ * 判据」的定义。批量不是「更快」，是「这件事机器自己做完了」。
+ *
+ * 数据源是轮次记录里的 `modes`（`cycles.ts` 的唯一读入口），不新开账本：模式 id 的
+ * 签名归一化过，所以同一个坏法跨轮次是同一个 id。取**最近一轮** —— 上一轮已修好的
+ * 模式再起草时，红跑只会说「修复前就通过」。
+ */
+function casesOfMode(
+  ctx: CliContext,
+  modeId: string,
+): { readonly cases: readonly string[]; readonly kind: FailureKind } {
+  const hit = findFailureMode(ctx.config, modeId);
+  if (hit === undefined) {
+    throw new HarnessError(
+      'rsi.no_signal',
+      `没有失败模式 "${modeId}" —— 用最近一次轮次回执里的 id（形如 omission:1a2b3c），` +
+        '或者先跑一轮 `harness rsi`让失败模式被采集出来',
+    );
+  }
+  if (hit.mode.cases.length === 0) {
+    throw new HarnessError('rsi.no_signal', `模式 ${modeId} 没有失败用例，无从起草`);
+  }
+  say(
+    `模式 ${modeId}（${hit.mode.kind}，${hit.mode.cases.length} 条失败用例，` +
+      `来自轮次 ${hit.cycleId}）：${hit.mode.cases.join(', ')}`,
+  );
+  return { cases: hit.mode.cases, kind: hit.mode.kind };
 }
 
 function listCommand(ctx: CliContext): number {
@@ -114,7 +176,14 @@ function listCommand(ctx: CliContext): number {
   }
   for (const d of drafts) {
     const mark = d.status === 'verified' ? '✓' : '✗';
-    say(`${mark} ${d.case}  ${d.status}  —— ${d.note}`);
+    // 断言类型分布：这一批是不是只会写 contains，在这里一眼可见（C4）
+    const kinds =
+      d.assertionKinds === undefined
+        ? ''
+        : `（${Object.entries(d.assertionKinds)
+            .map(([k, n]) => `${k} ${n}`)
+            .join(' / ')}）`;
+    say(`${mark} ${d.case}  ${d.status}${kinds}  —— ${d.note}`);
     for (const a of d.assertions) say(`    ${a}`);
   }
   return 0;

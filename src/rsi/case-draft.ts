@@ -11,6 +11,7 @@ import type { EvalCase, EvalReport } from '../evals/types.js';
 import { effectiveModel } from '../run/app.js';
 import { costOf } from '../run/cost.js';
 import { ensureEndpointEnv } from '../run/endpoint.js';
+import { coveredBy } from './case-draft-cover.js';
 import { draftsDir, renderDraft, writeSidecar } from './case-draft-file.js';
 import { assetsBeforeFix, resolveFix } from './case-draft-fix.js';
 import {
@@ -19,9 +20,16 @@ import {
   parseDraft,
   renderDraftPrompt,
 } from './case-draft-prompt.js';
+import { draftsModel, excerptOf, isGreen, type RunReading } from './case-draft-reading.js';
+import {
+  assertionKindsOf,
+  inferKind,
+  redundancyProblem,
+  shapeProblem,
+} from './case-draft-shape.js';
 import { atomicWrite } from './journal.js';
 import { toolkitOf } from './toolkit.js';
-import type { JournalEntry } from './types.js';
+import type { FailureKind, FailureSample, JournalEntry } from './types.js';
 
 /**
  * 自动产生判据 —— 「从一条被修好的失败里，长出一条能区分修前修后的用例」。
@@ -50,12 +58,15 @@ export interface CaseDraftOptions extends SuiteTuning {
   readonly signal?: AbortSignal | undefined;
   /** 一次最多写几条断言（缺省 4；写多了红绿都更容易「碰巧」成立） */
   readonly maxAssertions?: number | undefined;
-}
-
-export interface RunReading {
-  readonly samples: number;
-  readonly passed: number;
-  readonly failures: readonly string[];
+  /**
+   * 这批用例来自哪个失败模式（`--mode <id>`）。缺席 = 人点名了用例。
+   *
+   * 它不改判定，只改两件事：起草提示词里给哪一类断言的模板（C4），以及回执里
+   * 说清「这是那个模式下的几条」而不是一串互不相干的用例名。
+   */
+  readonly modeId?: string | undefined;
+  /** 该模式的失败类目；缺席时由修复前的失败描述**规则式**推出来（见 `inferKind`） */
+  readonly kind?: FailureKind | undefined;
 }
 
 export interface CaseDraftOutcome {
@@ -91,11 +102,15 @@ export {
   type Sidecar,
 } from './case-draft-file.js';
 export { assetsBeforeFix, resolveFix } from './case-draft-fix.js';
+// 读数与判定在 `case-draft-reading.ts`；形态与提升在 `case-draft-file.ts`；
+// 起点推导在 `case-draft-fix.ts`。re-export 保持调用方的导入面不变。
+export type { RunReading } from './case-draft-reading.js';
 
 export async function draftCases(opts: CaseDraftOptions): Promise<DraftReport> {
   const entry = resolveFix(opts.config, opts.from);
   const preAssets = assetsBeforeFix(opts.assets, entry);
-  const known = new Map(loadEvalCases(opts.config.evalsDir).map((c) => [c.name, c]));
+  const all = loadEvalCases(opts.config.evalsDir);
+  const known = new Map(all.map((c) => [c.name, c]));
   const maxAssertions = opts.maxAssertions ?? 4;
   const outcomes: CaseDraftOutcome[] = [];
   let spentUsd = 0;
@@ -109,6 +124,18 @@ export async function draftCases(opts: CaseDraftOptions): Promise<DraftReport> {
         'eval.invalid',
         `没有叫 "${name}" 的用例（现有：${[...known.keys()].join(', ')}）`,
       );
+    }
+    // 去重（C3）在**花钱之前**：同一场景已经有另一条用例在测时，起草出来的东西
+    // 只会是重复项，而红绿双跑本身要跑两遍评测。拒它不花一分钱
+    const cover = coveredBy(base, all, opts.cases);
+    if (cover !== undefined) {
+      outcomes.push({
+        case: base.name,
+        status: 'rejected',
+        note: `已被 ${cover.case} 覆盖：${cover.reason}`,
+        assertions: [],
+      });
+      continue;
     }
     const r = await draftOne({ opts, base, entry, preAssets, maxAssertions });
     if (r.costUsd !== undefined) spentUsd += r.costUsd;
@@ -158,11 +185,14 @@ async function draftOne(args: {
       costKnown: true,
     };
   }
+  // 失败类目：`--mode` 给的最准（它来自归因），没给就地规则式推一次。
+  // 它只影响提示词给哪一类断言模板（C4），不参与红绿判定 —— 判定永远是事实
+  const kind = args.opts.kind ?? inferKind(base, before);
   // ② 起草。格式跑偏（把解释写进断言行、写了不在白名单里的键）算这一条被拒，
   //    不拖垮整批 —— 同一次运行里其它用例的起草仍然有价值
   let drafted: Awaited<ReturnType<typeof compose>>;
   try {
-    drafted = await compose(opts, base, entry, before);
+    drafted = await compose(opts, base, entry, before, kind);
   } catch (e) {
     return {
       outcome: {
@@ -202,7 +232,40 @@ async function draftOne(args: {
       costKnown,
     };
   }
-  // ③ 草稿只含**新断言**：红绿必须由新断言自己成立，不能靠原断言兜着
+  // ③ 去重第二段（C3）：这几条是不是已经一字不差地写在用例里了
+  const redundant = redundancyProblem(assertions, base);
+  if (redundant !== undefined) {
+    return {
+      outcome: {
+        case: base.name,
+        status: 'rejected',
+        note: redundant,
+        assertions,
+        rationale,
+        red: before,
+      },
+      ...(costUsd !== undefined ? { costUsd } : {}),
+      costKnown,
+    };
+  }
+  // ④ 判据形状（C4）：omission 的正确判据是状态断言，全 contains 等于没测它
+  const shape = assertionKindsOf(assertions);
+  const wrongShape = shapeProblem(kind, assertions);
+  if (wrongShape !== undefined) {
+    return {
+      outcome: {
+        case: base.name,
+        status: 'rejected',
+        note: wrongShape,
+        assertions,
+        rationale,
+        red: before,
+      },
+      ...(costUsd !== undefined ? { costUsd } : {}),
+      costKnown,
+    };
+  }
+  // ⑤ 草稿只含**新断言**：红绿必须由新断言自己成立，不能靠原断言兜着
   const draftName = `${base.name}--strict`;
   const draftPath = join(draftsDir(opts.config), `${draftName}.md`);
   mkdirSync(draftsDir(opts.config), { recursive: true });
@@ -228,6 +291,7 @@ async function draftOne(args: {
     case: draftName,
     status,
     note,
+    assertionKinds: shape,
     from: entry.proposalId,
     target: entry.target,
     assertions,
@@ -250,6 +314,7 @@ async function compose(
   base: EvalCase,
   entry: JournalEntry,
   red: RunReading,
+  kind: FailureKind,
 ): Promise<{
   assertions: readonly string[];
   rationale: string;
@@ -262,6 +327,7 @@ async function compose(
   }
   const facts: DraftFacts = {
     evalCase: base,
+    kind,
     redFailures: red.failures,
     redExcerpt: excerptOf(base.name, red),
     target: entry.target,
@@ -272,7 +338,7 @@ async function compose(
   const app = new AgentApp({
     name: 'harness-drafter',
     system: new SystemPrompt().add('role', DRAFTER_SYSTEM),
-    model: draftsModel(opts),
+    model: draftsModel(opts.config, opts.assets),
     ...(Object.keys(opts.config.pricing).length > 0
       ? { priceOverrides: { ...opts.config.pricing } }
       : {}),
@@ -298,14 +364,6 @@ async function compose(
     ...(c !== undefined ? { costUsd: c } : {}),
     costKnown: c !== undefined,
   };
-}
-
-/** 起草用的模型口径与提案器同源：配置 > 主 agent 自身 > 缺省（`effectiveModel` 那一份） */
-function draftsModel(opts: CaseDraftOptions): string {
-  const main = opts.assets.agents[0];
-  return main === undefined
-    ? (opts.config.model ?? resolveDefaultModel())
-    : effectiveModel(opts.config, main);
 }
 
 async function runCase(
@@ -335,13 +393,4 @@ async function runCase(
     passed: row.passedSamples ?? (row.passed ? 1 : 0),
     failures: row.failures,
   };
-}
-
-/** 全部采样都过才算绿。红绿判定要的是「必红 / 必绿」，不是「过半」 */
-function isGreen(r: RunReading): boolean {
-  return r.passed === r.samples && r.samples > 0;
-}
-
-function excerptOf(name: string, r: RunReading): string {
-  return r.failures.length === 0 ? '' : `（${name} 修复前失败：${r.failures[0]}）`;
 }
