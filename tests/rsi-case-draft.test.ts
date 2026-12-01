@@ -20,7 +20,7 @@ import {
   renderDraft,
   resolveFix,
 } from '../src/rsi/case-draft.ts';
-import { parseDraft } from '../src/rsi/case-draft-prompt.ts';
+import { parseDraft, renderDraftPrompt } from '../src/rsi/case-draft-prompt.ts';
 import { appendJournal, journalPath } from '../src/rsi/journal.ts';
 import type { JournalEntry } from '../src/rsi/types.ts';
 
@@ -480,5 +480,135 @@ describe('提升进留出集', () => {
     verifiedDraft(f);
     writeFileSync(join(f.config.evalsDir, 'bill01--strict.md'), 'x', 'utf8');
     assert.throws(() => promoteDraft(f.config, 'bill01--strict'), /已存在/);
+  });
+});
+
+/**
+ * 批量起草（C1）、去重（C3）、判据形状（C4）。
+ *
+ * 三件事共同回答一个判据：「自动产生判据」这一步是不是**机器自己做完**的。
+ * 一次一条、不管重复、只会写 `expect_contains`，三条都会让「判据」这件事停在
+ * 「有人盯着」的阶段 —— 而它恰恰是 RSI 最该自己长的那一半。
+ */
+describe('批量 / 去重 / 判据形状', () => {
+  /** 往夹具里加一条用例（任务文本必须互不相同，否则去重会先把它们拦下来） */
+  function addCase(
+    f: Fixture,
+    name: string,
+    task: string,
+    extra = 'expect_contains: 已退款',
+  ): void {
+    writeFileSync(
+      join(f.config.evalsDir, `${name}.md`),
+      ['---', `name: ${name}`, extra, '---', '', task, ''].join('\n'),
+      'utf8',
+    );
+  }
+
+  const draftText = 'expect_contains: 预计 3 天到账\n---\n修复前只回「处理中」，没有退款时限';
+
+  it('一次 --mode 起草：一条修复前就绿只影响它自己，另外两条仍 verified', async () => {
+    const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+    addCase(f, 'bill02', '客户要退款 1702');
+    addCase(f, 'bill03', '客户要退款 1703');
+    addCase(f, 'bill04', '客户要退款 1704', 'expect_ok: true'); // 修复前就通过
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['bill01', 'bill02', 'bill03', 'bill04'],
+      client: client(draftText, 'FIXED'),
+      kind: 'wrong_answer',
+    });
+    const status = r.outcomes.map((o) => [o.case, o.status]);
+    assert.deepEqual(status, [
+      ['bill01', 'verified'],
+      ['bill02', 'verified'],
+      ['bill03', 'verified'],
+      ['bill04', 'skipped'],
+    ]);
+    // 逐条独立：一条被跳过不影响别人留下草稿
+    assert.equal(listDrafts(f.config).length, 3);
+  });
+
+  it('同一场景已有另一条用例在测 ⇒ 拒，并点名是谁覆盖的（不花模型调用）', async () => {
+    const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+    // 与 bill01 的任务文本完全相同（只是空白不同，归一化后同一个指纹）
+    addCase(f, 'dup01', '  客户要退款   1701 ');
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['dup01'],
+      client: client(draftText, 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'rejected');
+    assert.match(r.outcomes[0]?.note ?? '', /已被 bill01 覆盖/);
+    assert.equal(listDrafts(f.config).length, 0, '被拒的重复项不留下草稿');
+  });
+
+  it('草稿里的断言全都已经在用例里 ⇒ 拒（没有新增判别力）', async () => {
+    const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['bill01'],
+      client: client('expect_contains: 已退款\n---\n原样抄了一遍', 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'rejected');
+    assert.match(r.outcomes[0]?.note ?? '', /已经有了/);
+  });
+
+  it('omission 只写文本包含 ⇒ 拒，并说清该写状态断言', async () => {
+    const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['bill01'],
+      client: client(draftText, 'FIXED'),
+      kind: 'omission',
+    });
+    assert.equal(r.outcomes[0]?.status, 'rejected');
+    assert.match(r.outcomes[0]?.note ?? '', /状态断言/);
+    assert.match(r.outcomes[0]?.note ?? '', /expect_effects/);
+  });
+
+  it('起草提示词按类目给模板；不知道类目就不给（宁可不说，也不瞎指）', () => {
+    const evalCase: EvalCase = {
+      name: 'b02',
+      task: '把这单退了',
+      expect: { contains: ['已退款'] },
+      path: '/x/b02.md',
+    };
+    const facts = {
+      evalCase,
+      redFailures: ['外部状态 "invoices.INV-1002.status" 是 unpaid，期望 paid'],
+      redExcerpt: '已为您办理',
+      target: 'agent:main',
+      fixBefore: 'a',
+      fixAfter: 'b',
+      toolkit: [],
+    };
+    assert.match(renderDraftPrompt({ ...facts, kind: 'omission' }), /expect_effects/);
+    assert.match(renderDraftPrompt({ ...facts, kind: 'omission' }), /这类失败的判据形状/);
+    assert.doesNotMatch(renderDraftPrompt(facts), /这类失败的判据形状/);
+  });
+
+  it('sidecar 记下断言类型分布（这一批是不是只会写 contains）', async () => {
+    const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+    journal(f, [accepted()]);
+    const r = await draftCases({
+      config: f.config,
+      assets: f.assets,
+      cases: ['bill01'],
+      client: client(draftText, 'FIXED'),
+    });
+    assert.equal(r.outcomes[0]?.status, 'verified');
+    const side = JSON.parse(
+      readFileSync(`${r.outcomes[0]?.path ?? ''}`.replace(/\.md$/, '.json'), 'utf8'),
+    );
+    assert.deepEqual(side.assertionKinds, { contains: 1 });
   });
 });

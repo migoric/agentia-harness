@@ -5,7 +5,7 @@ import { HarnessError } from '../errors.js';
 import { objectAt, readJsonObject, requiredText } from '../util/shape.js';
 import { atomicWrite } from './journal.js';
 import { cyclesDir } from './paths.js';
-import type { CycleReport, Proposal, VerifyOutcome } from './types.js';
+import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from './types.js';
 
 /**
  * `cycles/*.json` 的**唯一读入口**。
@@ -62,6 +62,14 @@ export interface CycleRecord {
   readonly costUsd?: number | undefined;
   readonly shrink?: boolean | undefined;
   readonly holdoutBatch?: string | undefined;
+  /**
+   * 这一轮采集到的失败模式（原样，含 `cases` 与 `targets`）。
+   *
+   * 加进读侧而不是让 `rsi case draft --mode` 自己再读一次 JSON：`cycles/` 只许有一个
+   * 读入口（AGENTS.md），而「某个模式今天还在不在」正是第二个读点最想干的事。
+   * 缺席 = 老记录 / 那一轮没有失败样本。
+   */
+  readonly modes?: readonly FailureMode[] | undefined;
 }
 
 /** 读全部轮次记录（按文件名排序 = 时间序）。目录不存在返回空数组。 */
@@ -117,6 +125,9 @@ function readCycle(path: string): CycleRecord {
     ...(typeof raw.costUsd === 'number' ? { costUsd: raw.costUsd } : {}),
     ...(typeof raw.shrink === 'boolean' ? { shrink: raw.shrink } : {}),
     ...(typeof raw.holdoutBatch === 'string' ? { holdoutBatch: raw.holdoutBatch } : {}),
+    // 只做「是个数组」这一层校验：模式对象的字段由 `FailureMode` 的类型保证，
+    // 而手工改坏一条模式不该让整本账读不出来（坏记录策略只管结构，不管内容）
+    ...(Array.isArray(raw.modes) ? { modes: raw.modes as readonly FailureMode[] } : {}),
   };
 }
 
@@ -180,4 +191,25 @@ function persistCycle(config: HarnessConfig, report: Omit<CycleReport, 'path'>):
   // `schema` 一起写：读取侧（cycles.ts）靠它做迁移，没有它只能按「版本化之前」猜
   atomicWrite(path, `${JSON.stringify({ ...report, schema: CYCLE_SCHEMA }, null, 2)}\n`);
   return path;
+}
+
+/**
+ * 按模式 id 找**最近一轮**里那个失败模式。
+ *
+ * 模式 id 是 `<kind>:<signature 指纹>` —— 签名归一化过，所以同一个坏法跨轮次是这个
+ * 同一个 id。取最近的一轮（`readCycles` 按时间序）而不是全量合并：判据要长在**此刻
+ * 还在失败**的那些用例上，而上一轮已经修好的模式再起草，红跑会直接说「修复前就通过」。
+ */
+export function findFailureMode(
+  config: WorkspacePaths,
+  modeId: string,
+): { readonly cycleId: string; readonly mode: FailureMode } | undefined {
+  const cycles = readCycles(config);
+  for (let i = cycles.length - 1; i >= 0; i--) {
+    const cycle = cycles[i];
+    if (cycle === undefined) continue;
+    const hit = cycle.modes?.find((m) => m.id === modeId);
+    if (hit !== undefined) return { cycleId: cycle.cycleId, mode: hit };
+  }
+  return undefined;
 }

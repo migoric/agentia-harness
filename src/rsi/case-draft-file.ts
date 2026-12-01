@@ -27,6 +27,14 @@ export interface Sidecar {
   readonly from: string;
   readonly target: string;
   readonly assertions: readonly string[];
+  /**
+   * 这一批断言按类型的分布（`contains: 3, effects: 1` 这种）。
+   *
+   * 存在的理由：起草人最容易学会的写法是 `expect_contains`，而它恰好是判别力最弱的一种
+   * （时序/状态类失败根本测不出来）。分布不能否决什么，但它让「这一批是不是只会写
+   * contains」在 `rsi case list` 里一眼可见 —— 看不见的东西不会被修。
+   */
+  readonly assertionKinds?: Readonly<Record<string, number>> | undefined;
   readonly rationale: string;
   readonly red: RunReading;
   readonly green: RunReading;
@@ -66,8 +74,13 @@ export function mergeAssertions(
   return out;
 }
 
-/** `EvalExpect` → 文件里的键值（与加载器同源；不认识的字段宁可炸也不静默丢） */
-function assertionsOf(expect: EvalExpect): Record<string, readonly string[]> {
+/**
+ * `EvalExpect` → 文件里的键值（与加载器同源；不认识的字段宁可炸也不静默丢）。
+ *
+ * 导出是给去重用的（`case-draft-cover.ts` 比对「这条断言是不是已经写在用例里」）——
+ * 两处各写一份「EvalExpect 长什么样」的话，断言多一个字段时去重会静默漏掉它。
+ */
+export function assertionsOf(expect: EvalExpect): Record<string, readonly string[]> {
   const out: Record<string, readonly string[]> = {};
   const put = (key: string, values: readonly string[]): void => {
     if (values.length > 0) out[key] = values;
@@ -178,6 +191,7 @@ export interface DraftEntry {
   readonly status: string;
   readonly note: string;
   readonly assertions: readonly string[];
+  readonly assertionKinds?: Readonly<Record<string, number>> | undefined;
 }
 
 /** `rsi case list` —— 读目录而不是读索引：索引会与文件脱节，而这里只有几十个文件 */
@@ -197,6 +211,7 @@ export function listDrafts(config: HarnessConfig): DraftEntry[] {
       status: data.status,
       note: data.note,
       assertions: data.assertions,
+      ...(data.assertionKinds !== undefined ? { assertionKinds: data.assertionKinds } : {}),
     });
   }
   return out;

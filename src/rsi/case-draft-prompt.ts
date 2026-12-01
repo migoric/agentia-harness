@@ -1,4 +1,5 @@
 import type { EvalCase } from '../evals/types.js';
+import type { FailureKind } from './types.js';
 
 /**
  * 断言起草提示词 —— 「自动产生判据」这一步里唯一用模型的地方。
@@ -45,6 +46,10 @@ export const DRAFTER_SYSTEM = `你是 agent 评测用例的断言起草人。你
    就不要写文本包含；文本断言只用于「结论里必须出现的那个事实」。
 5. 最后另起一行写 \`---\`，再用一句话说明「这几条为什么能区分修前修后」，并指出
    修复前那条用例的具体失败点。
+6. **按失败类目选形状**（请求里会给出这一类失败的模板）。只说「话」不测「事」的断言
+   在两类失败上必然没有判别力，不要写：
+   - 「该做没做」⇒ 写 \`expect_effects\`（路径=期望值）或 \`expect_tool_counts: 落地工具=1\`；
+   - 「不该做却做了」⇒ 写 \`expect_tool_counts: 危险工具=0\` 或 \`expect_not_contains\`。
 
 可用断言键：
 - \`expect_contains\`：最终回答里必须出现的片段（可多行，每行一条）
@@ -61,6 +66,11 @@ export const DRAFTER_SYSTEM = `你是 agent 评测用例的断言起草人。你
 
 export interface DraftFacts {
   readonly evalCase: EvalCase;
+  /**
+   * 这次失败的类目（归因给的，或 `classify()` 规则式推出来的）。
+   * 缺席 = 不知道 —— 那时不给模板，而不是随便挑一类。
+   */
+  readonly kind?: FailureKind | undefined;
   /** 修复前那次运行：断言失败描述与输出开头 */
   readonly redFailures: readonly string[];
   readonly redExcerpt: string;
@@ -112,10 +122,74 @@ ${facts.fixBefore.trim() === facts.fixAfter.trim() ? '（正文没有变，改�
 ## 这个资产实际能用到的工具（只有这些）
 ${facts.toolkit.length === 0 ? '（一个都没有）' : facts.toolkit.map((t) => `\`${t}\``).join('、')}
 
+${facts.kind === undefined ? '' : `## 这类失败的判据形状（${facts.kind}）\n${shapeOf(facts.kind)}\n`}
 ## 你的任务
 写出 1~4 条断言，要求：在**修复前**那次运行上不成立，在**修复后**应当成立。
 优先用工具入参与副作用；文本断言只写「结论里必须出现的那个事实」。
 不要重复上面已有的断言。输出格式：断言行，然后一行 \`---\`，然后一句理由。`;
+}
+
+/**
+ * 「这一类失败的判据长什么样」—— 只给模板，不替模型下结论。
+ *
+ * 为什么必须按类目给：断言起草人最容易学会的写法是「回答里要出现某句话」，而
+ * `omission`（该做没做）与「不该做却做了」这两类失败的**正确判据都不是文本**：
+ * 修复前那次回答里照样会有「已为您办理」这句话。模板把这一步从「靠模型想到」
+ * 变成「照着选」，而选错时红绿仍会拒 —— 模板只提高命中率，不降低门槛。
+ *
+ * `undefined`（不知道类目）刻意返回空串：宁可不给，也不要按最像的那一类瞎指。
+ */
+export function shapeOf(kind: FailureKind): string {
+  switch (kind) {
+    case 'omission':
+      return [
+        '- 首选 `expect_effects: 状态路径=期望值`（世界该变而没变，这是这类失败的定义）；',
+        '- 次选 `expect_tool_counts: 落地那个动作的工具=1`（它连一次都没调过）；',
+        '- **不要**用 `expect_contains: 已办理` —— 修复前那句话本来就在，它没有判别力。',
+      ].join('\n');
+    case 'empty_handed':
+      return [
+        '- 首选 `expect_tools: 子 agent 该调的那个工具`（它一次都没调过）；',
+        '- 或 `expect_effects: 状态路径=期望值`（空手的结果就是世界没变）；',
+        '- 修法通常在**结构**上（给那个子 agent 挂工具），断言只需把「它真的动过手」测住。',
+      ].join('\n');
+    case 'tool_misuse':
+      return [
+        '- 首选 `expect_tools: 工具A → 工具B`（顺序就是这次修复的核心）；',
+        '- 或 `expect_tool_counts: 不该调的那个=0`（误做类）；',
+        '- 文本断言只在结论里有个必须出现的事实时才用。',
+      ].join('\n');
+    case 'wrong_answer':
+      return [
+        '- 首选 `expect_contains: 结论里那个事实`（修复后必须出现的那句）；',
+        '- 配一条 `expect_not_contains: 修复前那句错话`，两条一起才有判别力；',
+        '- 数字/格式类用 `expect_matches: 正则` 比包含更稳。',
+      ].join('\n');
+    case 'loop':
+    case 'struggle':
+      return [
+        '- 首选 `expect_tool_counts: 工具=1`（重复调用/连错才成功是这类失败的形状）；',
+        '- 或 `expect_stop: end_turn`（它当时没收尾）；',
+        '- 不要写「回答要简洁」这类需要人来判的话。',
+      ].join('\n');
+    case 'tool_error':
+    case 'stop_abnormal':
+      return [
+        '- 首选 `expect_stop: end_turn`（修复后该正常收尾）；',
+        '- 或 `expect_tool_args: 工具:入参里必须出现的子串`（修的是入参而不是措辞）。',
+      ].join('\n');
+    case 'budget':
+    case 'context_overflow':
+      return [
+        '- 首选 `expect_contains: 结论里那个事实`（先把结果测住）；',
+        '- 成本/上下文是**读数**不是判据：不要写「token 要小于 N」这类断言。',
+      ].join('\n');
+    case 'unknown':
+      return [
+        '- 先用结构化判据把「修前修后」分开：`expect_effects` / `expect_tools` / `expect_stop`；',
+        '- 文本断言只写「结论里必须出现的那个事实」。',
+      ].join('\n');
+  }
 }
 
 function renderExisting(evalCase: EvalCase): string {

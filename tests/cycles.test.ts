@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { type HarnessConfig, loadConfig } from '../src/config.ts';
 import { HarnessError } from '../src/errors.ts';
-import { CYCLE_SCHEMA, readCycles } from '../src/rsi/cycles.ts';
+import { CYCLE_SCHEMA, findFailureMode, readCycles } from '../src/rsi/cycles.ts';
 import { readLedger } from '../src/rsi/ledger.ts';
 import { writeCycle } from '../src/rsi/loop.ts';
 import { cyclesDir } from '../src/rsi/paths.ts';
@@ -171,5 +171,47 @@ describe('cycles 读取：版本与时间', () => {
     const raw = JSON.parse(readFileSync(report.path, 'utf8')) as { schema?: number };
     assert.equal(raw.schema, CYCLE_SCHEMA);
     assert.equal(readCycles(config)[0]?.dryRun, true);
+  });
+});
+
+/**
+ * `--mode` 的数据来源：模式 id → 那个模式下的失败用例。
+ *
+ * 读侧新增 `modes` 是为了让 `rsi case draft --mode` 不必再开第二个读点（AGENTS.md：
+ * 同一份磁盘数据只能有一个读入口）。两条断言压住语义：取**最近一轮**（已修好的旧模式
+ * 不该盖住当前那一条），以及「老记录没有 modes」= 不知道，不报错。
+ */
+describe('findFailureMode：按模式 id 取最近一轮的失败用例', () => {
+  const mode = (id: string, cases: string[]) => ({
+    id,
+    kind: 'omission',
+    signature: '外部状态没改:status',
+    count: cases.length,
+    cases,
+    samples: [],
+    targets: [],
+  });
+
+  it('同一个 id 出现在两轮里 ⇒ 取最近那一轮（按文件名时间序）', () => {
+    const config = project();
+    put(
+      config,
+      '2026-01-01T00-00-00-000Z.json',
+      base({ cycleId: '2026-01-01T00-00-00-000Z', modes: [mode('omission:abc', ['old'])] }),
+    );
+    put(
+      config,
+      '2026-01-02T00-00-00-000Z.json',
+      base({ cycleId: '2026-01-02T00-00-00-000Z', modes: [mode('omission:abc', ['b02', 'b03'])] }),
+    );
+    const hit = findFailureMode(config, 'omission:abc');
+    assert.deepEqual(hit?.mode.cases, ['b02', 'b03']);
+    assert.equal(hit?.cycleId, '2026-01-02T00-00-00-000Z');
+  });
+
+  it('没有这个模式 / 老记录没有 modes ⇒ undefined（不猜）', () => {
+    const config = project();
+    put(config, 'a.json', base());
+    assert.equal(findFailureMode(config, 'omission:abc'), undefined);
   });
 });
