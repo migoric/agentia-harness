@@ -81,6 +81,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     sinceShrink: shrink.sinceShrink,
     growth: shrink.growth,
     basis: shrink.basis,
+    costRejects: shrink.costRejects,
   };
 
   // 先读教训、再跑基线。顺序有代价含义：账本坏了（半截 cycle JSON）要在花掉一遍

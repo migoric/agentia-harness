@@ -136,6 +136,13 @@ export interface CycleReport {
         readonly sinceShrink: number;
         readonly growth: number;
         readonly basis: 'cost' | 'tokens' | 'mixed' | 'unknown';
+        /**
+         * 自上次净简化以来，因成本被门拒的改写次数（2026-12-02 才有）。
+         *
+         * 落盘的理由是审计：「这一轮为什么变成简化轮」必须能从记录里看出来。缺席 =
+         * 旧记录，不能读成 0 —— 0 的意思恰恰是「算过，一次都没被成本拒」。
+         */
+        readonly costRejects?: number | undefined;
       }
     | undefined;
   /** 本轮记录的落盘路径（dryRun 也写：人审需要证据） */

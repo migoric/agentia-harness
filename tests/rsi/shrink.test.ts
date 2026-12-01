@@ -114,6 +114,52 @@ const GROW = (n: number): AssetPatch => ({
   after: `你是执行者。${'补充说明。'.repeat(n)}`,
 });
 
+/**
+ * 造一条「验过、但被成本门拒」的记录：资产一个字没动，所以 `accepted` 为空。
+ *
+ * `where: 'holdout'` 造的正是真机上那种死法 —— train 通过、留出集 token 爆。
+ */
+function costRejected(
+  verdicts: readonly {
+    tokenDelta: number;
+    costDelta?: number;
+    where?: 'train' | 'holdout';
+  }[],
+  over: { dryRun?: boolean; shrink?: boolean } = {},
+): CycleRecord {
+  const base = summarize([res('a', true)], 'fp1', 'main@1');
+  const cand = summarize([res('a', true)], 'fp2', 'main@1');
+  const plain = gate(base, cand);
+  const verdict = (v: (typeof verdicts)[number]) => ({
+    ...plain,
+    code: (v.costDelta === undefined ? 'token_regression' : 'cost_regression') as
+      | 'token_regression'
+      | 'cost_regression',
+    tokenDelta: v.tokenDelta,
+    // 与真机同形：未定价时成本读数**不存在**，不是 0（0 的意思是"量过，没涨"）
+    costDelta: v.costDelta,
+  });
+  return {
+    path: '/x/rejected.json',
+    schemaVersion: 4,
+    cycleId: 'c-rejected',
+    at: '2026-12-01T00:00:00.000Z',
+    timeMs: verdicts.length,
+    dryRun: over.dryRun === true,
+    ...(over.shrink === true ? { shrink: true } : {}),
+    verified: verdicts.map((v, i) => ({
+      proposal: proposalOf(`r${i}`, GROW(1)),
+      baseline: base,
+      candidate: cand,
+      gate: v.where === 'holdout' ? plain : verdict(v),
+      ...(v.where === 'holdout'
+        ? { holdout: { baseline: base, candidate: cand, gate: verdict(v) } }
+        : {}),
+    })),
+    accepted: [],
+  };
+}
+
 const SHRINK: AssetPatch = {
   target: 'agent:main',
   before: `你是执行者。${'补充说明。'.repeat(6)}`,
@@ -212,6 +258,115 @@ describe('净简化 —— 触发条件', () => {
   });
 });
 
+/**
+ * 被成本拒的尝试也进配额。
+ *
+ * 这三轮真机（2026-12-01）的共同形状：一条都没采纳，于是 `sinceShrink` / `growth`
+ * 全程为 0，刹车一次没踩；而每一轮都在往同一个资产上加流程，留出集 token 涨 58.8%、
+ * 62.3% 后被拒。旧配额对这类「一直提、一直被拒、资产没动」的历史完全免疫。
+ */
+describe('净简化 —— 被成本拒的尝试也进配额', () => {
+  it('连续 2 次被成本门拒（含留出集）⇒ 触发，理由带幅度', () => {
+    const s = shrinkStateOf([
+      costRejected([{ tokenDelta: 0.588, where: 'holdout' }]),
+      costRejected([{ tokenDelta: 0.623, where: 'holdout' }]),
+    ]);
+    assert.equal(s.costRejects, 2);
+    assert.equal(s.required, true);
+    assert.match(s.reason ?? '', /因成本被拒/);
+    assert.match(s.reason ?? '', /\+62\.3% token/);
+    // 资产没动，另外两个计数必须还是 0 —— 否则理由会把「没落盘的尝试」说成「变胖的改动」
+    assert.equal(s.sinceShrink, 0);
+    assert.equal(s.growth, 0);
+  });
+
+  it('没到阈值就不触发（一次拒 = 运气，两次才是方向）', () => {
+    const s = shrinkStateOf([costRejected([{ tokenDelta: 0.9, where: 'holdout' }])]);
+    assert.equal(s.costRejects, 1);
+    assert.equal(s.required, false);
+  });
+
+  it('有成本读数时按成本算，理由里不写 token', () => {
+    const s = shrinkStateOf([
+      costRejected([{ tokenDelta: 0.1, costDelta: 0.35 }], {}),
+      costRejected([{ tokenDelta: 0.1, costDelta: 0.4 }]),
+    ]);
+    assert.equal(s.required, true);
+    assert.match(s.reason ?? '', /\+40\.0%/);
+    assert.doesNotMatch(s.reason ?? '', /token/);
+  });
+
+  it('中间落盘了一条改动 ⇒ 归零，不再认定「一直没进展」', () => {
+    const s = shrinkStateOf(
+      [
+        costRejected([{ tokenDelta: 0.6, where: 'holdout' }]),
+        record([{ patch: GROW(1) }]),
+        costRejected([{ tokenDelta: 0.6, where: 'holdout' }]),
+      ],
+      { every: 99 },
+    );
+    assert.equal(s.costRejects, 1);
+    assert.equal(s.required, false);
+  });
+
+  it('简化轮踩过刹车之后复位 —— 否则成了永久刹车', () => {
+    const spent = [
+      costRejected([{ tokenDelta: 0.6, where: 'holdout' }]),
+      costRejected([{ tokenDelta: 0.6, where: 'holdout' }]),
+      costRejected([], { shrink: true }),
+    ];
+    const s = shrinkStateOf(spent);
+    assert.equal(s.costRejects, 0, '简化轮是给过机会的一轮，不该继续压着');
+    assert.equal(s.required, false);
+  });
+
+  it('dry-run 里被拒的尝试不改排期（预览不该推动刹车）', () => {
+    const s = shrinkStateOf([
+      costRejected(
+        [
+          { tokenDelta: 0.6, where: 'holdout' },
+          { tokenDelta: 0.7, where: 'holdout' },
+        ],
+        {
+          dryRun: true,
+        },
+      ),
+    ]);
+    assert.equal(s.costRejects, 0);
+    assert.equal(s.required, false);
+  });
+
+  it('train 门自己判成本回归也算（不只看留出集）', () => {
+    const s = shrinkStateOf([
+      costRejected([{ tokenDelta: 0.3 }]),
+      costRejected([{ tokenDelta: 0.35 }]),
+    ]);
+    assert.equal(s.costRejects, 2);
+    assert.equal(s.required, true);
+  });
+
+  it('code 说 token、costDelta 却写了 0 时，按 token 报（0 是读数，不是缺席）', () => {
+    // 这个形状是我写这条测试时**先写出来的 bug**：`costDelta ?? tokenDelta` 会把
+    // 「量过、没涨」当成「没有读数」，理由里就印出 +0.0%，读的人完全看不出问题在哪。
+    // 真机记录里暂时没有（23 条门结论 0 条），但手工提案与老格式是入口。
+    const one = costRejected([{ tokenDelta: 0.62, where: 'holdout' }]);
+    const v = one.verified[0];
+    assert.ok(v?.holdout !== undefined, '夹具本身要有留出集结论');
+    const malformed = {
+      ...one,
+      verified: [
+        {
+          ...v,
+          holdout: { ...v.holdout, gate: { ...v.holdout.gate, costDelta: 0, tokenDelta: 0.62 } },
+        },
+      ],
+    };
+    const s = shrinkStateOf([malformed, malformed]);
+    assert.equal(s.costRejects, 2);
+    assert.match(s.reason ?? '', /\+62\.0% token/);
+  });
+});
+
 describe('净简化 —— 提案提示词', () => {
   it('给出可核对的目标字数，并说明"简化 ≠ 删要求"', () => {
     const body = 'a'.repeat(200);
@@ -231,6 +386,7 @@ describe('净简化 —— 分区与验收', () => {
     sinceShrink: 3,
     growth: 0,
     basis: 'cost',
+    costRejects: 0,
   };
 
   it('简化轮：变胖的提案在验证之前就被挡下，理由带字数变化', () => {
