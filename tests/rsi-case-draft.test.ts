@@ -125,6 +125,13 @@ function fixture(opts: { caseExtra?: string; bodyAfter?: string } = {}): Fixture
     ].join('\n') + '\n',
     'utf8',
   );
+  // `tools: [lookup_order]` 必须指向真的技能：装配期对 agent 的 tools 是静默过滤
+  // 未知名字（H-8 现在在加载期就拒），夹具得先把工程做合法
+  writeFileSync(
+    join(root, 'skills', 'lookup_order.md'),
+    '---\nname: lookup_order\ndescription: 查订单\n---\n正文\n',
+    'utf8',
+  );
   writeFileSync(
     join(root, 'evals', 'bill01.md'),
     [
@@ -374,6 +381,18 @@ describe('端到端：红绿双跑决定一切', () => {
     const r = await draft(f, 'expect_contains: 处理中\n---\n它当时说了处理中');
     assert.equal(r.outcomes[0]?.status, 'rejected');
     assert.match(r.outcomes[0]?.note ?? '', /修复前就通过/);
+  });
+
+  it('原断言在修复后仍不成立 ⇒ rejected（绿跑验的是并集，不是只验新断言）', async () => {
+    // 原断言「已退款」在修复后依然不成立（修复只做到「核对订单」），新断言成立。
+    // 旧实现只把**新断言**拿去绿跑 ⇒ verified ⇒ 提升后的用例立刻变红，而账本写着
+    // 「已验证」—— 下一个人只会以为「这条修复后来退化了」。H-5
+    const f = fixture({ caseExtra: 'expect_contains: 已退款' });
+    const r = await draft(f, 'expect_contains: 核对订单\n---\n它现在会先核对订单');
+    assert.equal(r.outcomes[0]?.status, 'rejected');
+    assert.match(r.outcomes[0]?.note ?? '', /修复后仍然失败/);
+    // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条
+    assert.deepEqual(loadCaseFile(r.outcomes[0]?.path ?? '').expect.contains, ['核对订单']);
   });
 
   it('草稿在修复后仍红 ⇒ rejected（写过头了）', async () => {

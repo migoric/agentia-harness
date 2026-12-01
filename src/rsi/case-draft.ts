@@ -209,21 +209,21 @@ async function draftOne(args: {
   atomicWrite(draftPath, renderDraft(base, assertions, { split: false }));
   const draft = loadCaseFile(draftPath);
   const red = await runCase(opts, preAssets, draft, true);
-  const green = await runCase(opts, opts.assets, draft, true);
+  // 绿跑跑**并集**（= 落盘的形态，H-5）：只跑新断言会验一个不会落盘的形状 ——
+  // 原断言若在新资产上仍不成立，提升后的用例立刻红，而账本会把这次写成「已验证」。
+  // 差别只在绿跑这一侧：红跑的判别力仍由新断言自己承担（那是刻意的）
+  atomicWrite(draftPath, renderDraft(base, assertions, { split: true }));
+  const union = loadCaseFile(draftPath);
+  const green = await runCase(opts, opts.assets, union, true);
   const ok = !isGreen(red) && isGreen(green);
   const note = ok
-    ? '红绿双跑成立：修复前失败、修复后通过'
+    ? '红绿双跑成立：修复前失败、修复后通过（绿跑用的是并集，与落盘的形态同一份）'
     : !isGreen(red)
       ? '修复后仍然失败 —— 断言写过头了，或者这次修复没有真的解决它'
       : '修复前就通过 —— 这些断言没有判别力（很可能抄了当时的实际行为）';
   const status = ok ? 'verified' : 'rejected';
-  if (ok) {
-    // 正式形态：原断言 + 新断言（并集），转留出集、分配下一批
-    atomicWrite(
-      draftPath,
-      renderDraft(base, assertions, { split: true }),
-    );
-  }
+  // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条，而不是并集
+  if (!ok) atomicWrite(draftPath, renderDraft(base, assertions, { split: false }));
   writeSidecar(draftPath, {
     case: draftName,
     status,
