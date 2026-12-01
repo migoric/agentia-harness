@@ -1,0 +1,6 @@
+{
+  "name": "get_invoice",
+  "description": "按发票号查发票详情：金额、币种、结清状态、客户名",
+  "input": { "invoiceId": "string" },
+  "returns": "发票 {{args.invoiceId}}：{{invoices.{{args.invoiceId}}.amount}} {{invoices.{{args.invoiceId}}.currency}}，状态 {{invoices.{{args.invoiceId}}.status}}，客户 {{invoices.{{args.invoiceId}}.customer}}"
+}

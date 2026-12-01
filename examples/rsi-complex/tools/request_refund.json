@@ -1,0 +1,10 @@
+{
+  "name": "request_refund",
+  "description": "对指定发票发起退款（会真的改状态，3 天后到账）",
+  "input": { "invoiceId": "string", "amount": "number" },
+  "returns": "退款已受理：{{args.invoiceId}} 退款 {{args.amount}}，预计 {{clock.now}} 前到账",
+  "effects": [
+    { "set": "invoices.{{args.invoiceId}}.status", "to": "pending_refund" },
+    { "advance": "3d" }
+  ]
+}

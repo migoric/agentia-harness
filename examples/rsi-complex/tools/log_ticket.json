@@ -1,0 +1,7 @@
+{
+  "name": "log_ticket",
+  "description": "把处理记录写进工单系统（留下可追溯记录）",
+  "input": { "summary": "string" },
+  "returns": "工单已记录：{{args.summary}}",
+  "effects": [{ "set": "tickets.last", "to": "{{args.summary}}" }]
+}
