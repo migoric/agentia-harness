@@ -197,6 +197,10 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'sync-remote',
     // `rsi case draft`：给哪条用例起草、从哪次采纳、最多几条断言
     'case',
+    // `rsi case draft --mode <失败模式id>`：那个模式下的**全部**失败用例一次起草（C1）。
+    // 漏在这里的后果不是「报错很难懂」而是「批量起草整个功能用不了」——
+    // `case.ts` 里读得到这个 flag，但参数白名单先把它拦下了
+    'mode',
     'max-assertions',
   ],
   patch: ['yes', 'verify', 'eval', 'timeout', 'revert'],

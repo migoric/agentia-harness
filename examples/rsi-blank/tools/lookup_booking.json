@@ -1,0 +1,6 @@
+{
+  "name": "lookup_booking",
+  "description": "按预订号查当前预订：会议室、日期、申请人",
+  "input": { "bookingId": "string" },
+  "returns": "预订 {{args.bookingId}}：{{bookings.{{args.bookingId}}.room}}，{{bookings.{{args.bookingId}}.date}}，申请人 {{bookings.{{args.bookingId}}.owner}}"
+}

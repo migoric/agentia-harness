@@ -84,6 +84,54 @@ export function redundancyProblem(
 }
 
 /**
+ * 从失败描述里还原「用例本来就期望的世界状态」。
+ *
+ * `expect_effects` 的信息**已经在现场**：失败句子是
+ * `外部状态 "bookings.B-204.date" 是 "2026-12-05"，期望 "2026-12-09"` ——
+ * 路径与期望值都是用例自己声明的，不是猜的。起草人（模型）却几乎从不写这条，
+ * 它更愿意写 `expect_tools` / `expect_contains`：前者证不了世界变了，后者是文本。
+ *
+ * 所以这一步用规则补，而不是再劝一次提示词：`omission` 的定义就是「世界没变」，
+ * 少了这条断言，这份草稿测的就不是这件事。补不出来（失败文本不是外部状态）就原样
+ * 返回，交给 `shapeProblem` 拒 —— 不猜。
+ */
+export function effectsFromFailures(failures: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const line of failures) {
+    const m = /^外部状态 "([^"]+)" 是 .*?，期望 (.+)$/.exec(line.trim());
+    if (m === null) continue;
+    // 采样跑会在期望值后面加「（2/3 次）」—— 那是读数，不是值的一部分
+    const raw = (m[2] ?? '')
+      .trim()
+      .replace(/（\d+\/\d+ 次）$/, '')
+      .trim();
+    // `show()` 渲染的字符串自带引号，写进 `path=value` 时要去掉；数字没有引号
+    const value = raw.replace(/^["「](.*)["」]$/, '$1');
+    const assertion = `expect_effects: ${m[1]}=${value}`;
+    if (!out.includes(assertion)) out.push(assertion);
+  }
+  return out;
+}
+
+/**
+ * `omission` 缺状态断言时补上（信息来自失败句子），别的情况下原样返回。
+ *
+ * 补的位置是**模型输出与形状校验之间**：补完仍要过 `shapeProblem`（否则「补了」
+ * 会变成「绕过校验」的理由），但补得出来时它自然就过了 —— 因为补的正是那条判据。
+ */
+export function withEffectFallback(
+  kind: FailureKind,
+  assertions: readonly string[],
+  failures: readonly string[],
+): string[] {
+  if (kind !== 'omission') return [...assertions];
+  const shape = assertionKindsOf(assertions);
+  if ((shape.effects ?? 0) > 0 || (shape.toolCounts ?? 0) > 0) return [...assertions];
+  const recovered = effectsFromFailures(failures);
+  return recovered.length === 0 ? [...assertions] : [...assertions, ...recovered];
+}
+
+/**
  * 判据形状（C4）：`omission` 是「该做没做」，它的正确判据是**状态断言**。
  *
  * 全是 `expect_contains` 的草稿测的是「话有没有说对」，而这类失败的现场恰恰是
@@ -96,7 +144,7 @@ export function shapeProblem(kind: FailureKind, assertions: readonly string[]): 
   if ((shape.effects ?? 0) > 0 || (shape.toolCounts ?? 0) > 0) return undefined;
   return (
     'omission（该做没做）需要状态断言：至少一条 `expect_effects: 路径=值` ' +
-    '（或 `expect_tool_counts: 落地工具=1`）。全是文本包含测不出「世界没变」——' +
+    '（或 `expect_tool_counts: 落地工具:1`）。全是文本包含测不出「世界没变」——' +
     '那正是这类失败的形状'
   );
 }

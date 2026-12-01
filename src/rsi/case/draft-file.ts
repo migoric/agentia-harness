@@ -120,8 +120,29 @@ export function renderDraft(
   mode: { split: false } | { split: true; phase?: number },
 ): string {
   const name = `${base.name}--strict`;
+  /*
+   * strict 这一路**只含新断言**，刻意不继承原断言：绿跑验的是「新断言自己能不能
+   * 区分修前修后」。继承原断言会让这句判断失效 —— 原用例本来就绿，新断言写得再烂
+   * 也会跟着绿；红跑同理（原断言本来就红）。判别力必须由新断言独立成立。
+   *
+   * 代价是 omission 类必须**自己写出** `expect_effects`：那是这类失败的定义，
+   * 而它没能从原用例继承。所以提示词与 `draft-shape` 的校验都盯着这一条
+   * （少写它 ⇒ 整份拒，理由说清「世界没变」测不出来）。
+   */
   const assertions = mode.split ? mergeAssertions(base.expect, extra) : mergeAssertions({}, extra);
   const head: string[] = ['---', `name: ${name}`];
+  /*
+   * 世界初值必须跟着草稿走（`seed`）。漏了它的后果是**静默的**：绿跑时世界是空的，
+   * 模型查不到任何数据 → 它连该调的工具都调不出来 → 「修复后仍然失败」，于是
+   * 一条本来对的断言被判成「写过头」扔掉。而 `expect_effects` / `omission` 这类
+   * 判据恰恰全都依赖初值 —— 少了它，最该被长出来的那类判据永远起草不出来。
+   *
+   * 写块数组而不是行内数组：`seed` 的值里可能有逗号（`msg=a, b`），行内数组会被
+   * 逗号切碎；`list()` 两种都收，块数组没有这个歧义。
+   */
+  if (base.seed !== undefined && base.seed.length > 0) {
+    head.push('seed:', ...base.seed.map((a) => `  - ${a.path}=${String(a.value)}`));
+  }
   if (mode.split) {
     // 批次号**不在这里定**：起草与提升之间可能隔很久，那时「下一批」早换了人用
     // （另一份草稿先被提升、并在一轮里被用掉）。提升时再写（见 `promoteDraft` / H-4）

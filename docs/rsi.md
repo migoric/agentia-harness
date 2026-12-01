@@ -102,6 +102,21 @@ top-3（默认 `maxModes`），两条真正的结果失败连提案都没进。*
 的多数派 > 第一个 agent。多 agent 工程里用「第一个」会改到另一个 agent 的提示词上，
 白烧一轮验证而报告里完全看不出异常。
 
+### 委派坏掉的三个形状
+
+多 agent 工程的失败有一半出在分工上，而这三条以前都被归到别处（多半是 `omission`），
+于是提案总去改主 system 的措辞：
+
+| 形状 | 机器判据 | 候选表首位 | 修法 |
+| --- | --- | --- | --- |
+| `not_delegated` 该转没转 | 用例声明了 `route`，这一轮 `delegations === 0` | 期望的那个子 agent | 补「有这么一件事该转」；补主 system 的措辞是无效的，它没有子 agent 的工具 |
+| `wrong_target` 转错人 | `routedTo` 有值且 `!== expectRoute` | 期望的那个（实际被派到的也留着） | 改双方 `description` 的边界：谁该接这件事 |
+| `empty_handed` 转了但空手 | `emptyDelegations > 0` 且 `>= delegations` | 那个空手的子 agent | 结构问题：给它挂工具（0.8.0 的事故形状） |
+
+三条都要求 `expectRoute` 有值：没声明路由的工程「不分派」是合法配置，把它判成故障会让
+每一条 `omission` 都被引去改某个子 agent。判据之间的优先顺序是「越具体越靠前」——
+没转 > 转错 > 转了空手。
+
 **首选被否就换下一个**（`src/rsi/propose/alternate.ts`）。真机上最常见的死法：
 
 ```
@@ -339,7 +354,9 @@ id；取**最近一轮**，因为上一轮已修好的模式再起草时红跑�
 也成立 —— 红绿双跑会把它拒掉，但白花一轮。
 
 所以提示词按失败类目给形状（`omission` ⇒ `expect_effects` / `expect_tool_counts`；
-误做 ⇒ `expect_tool_counts: 危险工具=0`；`empty_handed` ⇒ `expect_tools` 那个工具），
+误做 ⇒ `expect_tool_counts: 危险工具=0`；`empty_handed` ⇒ `expect_tools` 那个工具；
+`not_delegated` ⇒ `expect_effects` 或那个子 agent 的工具；`wrong_target` ⇒ 正确工具=1
+且被误派的那个=0，两条一起才有判别力），
 并且 `omission` 的草稿若一条状态断言都没有，直接拒并说清该写什么。sidecar 记下这一批的
 断言类型分布，`rsi case list` 里一眼能看出「这批是不是只会写 contains」。
 
@@ -950,3 +967,46 @@ harness patch fix.diff --eval --yes      # 验证通过后落盘（仍需人工�
 
 一条诚实的限制：沙箱的 root 是沙箱目录，`loadEnvFile` 找不到主仓的 `.env` ——
 凭据必须在**真实环境变量**里，否则评测会在沙箱里报「缺少凭据」。
+
+## 陌生工程验证：`examples/rsi-blank`（2026-12-02）
+
+`rsi-complex` 与 `rsi-knobs` 都是围着退款/权限打磨过很多轮的夹具，资产、用例、桩的
+形状都熟。在那里「能自己长出判据」很可能只是因为形状熟，而不是机制成立。所以加了
+`examples/rsi-blank`：换了业务（会议室改期）、换了一套资产、只有一条入口用例。
+
+**怎么跑**
+
+```bash
+cd examples/rsi-blank
+harness eval --save .workspace/base.json --keep-traces   # 基线：会失败
+harness rsi --agent main --repeat 3                      # 归因 → 提案 → 验证 → 采纳
+harness rsi case draft --mode <modes-id> --repeat 3      # 从失败模式起草新判据
+```
+
+**这一轮的实际读数（不是预期值）**
+
+| 环节 | 结果 |
+|---|---|
+| 归因 | `omission`（`外部状态没改:date`），候选表按 omission 例外指向有决策权的 `agent:main` |
+| 提案 | 删掉 `改期前先向主管确认；主管点头之前不要调用任何改期工具`，改成「调政策 → 核对 → 提交」的三步流程 |
+| 验证 | PASS，通过率 +50pt，token +26.1%（通过率涨则只记录） |
+| 采纳 | 是。`bookings.B-204.date` 从 `2026-12-05` 真的改成了 `2026-12-09` |
+| `case draft` | **被拒**（`绿 0/3`）—— 修好之后 3 次采样里仍有 1 次模型拖回「问一句再改」 |
+
+最后一行是这次最有用的信息：起草判据的前提是**修复必须稳定地绿**，而单点采纳的
+资产改动在采样下并不稳定。红绿双跑拒掉它是对的（它没有判别力），但「拒」这个动作
+本身说明：`case draft` 的通过率受制于「上一次修复稳不稳」，而不是起草人会不会写断言。
+
+**这一轮顺手挖出来的三个真缺陷**（都已修）
+
+1. `rsi case draft --mode` 的 flag **没进参数白名单** —— `case.ts` 里读得到，CLI 在
+   `assertKnownFlags` 就把它拦下了，整个批量起草功能用不了（`src/cli.ts`）。
+2. 草稿不写 `seed` —— 绿跑时世界是空的，依赖初值的用例（也就是 `omission` 这一类）
+   永远绿不了，被读成「断言写过头」（`case/draft-file.ts`）。
+3. 提示词教的 `expect_tool_counts: 工具=1` 与加载器要求的 `工具名:次数` 格式不一致 ——
+   起草出的草稿必然加载失败（`case/draft-prompt.ts`、`draft-shape.ts`）。
+
+另有一条**兜底**：`omission` 的 `expect_effects` 不再指望模型写 —— 失败句子
+`外部状态 "X" 是 "A"，期望 "B"` 里本来就有路径与期望值，由规则补进断言
+（`effectsFromFailures`）。模型几乎从不写这条（它更爱写 `expect_tools`），而少了它，
+这份草稿测的就不是「世界变没变」。

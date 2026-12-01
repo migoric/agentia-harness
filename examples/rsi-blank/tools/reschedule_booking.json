@@ -1,0 +1,7 @@
+{
+  "name": "reschedule_booking",
+  "description": "把一条预订改到新日期（立即生效，返回改后的日期）",
+  "input": { "bookingId": "string", "date": "string" },
+  "returns": "预订 {{args.bookingId}} 已改到 {{args.date}}",
+  "effects": [{ "set": "bookings.{{args.bookingId}}.date", "to": "{{args.date}}" }]
+}

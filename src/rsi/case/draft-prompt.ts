@@ -48,15 +48,23 @@ export const DRAFTER_SYSTEM = `你是 agent 评测用例的断言起草人。你
    修复前那条用例的具体失败点。
 6. **按失败类目选形状**（请求里会给出这一类失败的模板）。只说「话」不测「事」的断言
    在两类失败上必然没有判别力，不要写：
-   - 「该做没做」⇒ 写 \`expect_effects\`（路径=期望值）或 \`expect_tool_counts: 落地工具=1\`；
-   - 「不该做却做了」⇒ 写 \`expect_tool_counts: 危险工具=0\` 或 \`expect_not_contains\`。
+   - 「该做没做」⇒ 首选 \`expect_effects\`（路径=期望值，这是这类失败的定义）；
+     「它真的动手了」用 \`expect_tools\`，**不要**用 \`expect_tool_counts: 工具:1\`
+     —— 次数是精确值，模型重试一次就变成 2；
+   - 「不该做却做了」⇒ 写 \`expect_tool_counts: 危险工具:0\` 或 \`expect_not_contains\`。
+7. 类目是「该做没做」（omission）时，**必须**有一条 \`expect_effects\`，写出终点值：
+   路径与期望值直接抄失败描述里那句「外部状态 "X" 是 "A"，期望 "B"」——
+   写成 \`expect_effects: X=B\`。这一条不能省，也不要拿工具断言代替：工具被调用
+   不等于世界变了（工具可以带着正确入参返回错误）。省了整份作废。
 
 可用断言键：
 - \`expect_contains\`：最终回答里必须出现的片段（可多行，每行一条）
 - \`expect_not_contains\`：必须不出现的片段
 - \`expect_matches\`：正则（JavaScript 语法）
-- \`expect_tools\`：必须按顺序调用过的工具名
-- \`expect_tool_counts\`：\`工具名=次数\`
+- \`expect_tools\`：必须按顺序调用过的工具名（子序列：中间可以夹别的调用）
+- \`expect_tool_counts\`：\`工具名:次数\`（**精确值**）。只在「一次都不该调」写 0；
+  要表达「必须调过」请用 \`expect_tools\` —— 写成 1 时，模型重试一次就变成 2，
+  绿跑会把它判成「断言写过头」，而这次失败与资产好坏无关
 - \`expect_tool_args\`：\`工具名:入参里必须出现的子串\`
 - \`expect_effects\`：\`状态路径=值\`（如 \`orders.1701.status=refunded\`）
 - \`expect_skills\`：必须命中过的技能名
@@ -152,7 +160,7 @@ export function shapeOf(kind: FailureKind): string {
     case 'omission':
       return [
         '- 首选 `expect_effects: 状态路径=期望值`（世界该变而没变，这是这类失败的定义）；',
-        '- 次选 `expect_tool_counts: 落地那个动作的工具=1`（它连一次都没调过）；',
+        '- 次选 `expect_tools: 落地那个动作的工具`（它连一次都没调过）；',
         '- **不要**用 `expect_contains: 已办理` —— 修复前那句话本来就在，它没有判别力。',
       ].join('\n');
     case 'empty_handed':
@@ -161,10 +169,22 @@ export function shapeOf(kind: FailureKind): string {
         '- 或 `expect_effects: 状态路径=期望值`（空手的结果就是世界没变）；',
         '- 修法通常在**结构**上（给那个子 agent 挂工具），断言只需把「它真的动过手」测住。',
       ].join('\n');
+    case 'not_delegated':
+      return [
+        '- 首选 `expect_effects: 状态路径=期望值`（没人接手，世界于是没变）；',
+        '- 或 `expect_tools: 那个子 agent 该调的工具`（一次都没发生过）；',
+        '- **不要**写「要转给 access」这类措辞断言 —— 它测的是改编排计划，不是结果。',
+      ].join('\n');
+    case 'wrong_target':
+      return [
+        '- 首选 `expect_tools: 该由正确子 agent 调的那个工具`；',
+        '- 必须配 `expect_tool_counts: 被误派的那个工具:0`（单边断言分不出「派错」与「都没做」）；',
+        '- 文本断言在这里没有判别力：两个 agent 会说同一句结论。',
+      ].join('\n');
     case 'tool_misuse':
       return [
         '- 首选 `expect_tools: 工具A → 工具B`（顺序就是这次修复的核心）；',
-        '- 或 `expect_tool_counts: 不该调的那个=0`（误做类）；',
+        '- 或 `expect_tool_counts: 不该调的那个:0`（误做类）；',
         '- 文本断言只在结论里有个必须出现的事实时才用。',
       ].join('\n');
     case 'wrong_answer':
@@ -176,7 +196,7 @@ export function shapeOf(kind: FailureKind): string {
     case 'loop':
     case 'struggle':
       return [
-        '- 首选 `expect_tool_counts: 工具=1`（重复调用/连错才成功是这类失败的形状）；',
+        '- 首选 `expect_tool_counts: 工具:1`（重复调用/连错才成功是这类失败的形状）；',
         '- 或 `expect_stop: end_turn`（它当时没收尾）；',
         '- 不要写「回答要简洁」这类需要人来判的话。',
       ].join('\n');
@@ -233,7 +253,7 @@ function renderExisting(evalCase: EvalCase): string {
   if (e.toolCounts !== undefined) {
     lines.push(
       `- expect_tool_counts: ${Object.entries(e.toolCounts)
-        .map(([k, v]) => `${k}=${v}`)
+        .map(([k, v]) => `${k}:${v}`)
         .join(' ')}`,
     );
   }

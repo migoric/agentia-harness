@@ -14,7 +14,13 @@ import { draftsDir, renderDraft, writeSidecar } from './draft-file.js';
 import { assetsBeforeFix, resolveFix } from './draft-fix.js';
 import { isGreen, type RunReading } from './draft-reading.js';
 import { compose, runCases } from './draft-run.js';
-import { assertionKindsOf, inferKind, redundancyProblem, shapeProblem } from './draft-shape.js';
+import {
+  assertionKindsOf,
+  inferKind,
+  redundancyProblem,
+  shapeProblem,
+  withEffectFallback,
+} from './draft-shape.js';
 import { rowSpecificProblem, variantFacts } from './draft-variants.js';
 
 /**
@@ -217,7 +223,13 @@ async function draftOne(args: {
       costKnown: true,
     };
   }
-  const { assertions, rationale, costUsd, costKnown } = drafted;
+  const { assertions: drawn, rationale, costUsd, costKnown } = drafted;
+  /*
+   * omission 的状态断言由**失败句子**补（`withEffectFallback`）：路径与期望值都是
+   * 用例自己声明过的，模型漏写它时不该把整份草稿判死 —— 少了这条，这份草稿测的
+   * 就不是「世界变没变」，而那是这类失败的全部内容。
+   */
+  const assertions = withEffectFallback(kind, drawn, before.failures);
   const reject = (
     note: string,
   ): { outcome: CaseDraftOutcome; costUsd?: number; costKnown: boolean } => ({

@@ -44,6 +44,8 @@ export function collectFailures(report: EvalReport): FailureSample[] {
           }),
       // 谁答的 —— 提案的「主 system」候选靠它，而不是靠 assets.agents[0]
       ...(c.routedTo !== undefined ? { routedTo: c.routedTo } : {}),
+      // 期望派给谁 —— not_delegated / wrong_target 的唯一判据来源；缺席就保持缺席
+      ...(c.expectRoute !== undefined ? { expectRoute: c.expectRoute } : {}),
     }));
 }
 
@@ -78,7 +80,7 @@ export function attribute(samples: readonly FailureSample[]): FailureMode[] {
       count: list.length,
       cases: [...new Set(list.map((s) => s.case))].sort(),
       samples: list.slice(0, 5),
-      targets: targetsOf(list),
+      targets: targetsOf(list, kind),
     });
   }
   // 两层排序：
@@ -107,6 +109,8 @@ function repairRank(kind: FailureKind): number {
     case 'wrong_answer':
     case 'omission':
     case 'empty_handed':
+    case 'not_delegated':
+    case 'wrong_target':
     case 'tool_misuse':
     case 'tool_error':
       return 0;
@@ -135,7 +139,7 @@ function repairRank(kind: FailureKind): number {
  * 那些目标试不出来时才轮到 —— 唯一例外是 `omission`（该做没做），那时缺的指令只能
  * 在有决策权的那份提示词里补，它被提到最前（见 `targets.ts` 文件头）。
  */
-function targetsOf(samples: readonly FailureSample[]): TargetHint[] {
+function targetsOf(samples: readonly FailureSample[], kind: FailureKind): TargetHint[] {
   const byTarget = new Map<string, Set<string>>();
   const add = (target: string, c: string): void => {
     const set = byTarget.get(target);
@@ -146,7 +150,7 @@ function targetsOf(samples: readonly FailureSample[]): TargetHint[] {
     for (const n of s.skills) add(`skill:${n}`, s.case);
     for (const n of s.subagents) add(`agent:${n}`, s.case);
   }
-  return [...byTarget.entries()]
+  const ranked = [...byTarget.entries()]
     .map(([target, cases]) => ({ target, cases: [...cases].sort() }))
     .sort(
       (a, b) =>
@@ -154,6 +158,21 @@ function targetsOf(samples: readonly FailureSample[]): TargetHint[] {
         rank(a.target) - rank(b.target) ||
         a.target.localeCompare(b.target),
     );
+
+  /*
+   * 两个委派类目的候选指向**期望的那个子 agent**，而不是「走过的那些」。
+   *
+   * `not_delegated` 时它根本没被走过（`subagents` 里没有它），不补这一条候选表就是空的 ——
+   * 而提案只能改它：改主 system 是让它更努力地自己扛。`wrong_target` 时它同样没出现在
+   * `subagents` 里（被走过的是错的那个），两条都要给 —— 期望的在前（改 description
+   * 让派单器认出边界），实际被派到的留在后面（它的 description 也在抢活）。
+   */
+  const expected =
+    kind === 'not_delegated' || kind === 'wrong_target' ? samples[0]?.expectRoute : undefined;
+  if (expected === undefined) return ranked;
+  const target = `agent:${expected}`;
+  const cases = [...new Set(samples.map((s) => s.case))].sort();
+  return [{ target, cases }, ...ranked.filter((t) => t.target !== target)];
 }
 
 function rank(target: string): number {
@@ -171,6 +190,18 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
     if (pats.some((p) => p.startsWith('run 抛出'))) return 'tool_error';
     if (s.stopReason === 'max_iterations') return 'loop';
     if (!isNormalStop(s.stopReason)) return 'stop_abnormal';
+    // 委派形状的三条判据，从「最具体」往下排：没委派 > 派错人 > 派了但空手。
+    // 三条都要求 `expectRoute` 有值 —— 没声明期望的工程「不分派」是合法形状，
+    // 把它判成故障会让每一条 omission 都被引去改某个子 agent。
+    if (s.expectRoute !== undefined && s.delegations === 0) {
+      // 一次都没转出去，请求被主 agent 自己接了：缺的是分工，不是措辞
+      return 'not_delegated';
+    }
+    if (s.expectRoute !== undefined && s.routedTo !== undefined && s.routedTo !== s.expectRoute) {
+      // 转出去了但落错人：派单器认得出「该转」，只是选错了对象
+      // （routedTo 与 expectRoute 同时有值才判 —— 单边读数不足以说「派错了」）
+      return 'wrong_target';
+    }
     // 空手委派排在 `omission` **之前**：它更具体，而且修法完全不同。一条「世界没变」
     // 的用例若是委派之后子 agent 什么也没做成的，改决策者的提示词只会让它更努力地
     // 空手 —— 病根在那个子 agent 没挂到工具
@@ -232,9 +263,15 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
         ? // 点名是谁空手：候选表要指向那个子 agent，而「某个子 agent 空手」这句话
           // 在账本里必须能落到一个名字上
           `空手委派:${(s.emptyHanded ?? s.subagents).join(',') || '（未命名子 agent）'}`
-        : joined === ''
-          ? `${s.stopReason}`
-          : joined;
+        : kind === 'not_delegated'
+          ? // 期望派给谁：名字进签名，账本里同一件事才能跨轮聚成一条
+            `未委派:${s.expectRoute ?? '（未声明）'}`
+          : kind === 'wrong_target'
+            ? // 期望 → 实际：两边都写，读者一眼看出「派错给了谁」
+              `错派:${s.expectRoute ?? '?'}→${s.routedTo ?? '?'}`
+            : joined === ''
+              ? `${s.stopReason}`
+              : joined;
   return { kind, signature: base + tag };
 }
 

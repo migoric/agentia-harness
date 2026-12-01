@@ -44,6 +44,27 @@ export type FailureKind =
    * （至少「所有委派都空手」这一条成立时才算，部分空手留在过程读数里）。
    */
   | 'empty_handed'
+  /**
+   * **该委派没委派**：用例声明了 `route`（期望派给某个 agent），但这一轮一次委派都没有，
+   * 请求被主 agent 自己接了。
+   *
+   * 与 `omission` 分开是因为修法不同：该做没做是「缺一句指令」，而这里缺的是**分工** ——
+   * 主 agent 把本该转出去的事自己扛了，于是它既没有那个子 agent 的工具，也没有它的
+   * 领域提示词。候选表指向**期望的那个子 agent**（它的 description 决定了派单器认不认得出
+   * 这件事该找它），而不是主 system。
+   *
+   * 判据要求 `expectRoute` 有值：没声明期望的工程「没委派」是合法形状，不能当故障。
+   */
+  | 'not_delegated'
+  /**
+   * **委派给了错的**：有委派，但落到的 agent 与用例声明的 `route` 不一致。
+   *
+   * 与 `not_delegated` 分开是因为证据不同（一个是 `delegations === 0`，一个是
+   * `routedTo !== expectRoute`），修法也不同：这里派单器已经认出了「该转出去」，
+   * 只是选错了对象 —— 该改的是候选那几个 agent 的 `description`（边界没写清），
+   * 而前者要补的是「有这么一件事该转」。
+   */
+  | 'wrong_target'
   /** 该调的工具没调，或顺序错 */
   | 'tool_misuse'
   /** 工具抛错 */
@@ -68,6 +89,8 @@ export const FAILURE_KINDS = [
   'wrong_answer',
   'omission',
   'empty_handed',
+  'not_delegated',
+  'wrong_target',
   'tool_misuse',
   'tool_error',
   'loop',
@@ -104,6 +127,13 @@ export interface FailureSample {
   readonly delegations?: number | undefined;
   readonly emptyDelegations?: number | undefined;
   readonly emptyHanded?: readonly string[] | undefined;
+  /**
+   * 用例声明的期望路由（`CaseResult.expectRoute` 透传）。
+   *
+   * `not_delegated` / `wrong_target` 的唯一判据来源：没有它，「没委派」与「派错人」
+   * 都无法与「这个工程本来就不分工」区分。缺席 = 这条不是意图层用例。
+   */
+  readonly expectRoute?: string | undefined;
   /**
    * 实际回答了这条用例的 agent（`CaseResult.routedTo`）。
    *

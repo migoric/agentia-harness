@@ -169,6 +169,65 @@ describe('报告把空手委派摆到第一眼', () => {
   });
 });
 
+describe('委派形状的另外两条：没委派 / 派错人', () => {
+  const sample = (over: Record<string, unknown> = {}) => ({
+    case: 'r01',
+    failures: ['外部状态 "invoices.INV-1002.status" 是 unpaid，期望 paid'],
+    stopReason: 'end_turn',
+    tokens: 10,
+    iterations: 1,
+    excerpt: '',
+    skills: ['refund_policy'],
+    subagents: [],
+    ...over,
+  });
+
+  it('声明了 route 却一次没委派 ⇒ not_delegated，签名点名期望的那个子 agent', () => {
+    const modes = attribute([sample({ expectRoute: 'access', delegations: 0 }) as never]);
+    assert.equal(modes[0]?.kind, 'not_delegated');
+    assert.match(modes[0]?.signature ?? '', /未委派:access/);
+    // 候选表首位必须是期望的那个 agent —— 它连 subagents 都没进，不补这条就是空表
+    assert.equal(modes[0]?.targets[0]?.target, 'agent:access');
+    assert.deepEqual(modes[0]?.targets[0]?.cases, ['r01']);
+  });
+
+  it('委派了但落到别人身上 ⇒ wrong_target，签名写出「期望→实际」', () => {
+    const modes = attribute([
+      sample({
+        expectRoute: 'access',
+        routedTo: 'audit',
+        delegations: 1,
+        subagents: ['audit'],
+      }) as never,
+    ]);
+    assert.equal(modes[0]?.kind, 'wrong_target');
+    assert.match(modes[0]?.signature ?? '', /错派:access→audit/);
+    // 期望的在前（改它的 description 划边界），实际被派到的留着（它也在抢活）
+    assert.equal(modes[0]?.targets[0]?.target, 'agent:access');
+    assert.ok(modes[0]?.targets.some((t) => t.target === 'agent:audit'));
+  });
+
+  it('没声明 route ⇒ 不判委派形状（不分派是合法配置）', () => {
+    const modes = attribute([sample({ delegations: 0 }) as never]);
+    assert.equal(modes[0]?.kind, 'omission');
+  });
+
+  it('route 派对了但子 agent 空手 ⇒ 仍是 empty_handed（三条判据不互相抢）', () => {
+    const modes = attribute([
+      sample({
+        expectRoute: 'access',
+        routedTo: 'access',
+        delegations: 1,
+        emptyDelegations: 1,
+        emptyHanded: ['access'],
+        subagents: ['access'],
+      }) as never,
+    ]);
+    assert.equal(modes[0]?.kind, 'empty_handed');
+    assert.match(modes[0]?.signature ?? '', /空手委派:access/);
+  });
+});
+
 describe('空手委派是一个独立的失败类目', () => {
   const sample = (over: Record<string, unknown> = {}) => ({
     case: 'b02',
