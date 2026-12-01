@@ -12,6 +12,7 @@ import { effectiveModel } from '../run/app.js';
 import { costOf } from '../run/cost.js';
 import { ensureEndpointEnv } from '../run/endpoint.js';
 import { applyEdits, parseEdits } from './edits.js';
+import { menuOf } from './knob-add.js';
 import type { KnobLevel } from './knobs.js';
 import { type ManifestFacts, manifestFor } from './manifest.js';
 import {
@@ -313,7 +314,7 @@ export class LlmProposer implements Proposer {
       // 工具边界是**事实**，不是建议：先前它只被一句「不许假设有新工具」约束着，
       // 于是模型会写出这个工程里根本不存在的工具名（2026-11-30 真机）
       toolkit: toolkitOf(ctx.assets, asset),
-      settings: settingFacts(asset, knobLevel),
+      settings: settingFacts(asset, knobLevel, menuOf(ctx.assets)),
       knobLevel,
     });
     const messages: MessageParam[] =
@@ -352,6 +353,8 @@ export class LlmProposer implements Proposer {
       asset,
       `proposal:${asset.name} (${mode.id})`,
       knobLevel,
+      // 能力清单：`tools` / `businessTools` 现在可以**加**，但只能加这里出现的名字
+      menuOf(ctx.assets),
     );
     return {
       body: parsed.body,

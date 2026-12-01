@@ -60,7 +60,7 @@ harness rsi             跑一轮闭环
   --max-cost <usd>      整次运行的总预算（含提案、基线、候选；--rounds 下跨轮共享）
   --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
   --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：l1 description、
-                        l2 再放开 tools（只许减）、l3 再放开 model。每级都有前置条件，
+                        l2 再放开 tools（可减，加只能加已存在的）、l3 再放开 model。每级都有前置条件，
                         不满足就在跑评测之前拒掉（见 rsi.md）
   --timeout/--concurrency/--retries   见 evals.md 的三个旋钮
   --judge [模型名]      开判官。基线 / 候选 / 留出集 / regress 用的是同一份，所以

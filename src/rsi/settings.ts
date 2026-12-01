@@ -21,6 +21,7 @@
 import type { Asset } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
 import { parseFrontmatter } from '../util/frontmatter.js';
+import type { CapabilityMenu } from './knob-add.js';
 import {
   applyKnob,
   type KnobLevel,
@@ -95,6 +96,11 @@ export function parseProposalBody(
   asset: Asset,
   source: string,
   level: KnobLevel = 0,
+  /**
+   * 工程里现成可用的能力清单（`menuOf(assets)`）。缺席 ⇒ `tools` / `businessTools`
+   * 退回「只许减」：没有清单就无从判断「这个名字是不是真的存在」。
+   */
+  menu?: CapabilityMenu,
 ): ParsedProposal {
   if (!after.trimStart().startsWith('---')) {
     return { settings: {}, body: after, declared: false };
@@ -126,7 +132,7 @@ export function parseProposalBody(
       );
     }
     if (levelOf(key) !== undefined) {
-      settings[key] = validateKnob(key, scalarOf(key, raw, source), asset, source);
+      settings[key] = validateKnob(key, scalarOf(key, raw, source), asset, source, menu);
       continue;
     }
     if (typeof raw !== 'string') {

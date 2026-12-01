@@ -1,6 +1,7 @@
 import type { Asset, AssetKind } from '../assets/types.js';
 import { HarnessError } from '../errors.js';
 import type { EvalReport } from '../evals/types.js';
+import { addBlocked, type CapabilityMenu } from './knob-add.js';
 import { toolNames } from './knob-validate.js';
 import type { SettingFact } from './propose-prompt.js';
 
@@ -54,7 +55,9 @@ export const KNOBS: readonly KnobSpec[] = [
     key: 'tools',
     level: 2,
     kinds: ['agent'],
-    hint: '这个 agent 挂哪些技能与子 agent。**只能减**（删掉一个 = 它不再出现在工具表里）。',
+    hint:
+      '这个 agent 挂哪些技能（`subagents` 另写，不在这里）。**可以减**（删掉一个 = 它不再出现在工具表里）；' +
+      '**也可以加，但只能加工程里已存在的名字**，且要满足 L2 的四条前置。',
     example: 'tools: [repo-triage, log-search]',
   },
   {
@@ -62,8 +65,9 @@ export const KNOBS: readonly KnobSpec[] = [
     level: 2,
     kinds: ['agent', 'skill'],
     hint:
-      '这个资产能触达哪些业务工具（`tools/*.json` 的桩）。**只能减** —— 减掉的工具不再出现在它自己的' +
-      '工具表里，通常用来把「角色越界」改成「该委派给谁」。',
+      '这个资产能触达哪些业务工具（`tools/*.json` 的桩）。**可以减** —— 减掉的工具不再出现在它自己的' +
+      '工具表里，通常用来把「角色越界」改成「该委派给谁」；**也可以加，但只能加已有的桩**，' +
+      '且要满足 L2 的四条前置（典型用途：子 agent 空手委派，给它补上该有的工具）。',
     example: 'businessTools: [query_matrix, apply_grant]',
   },
   {
@@ -173,6 +177,13 @@ export interface KnobGateContext {
    * 那一轮的钱已经花了。
    */
   readonly modelPriced?: ((model: string) => boolean) | undefined;
+  /**
+   * 工程里现成可用的能力清单 —— 「加」通道的第四条前置（名字必须真的存在）。
+   *
+   * 缺席 = 调用方不知道工程里有什么 ⇒ 加能力一律拒（`addBlocked` 会说清是这一条）。
+   * 只有 `verifyProposal` 与手写提案那条路需要它；老夹具不传时行为与「只许减」一致。
+   */
+  readonly menu?: CapabilityMenu | undefined;
 }
 
 /**
@@ -195,10 +206,15 @@ export function knobBlocked(
 function blockedOne(key: string, value: string, ctx: KnobGateContext): string | undefined {
   if (key === 'description') return descriptionEvidence(ctx);
   if (key === 'tools' || key === 'businessTools') {
-    // 减掉的项里如果有已退役的技能，这一轮**必然**判「装配没变」—— 提前拒
-    if (ctx.retiredTools !== undefined && ctx.retiredTools.length > 0) {
-      const next = new Set(toolNames(value));
-      const dead = ctx.asset.tools.filter((n) => !next.has(n) && ctx.retiredTools?.includes(n));
+    const next = toolNames(value);
+    const current = key === 'tools' ? ctx.asset.tools : ctx.asset.businessTools;
+    const added = next.filter((n) => !current.includes(n));
+    const removed = current.filter((n) => !next.includes(n));
+    if (added.length === 0 && removed.length === 0) return `${key} 没有实际变化`;
+    // 减掉的项里如果有已退役的技能，这一轮**必然**判「装配没变」—— 提前拒。
+    // 只看减：加一个退役技能是另一种病（它同样不会进工具表），由 `addBlocked` 说
+    if (removed.length > 0 && ctx.retiredTools !== undefined && ctx.retiredTools.length > 0) {
+      const dead = removed.filter((n) => ctx.retiredTools?.includes(n));
       if (dead.length > 0) {
         return (
           `${dead.join(' / ')} 已经退役（retired: true）—— 它本来就不在工具表里，` +
@@ -218,10 +234,16 @@ function blockedOne(key: string, value: string, ctx: KnobGateContext): string | 
     if (ctx.baseline.assemblyHashes === undefined || ctx.baseline.assemblyHashes.length === 0) {
       return '基线报告没有装配签名（assemblyHash）—— 改工具表之后无法确认它真的变了';
     }
-    const current = key === 'tools' ? ctx.asset.tools.length : ctx.asset.businessTools.length;
-    // 减了一项、但名字根本没在清单里：patch 早该被 validateKnob 拦住，走到这里说明
-    // 有人手写了补丁。仍然拒，理由是「声明了变化但改的不是工具表」
-    if (toolNames(value).length === current) return `${key} 没有实际减少`;
+    // 「加」的另外两条前置（名字真的存在、该资产本轮真的走过）。签名那一条在
+    // `knobUnconfirmed`：它只能跑完之后判，而这三条不满足时跑一轮的钱已经花了
+    if (added.length > 0) {
+      const why = addBlocked(key, added, {
+        asset: ctx.asset,
+        baseline: ctx.baseline,
+        menu: ctx.menu,
+      });
+      if (why !== undefined) return why;
+    }
     return undefined;
   }
   if (key === 'model') {
