@@ -1,0 +1,6 @@
+{
+  "name": "get_stock",
+  "description": "查某个 SKU 的当前库存与日均销量",
+  "input": { "sku": "string" },
+  "returns": "{{args.sku}}：当前库存 {{stock.{{args.sku}}.onHand}} 件，日均销 {{stock.{{args.sku}}.daily}} 件"
+}

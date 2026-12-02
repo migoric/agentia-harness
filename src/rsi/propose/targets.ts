@@ -1,5 +1,6 @@
 import type { AssetSet } from '../../assets/types.js';
 import { findAsset } from '../../assets/types.js';
+import { blamesOf } from '../detect/blame.js';
 import type { FailureMode } from '../types.js';
 
 /**
@@ -13,6 +14,8 @@ import type { FailureMode } from '../types.js';
  * 所以候选必须是一张**表**而不是一个值：主选择失败后还能换下一个。
  *
  * 顺序（先试影响面小的）：
+ * 0. **病根**：`detect/blame.ts` 从失败证据里找出的「写着实际值、却没提期望值」的那份
+ *    资产。它是证据，不是偏好，所以排在所有默认规则之前 —— 详情见下面 `omission` 那段；
  * 1. 归因给出的 `targets` —— 失败用例实际走过的技能与子 agent，按覆盖用例数降序；
  * 2. **主 agent** —— 回答这些用例的那个 agent（`FailureSample.routedTo` 的多数派），
  *    没有观测时退回配置里指定的 / 第一个 agent。
@@ -27,6 +30,11 @@ import type { FailureMode } from '../types.js';
  * 缺的是决策者提示词里「必须调工具落地，不能只在回答里承诺」这句话。真机依据
  * （2026-11-30）：b02 调过 `skill:refund_policy`，候选表因此指向它，提案两轮都在
  * 改政策判定的措辞，而 `invoices.INV-1002.status` 始终没变。
+ *
+ * 但这条例外把两件事混成了一件：「决策缺失」与「按错规则做了」都长成「世界没变」。
+ * 后者（技能正文明写着用例不要的那个值）2026-12-02 在 `examples/rsi-warehouse` 上
+ * 被实测出来：提案给提示词加 7 步流程绕开那句错规则，用例绿了、token +47.4%、
+ * 错话一字未动。所以 `omission` 的例外只在**没有病根证据**时才成立。
  */
 export interface TargetCandidate {
   /** `skill:name` / `agent:name` */
@@ -65,30 +73,54 @@ export function targetCandidates(args: CandidateArgs): TargetCandidate[] {
     });
   }
 
+  // 病根比任何默认规则都硬：证据里写着「实际是 A、期望是 B」，而它正文有一行写着 A
+  // 且那一行没有 B。这一条必须在 `omission` 例外之前 —— 否则「技能规则写错」会被当成
+  // 「决策缺失」，提案去改最宽的那份提示词，用加流程绕开错规则（2026-12-02 真机）。
+  const blame = blamesOf(mode.samples, assets)[0];
   const root = rootAgent(assets, args.agent, mode);
-  if (root === undefined) return out;
 
-  // 该做没做：决策者排第一（见文件头那段「唯一的例外」）
-  if (mode.kind === 'omission') {
-    const why =
-      `${root.reason}；这条失败是「该做没做」—— 缺的指令只能在有决策权的那份提示词里补，` +
-      '走过的技能只被咨询过、没有执行权，所以它排第一';
-    const at = out.findIndex((c) => c.key === root.key);
-    const entry: TargetCandidate = { key: root.key, body: root.body, why, root: true };
-    // 已经在表里（被当成「走过的子 agent」收进来过）就抬到最前，别重复一条
-    return at < 0 ? [entry, ...out] : [entry, ...out.slice(0, at), ...out.slice(at + 1)];
+  if (root !== undefined) {
+    // 该做没做：决策者排第一（见文件头那段「唯一的例外」）。
+    // 有病根时这条例外让位 —— 例外本来就是为了「找不到明确病灶」才用的兜底顺序。
+    if (mode.kind === 'omission' && blame === undefined) {
+      const why =
+        `${root.reason}；这条失败是「该做没做」—— 缺的指令只能在有决策权的那份提示词里补，` +
+        '走过的技能只被咨询过、没有执行权，所以它排第一';
+      const at = out.findIndex((c) => c.key === root.key);
+      const entry: TargetCandidate = { key: root.key, body: root.body, why, root: true };
+      // 已经在表里（被当成「走过的子 agent」收进来过）就抬到最前，别重复一条
+      return at < 0 ? [entry, ...out] : [entry, ...out.slice(0, at), ...out.slice(at + 1)];
+    }
+    if (!seen.has(root.key)) {
+      out.push({
+        key: root.key,
+        body: root.body,
+        why:
+          out.length === 0
+            ? '没有任何资产被调用过，只能改主 system'
+            : `${root.reason}；影响面比技能大，所以排在它们之后（病根改不动时才换到这里）`,
+        root: true,
+      });
+    }
   }
 
-  if (seen.has(root.key)) return out;
-  out.push({
-    key: root.key,
-    body: root.body,
-    why:
-      out.length === 0
-        ? '没有任何资产被调用过，只能改主 system'
-        : `${root.reason}；影响面比技能大，所以排在候选表最后`,
-    root: true,
-  });
+  if (blame !== undefined) {
+    const asset = findAsset(assets, blame.target);
+    const at = out.findIndex((c) => c.key === blame.target);
+    if (asset !== undefined && at >= 0) {
+      const entry: TargetCandidate = {
+        key: blame.target,
+        body: asset.body,
+        why:
+          `归因在它正文里找到了那句说反的话：「${blame.quote}」—— ` +
+          `用例要的是 "${blame.expected}"，它却写着 "${blame.actual}"` +
+          `${blame.cases.length > 0 ? `（${blame.cases.join(', ')}）` : ''}`,
+        root: false,
+      };
+      return [entry, ...out.slice(0, at), ...out.slice(at + 1)];
+    }
+  }
+
   return out;
 }
 

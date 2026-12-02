@@ -1,0 +1,10 @@
+{
+  "name": "create_po",
+  "description": "开一张采购单（立即生效，下单后不可撤）",
+  "input": { "sku": "string", "qty": "number", "supplier": "string" },
+  "returns": "采购单已开：{{args.sku}} × {{args.qty}} 件，供应商 {{args.supplier}}",
+  "effects": [
+    { "set": "orders.{{args.sku}}.qty", "to": "{{args.qty}}" },
+    { "set": "orders.{{args.sku}}.supplier", "to": "{{args.supplier}}" }
+  ]
+}

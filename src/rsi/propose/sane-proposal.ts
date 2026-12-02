@@ -1,5 +1,7 @@
 import { HarnessError } from '../../errors.js';
+import type { BlameRef } from '../detect/blame.js';
 import type { FailureMode } from '../types.js';
+import { BLAME_PAD_GROWTH } from './blame-prompt.js';
 import { maxAfterChars } from './propose-prompt.js';
 
 /**
@@ -16,11 +18,24 @@ export function stripFence(text: string): string {
   return (m?.[1] ?? text).trim();
 }
 
+/**
+ * 归因已经指出病根时的**净增上限**（定义在 `propose-prompt.ts`，与提示词同一处）。
+ *
+ * 平时允许到三倍（`maxAfterChars`），因为「短正文多写几句把要求说清」是合法修法。
+ * 但一旦有了病根证据，大幅扩张就成了另一回事：定位到的那句明摆着说反了，修它
+ * 是改一个词的事；此时还要把正文撑大，多半是在**绕开它**而不是修它。
+ *
+ * 25% 这个数来自真机：`rsi-warehouse` 那次绕开病根的补丁净增 **160%**（230 → 600 字），
+ * 而同一份资产上真正的修法（把「首选新元」改成带时效条件的首选）净增 0 字。
+ * 两者之间留一个数量级的余量，避免误伤「顺手补一句例外」的正当改动。
+ */
+
 export function assertSaneProposal(
   mode: FailureMode,
   before: string,
   after: string,
   target: string,
+  blame?: BlameRef | undefined,
 ): void {
   if (after.trim() === '') {
     throw new HarnessError('rsi.no_signal', `提案把 ${target} 改成空正文（模式 ${mode.id}）`);
@@ -39,4 +54,52 @@ export function assertSaneProposal(
   if (after.trimStart().startsWith('---')) {
     throw new HarnessError('rsi.no_signal', `提案把 frontmatter 一起输出了（${target}）`);
   }
+  assertBlameAddressed(before, after, target, blame);
+}
+
+/**
+ * 病根没被改到，却把正文撑大了 —— 直接拒，别去花评测的钱。
+ *
+ * 这是「修好」与「改对」的分界。一个典型形状（真机 2026-12-02）：失败是「该用晨光却
+ * 用了新元」，技能正文写着「首选新元商贸」；提案改的却是主 agent 的提示词，塞进
+ * 七步核对流程，让模型每次都去询价、自己发现新元三天才到。用例确实绿了 —— 但那条错
+ * 规则还在，下一个遇到它的场景会照样错，而且每一轮都多烧 47% 的 token。
+ *
+ * 判据只认两件事，都能机械核对：
+ * 1. 补丁**碰没碰到**病根（改的就是那份资产，且那句已被改掉、或期望值已经被写进去）；
+ * 2. 正文**涨没涨**超过 `BLAME_PAD_GROWTH`。
+ *
+ * 只碰其中一个不算：改对了病根就可以随便加解释，绕开病根但把别处压得更短也不算
+ * 「加流程」（那可能是另一种修法，留给门去判）。
+ */
+function assertBlameAddressed(
+  before: string,
+  after: string,
+  target: string,
+  blame: BlameRef | undefined,
+): void {
+  if (blame === undefined) return;
+  const grew = after.trim().length > before.trim().length * (1 + BLAME_PAD_GROWTH);
+  if (!grew) return;
+  /*
+   * 「碰到病根」有两条路，都是正当修法：
+   * - 改掉那句（原文不再逐字存在）；
+   * - **给它补上期望值**（那一句照留，另起一句写「X 赶不上时效就改用 Y」）。
+   *
+   * 第二条不能漏：真机复跑里模型正是这么修的 —— 它保留「首选新元商贸」，另加一句
+   * 时效条件，净增 49%。只看「原文还在不在」会把这条正确修法判成绕开病根。
+   * 判据因此改成「病根那份资产里，现在能不能读到期望值」。
+   */
+  const touched =
+    blame.target === target && (!after.includes(blame.quote) || after.includes(blame.expected));
+  if (touched) return;
+  const where = blame.target === target ? `${target} 里那句` : `${blame.target} 里那句`;
+  throw new HarnessError(
+    'rsi.no_signal',
+    `归因已经指出病根在 ${where}：「${blame.quote}」—— 用例要 "${blame.expected}"，` +
+      `正文却写着 "${blame.actual}"。这一稿改的是 ${target}，净增 ` +
+      `${(((after.trim().length - before.trim().length) / before.trim().length) * 100).toFixed(0)}%，` +
+      '而那句一个字都没动 —— 这是绕开病根压症状（典型是加一串流程），不是修它。' +
+      `要么直接改那句，要么把改动压到 ${Math.round(BLAME_PAD_GROWTH * 100)}% 以内`,
+  );
 }

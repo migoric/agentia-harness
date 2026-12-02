@@ -1,0 +1,10 @@
+{
+  "appName": "rsi-warehouse",
+  "model": "deepseek-v4-flash",
+  "endpoint": {
+    "baseURL": "https://api.deepseek.com/anthropic",
+    "apiKeyEnv": "ANTHROPIC_API_KEY"
+  },
+  "maxIterations": 8,
+  "maxCostUsd": 0.3
+}

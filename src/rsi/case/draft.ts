@@ -22,6 +22,7 @@ import {
 import { compose, runCases } from './draft-run.js';
 import {
   assertionKindsOf,
+  dropPatchCopy,
   inferKind,
   redundancyProblem,
   shapeProblem,
@@ -252,6 +253,7 @@ async function draftOne(args: {
   // `expenses.A-201.status=pending` 与 `expenses.{{id}}.status=pending` 在这一行上等价，
   // 后者才对所有行成立 —— 机械可做的替换不该再花一次模型调用让人回来改
   let placeholderNote = '';
+  let copyNote = '';
   if (facts !== undefined && tpl !== undefined) {
     const fixed = placeholderize(assertions, facts, tpl.key);
     if (fixed.replaced.length > 0) {
@@ -268,6 +270,21 @@ async function draftOne(args: {
     ...(costUsd !== undefined ? { costUsd } : {}),
     costKnown,
   });
+  // ③' 抄补丁：判据里出现「只有这份补丁才有的措辞」⇒ 剥掉，剩下的才是业务判据。
+  // 红绿双跑证明不了「换个正确修法这条断言还成立」，所以这一步不能交给它。
+  const copy = dropPatchCopy(assertions, { before: entry.before, after: entry.after });
+  if (copy.dropped.length > 0) {
+    assertions = copy.kept;
+    copyNote = `；剥掉了 ${copy.dropped.length} 条抄补丁的断言（${copy.dropped
+      .map((d) => `「${d.token}」只在这份补丁的措辞里出现`)
+      .join('、')}）—— 它们测的是补丁怎么写，不是业务怎么做`;
+  }
+  if (assertions.length === 0) {
+    return reject(
+      `写出来的断言全在复述这次补丁的措辞${copyNote}。判据要能换个正确修法也成立：` +
+        '请写「世界变成什么」「哪个工具带着哪个参数落地」，不要写补丁要求模型说哪句话',
+    );
+  }
   if (assertions.length > args.maxAssertions) {
     return reject(
       `起草了 ${assertions.length} 条断言，超过上限 ${args.maxAssertions} —— 断言越多，红绿越可能是碰巧`,
@@ -323,7 +340,7 @@ async function draftOne(args: {
     tpl === undefined
       ? ''
       : `（参数化模板 ${target.name}：红跑 ${redCases.length} 行，绿跑全部 ${greenCases.length} 行）`;
-  const note = `${verdict.note}${rowsNote}${placeholderNote}`;
+  const note = `${verdict.note}${rowsNote}${placeholderNote}${copyNote}`;
   const status = ok ? 'verified' : 'rejected';
   // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条，而不是并集
   if (!ok) atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));

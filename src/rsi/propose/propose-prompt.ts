@@ -1,4 +1,6 @@
+import type { BlameRef } from '../detect/blame.js';
 import type { FailureKind, FailureMode, LessonEntry } from '../types.js';
+import { renderBlame } from './blame-prompt.js';
 import { renderNumerals } from './numerals.js';
 import { suggestedRegions } from './region.js';
 import { renderSuccesses, type SuccessEntry } from './successes.js';
@@ -120,6 +122,11 @@ export interface PromptFacts {
   readonly current: string;
   readonly lessons: readonly LessonEntry[];
   readonly shrink: ShrinkPrompt | undefined;
+  /**
+   * 归因已经定位到的病根（`detect/blame.ts`）。只在**当前这份正文就是病根所在**时
+   * 才渲染 —— 病根在别的资产上时，这一段与本文件无关，写进去只会让模型去改别处。
+   */
+  readonly blame?: BlameRef | undefined;
   /** 缺省 = 不知道这个资产还被谁用着，那一节就不出现（不要编） */
   readonly audience?: Audience | undefined;
   /**
@@ -241,7 +248,7 @@ export function renderPrompt(facts: PromptFacts): string {
 
 ## 失败证据
 ${evidence}
-${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderNumerals(current, hints)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderSuccesses(facts.successes ?? [])}${renderShrink(shrink, current)}
+${renderAudience(facts.audience)}${renderToolkit(facts.toolkit)}${renderRegions(regions)}${renderBlame(facts.blame, current)}${renderNumerals(current, hints)}${renderSettings(facts.settings, mode.kind, facts.knobLevel ?? 0)}${renderLessons(lessons)}${renderSuccesses(facts.successes ?? [])}${renderShrink(shrink, current)}
 ## 当前正文（交全文，或用 edits 只改几处）
 """
 ${current}

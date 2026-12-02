@@ -148,3 +148,73 @@ export function shapeProblem(kind: FailureKind, assertions: readonly string[]): 
     '那正是这类失败的形状'
   );
 }
+
+export interface PatchCopyReport {
+  /** 剥掉抄袭项之后剩下的断言 */
+  readonly kept: readonly string[];
+  /** 被剥掉的（原句 + 命中的那个「补丁才有的词」） */
+  readonly dropped: readonly { readonly assertion: string; readonly token: string }[];
+}
+
+/**
+ * 剥掉「拿补丁的模板去拼正则」的断言 —— 它测的是修复的写法，不是业务行为。
+ *
+ * 红绿双跑只能证明「修复前不成立、修复后成立」，证明不了**这条断言在别的正确修法下
+ * 也成立**。于是当修复往正文里塞了一句自证格式时（真机 2026-12-02：`rsi-warehouse`
+ * 的补丁要求回答里写「首选 X：可供量 N 件 → 故选 Y」），起草器就把它拼成
+ * `expect_matches: 首选[\s\S]*故选` —— 红绿当然成立，因为它测的就是那个补丁；
+ * 换任何一个同样正确的修法立刻变红，而账本记的是「已验证」。
+ *
+ * ## 为什么只认这一种
+ *
+ * 判据是「**正则**＋**通配符**」两个条件同时成立：模板里带变量（X、N、Y），模型没法
+ * 照抄，只能用 `[\s\S]*` 把两端缝起来 —— 这个缝合动作就是「我在复述一个模板」的物证。
+ *
+ * 不扩展到 `expect_contains`：修复本来就会引入新行为，而断言那个行为是对的。
+ * 反例就在仓库里（`tests/rsi/rsi-case-draft.test.ts` 的 H-5 那条）：修复让模型先
+ * 「核对订单」，草稿写 `expect_contains: 核对订单` —— 这个词确实只出现在修复后，
+ * 但它描述的是**行为**，任何一个做对这件事的修法都满足它。按「新词」一刀切会把
+ * 这条最好的判据也剥掉。这个边界是有代价的：`expect_contains` 抄模板仍然拦不住，
+ * 留给红绿双跑与人 promote 前那一眼。
+ *
+ * 两条排除：**纯数字不剥**（改对限额时 `expect_contains: 200` 是业务值），
+ * **只删不加的修法**没有新词可抄。
+ */
+export function dropPatchCopy(
+  assertions: readonly string[],
+  fix: { readonly before: string; readonly after: string },
+): PatchCopyReport {
+  const kept: string[] = [];
+  const dropped: { assertion: string; token: string }[] = [];
+  for (const line of assertions) {
+    const colon = line.indexOf(':');
+    const key = colon === -1 ? '' : line.slice(0, colon).trim();
+    if (colon === -1 || key !== 'expect_matches') {
+      kept.push(line);
+      continue;
+    }
+    const literal = line.slice(colon + 1);
+    // 没有通配符就没有「缝合模板」这个动作 —— 那种正则与 contains 是一回事
+    if (!/\[[^\]]*\]|\.\*|\.\+/.test(literal)) {
+      kept.push(line);
+      continue;
+    }
+    const hit = tokensOf(literal).find((t) => !fix.before.includes(t) && fix.after.includes(t));
+    if (hit === undefined) kept.push(line);
+    else dropped.push({ assertion: line, token: hit });
+  }
+  return { kept, dropped };
+}
+
+/** 字面量切词：去掉正则语法，按空白与中文标点断句 */
+function tokensOf(literal: string): string[] {
+  const plain = literal
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\\./g, ' ')
+    .replace(/[(){}*+?|^$.]/g, ' ');
+  return plain
+    .split(/[\s，。、；：！？「」『』（）,.;:!?"'`]+/)
+    .map((t) => t.trim())
+    .filter((t) => t !== '' && !/^[\d.-]+$/.test(t))
+    .filter((t) => (/[\u4e00-\u9fa5]/.test(t) ? t.length >= 2 : t.length >= 4));
+}

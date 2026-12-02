@@ -265,13 +265,34 @@ describe('rsi 轮次回执 · 「经过」不等于「提案目标」（B-2）',
   });
 
   it('omission：两个数都在，且各自的标签不混', () => {
+    // aim 是这一轮**实际提的**那条提案的目标（`patch.target`），由调用方从报告里取
     const line = modeLine(
       mode('omission', [{ target: 'skill:escalation', cases: ['b02'] }]),
       'main',
+      'agent:main',
     );
     assert.match(line, /失败用例最常经过 skill:escalation/);
     assert.match(line, /提案目标 agent:main/);
     assert.doesNotMatch(line, /偏向改/, '「偏向改」是错的标签：它说的不是提案目标');
+  });
+
+  it('omission 但病根在技能：提案目标报技能，不按 kind 猜主 agent', () => {
+    const line = modeLine(
+      mode('omission', [{ target: 'skill:supplier_policy', cases: ['wh01'] }]),
+      'main',
+      'skill:supplier_policy',
+    );
+    assert.match(line, /提案目标 skill:supplier_policy/);
+    assert.match(line, /找到了与用例相反的那句/);
+  });
+
+  it('一条提案都没提出来：不替提案器许目标，只把规则说清', () => {
+    const line = modeLine(
+      mode('omission', [{ target: 'skill:supplier_policy', cases: ['wh01'] }]),
+      'main',
+    );
+    assert.doesNotMatch(line, /提案目标 agent:main/, '没提出提案时不能印一个猜出来的目标');
+    assert.match(line, /候选表首位取决于归因/);
   });
 
   it('非 omission：只报经过，不替提案器许一个目标', () => {

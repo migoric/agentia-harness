@@ -11,6 +11,7 @@ import { HarnessError } from '../../errors.js';
 import { effectiveModel } from '../../run/app.js';
 import { costOf } from '../../run/cost.js';
 import { ensureEndpointEnv } from '../../run/endpoint.js';
+import { blamesOf } from '../detect/blame.js';
 import { type ManifestFacts, manifestFor } from '../record/manifest.js';
 import type { FailureMode, LessonEntry, Proposal } from '../types.js';
 import { applyEdits, parseEdits } from './edits.js';
@@ -203,7 +204,14 @@ export class LlmProposer implements Proposer {
           const tighter = await this.ask({ ...ask, prev: parsed.body }, target.asset, knobLevel);
           if (tighter !== null) parsed = { ...parsed, body: tighter.body };
         }
-        assertSaneProposal(mode, target.body, parsed.body, target.key);
+        assertSaneProposal(
+          mode,
+          target.body,
+          parsed.body,
+          target.key,
+          // 病根与目标选择同源：两处各算一次会分叉，而分叉的那一次通常更松
+          blamesOf(mode.samples, ctx.assets)[0],
+        );
 
         out.push({
           id: `p-${Date.now()}-${seq++}`,
@@ -327,6 +335,11 @@ export class LlmProposer implements Proposer {
       toolkit: toolkitOf(ctx.assets, asset),
       settings: settingFacts(asset, knobLevel, menuOf(ctx.assets)),
       knobLevel,
+      // 病根只在「这份正文就是病根所在」时由提示词自己决定渲不渲染（见 renderBlame）
+      ...(() => {
+        const ref = blamesOf(mode.samples, ctx.assets)[0];
+        return ref === undefined ? {} : { blame: ref };
+      })(),
     });
     const messages: MessageParam[] =
       prev === undefined
