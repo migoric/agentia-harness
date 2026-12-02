@@ -67,6 +67,10 @@ export function check(
     const re = new RegExp(c.expect.matches);
     if (!re.test(out.text)) f.push(`正文不匹配 /${c.expect.matches}/`);
   }
+  for (const m of c.expect.notMatches ?? []) {
+    // 加载期已编译过，这里直接造 —— 判定路径上不再有「坏正则」这条分支
+    if (new RegExp(m).test(out.text)) f.push(`正文不该匹配 /${m}/`);
+  }
   if (remoteBlind) {
     // 与 `effects` 的「验不了」同一类：读数整个缺席时说清是服务端没报，而不是
     // 编一个「实际（无调用）」—— 那句会让人去查 agent，而该查的是服务端版本。

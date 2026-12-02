@@ -36,6 +36,7 @@ const CASE_KEYS: readonly string[] = [
   'expect_tool_args',
   'expect_skills',
   'expect_matches',
+  'expect_not_matches',
   'expect_ok',
   'expect_stop',
   'expect_max_tokens',
@@ -187,6 +188,7 @@ function parseCase(path: string): EvalCase {
   const toolArgsRaw = list(fm, 'expect_tool_args');
   const skills = list(fm, 'expect_skills');
   const matches = scalar(fm, 'expect_matches', path);
+  const notMatches = list(fm, 'expect_not_matches');
   const ok = scalar(fm, 'expect_ok', path);
   const stop = stopReasonsOf(list(fm, 'expect_stop'), path);
   const route = routeOf(scalar(fm, 'route', path), path);
@@ -242,6 +244,29 @@ function parseCase(path: string): EvalCase {
       throw new HarnessError('eval.invalid', `${path}: expect_matches 不是合法正则: ${matches}`, e);
     }
   }
+  // 反向正则同样在加载期编译：写错一条不该等跑到那一步才发现 —— 而更糟的是
+  // 「正则写错了但它不匹配任何东西」，那种用例会**永远通过**（假绿）。
+  for (const m of notMatches) {
+    try {
+      new RegExp(m);
+    } catch (e) {
+      throw new HarnessError(
+        'eval.invalid',
+        `${path}: expect_not_matches 里的 ${JSON.stringify(m)} 不是合法正则` +
+          '（行内数组里每条不能含逗号 —— 量词 `{2,3}` 请写成 `[^,]{2,3}` 或改用单条写法）',
+        e,
+      );
+    }
+  }
+  // 同一条正则既要求匹配又要求不匹配 ⇒ 永远失败，是写错了而不是「严格」
+  for (const m of notMatches) {
+    if (m === matches) {
+      throw new HarnessError(
+        'eval.invalid',
+        `${path}: ${JSON.stringify(m)} 同时出现在 expect_matches 与 expect_not_matches`,
+      );
+    }
+  }
 
   const expect: EvalExpect = {
     ...(contains.length > 0 ? { contains } : {}),
@@ -251,6 +276,7 @@ function parseCase(path: string): EvalCase {
     ...(toolArgs.length > 0 ? { toolArgs } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(matches !== undefined ? { matches } : {}),
+    ...(notMatches.length > 0 ? { notMatches } : {}),
     ...(ok !== undefined ? { ok: ok === 'true' } : {}),
     ...(stop.length > 0 ? { stop } : {}),
     ...(maxTokensNum !== undefined ? { maxTokens: maxTokensNum } : {}),

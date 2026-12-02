@@ -102,6 +102,7 @@ export function assertionsOf(expect: EvalExpect): Record<string, readonly string
   put('expect_contains', expect.contains ?? []);
   put('expect_not_contains', expect.notContains ?? []);
   put('expect_matches', expect.matches === undefined ? [] : [expect.matches]);
+  put('expect_not_matches', expect.notMatches ?? []);
   put('expect_tools', expect.tools ?? []);
   // 冒号而不是等号：加载器写的是「工具名:非负整数」，等号格式会在解析期整份拒掉。
   // 0.8.1 修的是**提示词**里的这一处，渲染侧漏了 —— 带计数的草稿因此必然加载失败。

@@ -22,6 +22,7 @@ export const DRAFT_KEYS = [
   'expect_contains',
   'expect_not_contains',
   'expect_matches',
+  'expect_not_matches',
   'expect_tools',
   'expect_tool_counts',
   'expect_tool_args',

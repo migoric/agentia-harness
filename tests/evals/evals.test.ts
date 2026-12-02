@@ -114,6 +114,20 @@ describe('check —— 断言', () => {
     assert.match(check(evalCase({ matches: 'P[0-9]' }), outcome('判定 PX'))[0] ?? '', /不匹配/);
   });
 
+  it('not_matches 挡住「同一件事的另一种写法」', () => {
+    // 千分位：12800 与 12,800 是同一个数，但子串列举永远会漏一种
+    assert.deepEqual(check(evalCase({ notMatches: ['12,?800'] }), outcome('余额 3200 元')), []);
+    assert.match(
+      check(evalCase({ notMatches: ['12,?800'] }), outcome('金额 12,800 元'))[0] ?? '',
+      /不该匹配 \/12,\?800\//,
+    );
+  });
+
+  it('not_matches 多条一起判（每条独立报错，不是只报第一条）', () => {
+    const f = check(evalCase({ notMatches: ['已退款', '到账'] }), outcome('这笔已退款，明天到账'));
+    assert.equal(f.length, 2);
+  });
+
   it('ok 缺省要求正常收尾', () => {
     const bad = check(
       evalCase({ contains: ['x'] }),
@@ -775,6 +789,23 @@ describe('用例加载 —— 断言字段拼错必须响亮', () => {
   it('expect_matches 非法正则在加载期就炸（不能等用例跑到一半才崩）', () => {
     const dir = evalProject("expect_matches: '['");
     assertEvalError(() => loadEvalCases(join(dir, 'evals')), /不是合法正则/);
+  });
+
+  it('expect_not_matches 非法正则同样在加载期炸（写坏的反向断言会永远通过）', () => {
+    const dir = evalProject("expect_not_matches: '['");
+    assertEvalError(() => loadEvalCases(join(dir, 'evals')), /不是合法正则/);
+  });
+
+  it('expect_not_matches 单值与多值都读得对', () => {
+    const one = evalProject('expect_not_matches: 已退款');
+    assert.deepEqual(loadEvalCases(join(one, 'evals'))[0]?.expect.notMatches, ['已退款']);
+    const many = evalProject('expect_not_matches: [已退款, 到账]');
+    assert.deepEqual(loadEvalCases(join(many, 'evals'))[0]?.expect.notMatches, ['已退款', '到账']);
+  });
+
+  it('同一条正则既要求匹配又要求不匹配 ⇒ 拒绝（永远失败的用例）', () => {
+    const dir = evalProject('expect_matches: 结论\nexpect_not_matches: [结论]');
+    assertEvalError(() => loadEvalCases(join(dir, 'evals')), /同时出现在/);
   });
 
   it('expect_stop 拼错 ⇒ 当场拒绝并列出可选值（否则这条用例永远不通过）', () => {

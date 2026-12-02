@@ -19,6 +19,19 @@ export interface EvalExpect {
   readonly contains?: readonly string[];
   readonly notContains?: readonly string[];
   readonly matches?: string;
+  /**
+   * 正文**不得匹配**的正则（`expect_not_matches`，每条一个）。
+   *
+   * 为什么不能靠 `expect_not_contains` 手工列举：业务文本里的同一件事有无数种写法。
+   * 2026-12-02 在真实资产上，模型对「这笔钱」说过 `12800` / `12,800` / `12,800.00`
+   * 三种，对「查不到」说过「查不到」「没能查到」「系统没有返回」三种 —— 用子串列举
+   * 每次都要补一条，而漏掉的那一种就是**假绿**：断言过了，模型其实说错了。
+   *
+   * 用数组而不是单个：一条用例常常要同时挡几类（金额千分位 + 币种错位 + 「已退款」）。
+   * `expect_matches` 是单个是因为「必须匹配」写两条等价于写一条更长的正则，
+   * 而「不得匹配」写两条是两件不同的事。
+   */
+  readonly notMatches?: readonly string[];
   /** 必须出现的工具名，按出现顺序（子序列匹配，允许中间夹别的调用） */
   readonly tools?: readonly string[];
   /** 工具名 → **精确**调用次数（与 `tools` 的子序列语义不同，刻意分开） */

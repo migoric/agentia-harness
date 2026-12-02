@@ -57,6 +57,7 @@ const KEY_SHORT: Readonly<Record<string, string>> = {
   expect_contains: 'contains',
   expect_not_contains: 'notContains',
   expect_matches: 'matches',
+  expect_not_matches: 'notMatches',
   expect_tools: 'tools',
   expect_tool_counts: 'toolCounts',
   expect_tool_args: 'toolArgs',

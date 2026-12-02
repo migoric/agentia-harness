@@ -10,6 +10,7 @@ import { loadConfig } from '../../src/config/index.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
 import { createRunner } from '../../src/run/runner.ts';
+import { buildStubTools } from '../../src/run/stub/stub-tool.ts';
 import { StubWorld } from '../../src/run/stub/stub-world.ts';
 
 /**
@@ -359,4 +360,167 @@ describe('用例侧 —— seed 与 effects 的解析', () => {
       (e: unknown) => (e as { code?: string }).code === 'eval.invalid',
     );
   });
+});
+
+describe('工具桩 —— 查不到是业务答案，不是系统故障', () => {
+  const LOOKUP = JSON.stringify({
+    description: '按发票号查金额',
+    input: { invoiceId: 'string' },
+    returns: '发票 {{args.invoiceId}} 金额 {{inv.{{args.invoiceId}}.amount}}',
+    not_found: '没有找到发票 {{args.invoiceId}}（请确认票号）',
+    normalize: { invoiceId: ['trim', 'upper'] },
+  });
+
+  function toolFor(body: string, seed: { path: string; value: unknown }[] = []) {
+    const root = project({ 'tools/x.json': body });
+    const world = new StubWorld();
+    world.reset(seed as never);
+    const tool = buildStubTools(discoverStubs(join(root, 'tools')), world)[0];
+    assert.ok(tool, '桩没读出来');
+    return { tool, world };
+  }
+
+  const SEED = [{ path: 'inv.INV-1001.amount', value: 12800 }];
+
+  it('世界里查得到 ⇒ 照常渲染模板', async () => {
+    const { tool } = toolFor(LOOKUP, SEED);
+    assert.equal(await tool.run({ invoiceId: 'INV-1001' }), '发票 INV-1001 金额 12800');
+  });
+
+  it('世界里有这个参数、但没有这个票号 ⇒ 回 not_found 的话术（不抛）', async () => {
+    const { tool } = toolFor(LOOKUP, SEED);
+    assert.equal(await tool.run({ invoiceId: 'INV-9999' }), '没有找到发票 INV-9999（请确认票号）');
+  });
+
+  it('没声明 not_found ⇒ 保持严格：抛错（默认不放宽）', async () => {
+    // 无副作用、returns 直接读世界：世界没有 ⇒ 没人兜底，必须抛
+    const strict = JSON.stringify({
+      description: 'd',
+      input: { id: 'string' },
+      returns: '当前 {{orders.{{args.id}}.status}}',
+    });
+    const { tool } = toolFor(strict);
+    await assert.rejects(async () => tool.run({ id: '42' }), /不存在的 orders\.42/);
+  });
+
+  it('降级发生在写世界之前：查不到时一个副作用都不落', async () => {
+    const body = JSON.stringify({
+      description: 'd',
+      input: { id: 'string' },
+      returns: '{{a.{{args.id}}.x}}',
+      effects: [{ set: 'b.{{args.id}}.y', to: 'z' }],
+      not_found: '没有 {{args.id}}',
+    });
+    const { tool, world } = toolFor(body);
+    assert.equal(await tool.run({ id: '9' }), '没有 9');
+    assert.equal(world.get('b.9.y'), undefined, '降级之后不该留下写了一半的世界');
+  });
+
+  it('normalize 让「大小写 + 空格」与真实工具一致（真实桩会 trim/upper 再查库）', async () => {
+    const { tool } = toolFor(LOOKUP, SEED);
+    assert.equal(await tool.run({ invoiceId: ' inv-1001 ' }), '发票 INV-1001 金额 12800');
+  });
+
+  it('缺实参不是「查不到」：照样抛（否则模型漏传参数永远测不出来）', async () => {
+    const { tool } = toolFor(LOOKUP, SEED);
+    await assert.rejects(async () => tool.run({}), /实参里没有/);
+  });
+
+  const bad: readonly [string, string, RegExp][] = [
+    [
+      'not_found 里引用了世界（降级自己会失败）',
+      JSON.stringify({ description: 'd', returns: 'r', not_found: '{{a.b}}' }),
+      /只能引用/,
+    ],
+    [
+      'normalize 的键不在 input 里（规则永不生效）',
+      JSON.stringify({
+        description: 'd',
+        returns: 'r',
+        input: { a: 'string' },
+        normalize: { b: 'trim' },
+      }),
+      /不在 input 里/,
+    ],
+    [
+      'normalize 用了不认识的操作',
+      JSON.stringify({
+        description: 'd',
+        returns: 'r',
+        input: { a: 'string' },
+        normalize: { a: 'slug' },
+      }),
+      /不认识/,
+    ],
+    [
+      'approval 写成 true（不会挂起，但人以为测到了）',
+      JSON.stringify({ description: 'd', returns: 'r', approval: true }),
+      /只能写 "required"/,
+    ],
+  ];
+  for (const [label, body, pattern] of bad) {
+    it(`拒绝：${label}`, () => {
+      const root = project({ 'tools/x.json': body });
+      assert.throws(
+        () => discoverStubs(join(root, 'tools')),
+        (e: unknown) => {
+          assert.equal((e as { code?: string }).code, 'asset.invalid');
+          assert.match((e as Error).message, pattern);
+          return true;
+        },
+      );
+    });
+  }
+});
+
+describe('工具桩 —— 审批挂起（suspended 的第一个生产者）', () => {
+  const APPROVAL = JSON.stringify({
+    description: '对发票发起退款（不可逆，走人工审批）',
+    input: { invoiceId: 'string' },
+    returns: '退款申请已提交',
+    approval: 'required',
+    effects: [{ set: 'refunds.{{args.invoiceId}}.status', to: 'pending' }],
+  });
+
+  it('approval: required ⇒ 透传给引擎（它才是挂起的执行者）', () => {
+    const root = project({ 'tools/issue_refund.json': APPROVAL });
+    const world = new StubWorld();
+    world.reset([]);
+    const tool = buildStubTools(discoverStubs(join(root, 'tools')), world)[0];
+    assert.equal(tool?.approval, 'required');
+  });
+
+  it('没声明 ⇒ 不带 approval 字段（不会莫名挂起）', () => {
+    const root = project({ 'tools/refund_order.json': REFUND_STUB });
+    const world = new StubWorld();
+    world.reset([]);
+    const tool = buildStubTools(discoverStubs(join(root, 'tools')), world)[0];
+    assert.equal(tool?.approval, undefined);
+  });
+});
+
+describe('工具桩 —— 新字段进指纹', () => {
+  const base = {
+    description: 'd',
+    input: { id: 'string' },
+    returns: 'r',
+  };
+  const variants: readonly [string, Record<string, unknown>][] = [
+    ['not_found', { ...base, not_found: '没有' }],
+    ['normalize', { ...base, normalize: { id: 'trim' } }],
+    ['approval', { ...base, approval: 'required' }],
+  ];
+  it('什么改动都会让指纹变（否则「换了降级话术」会被读成模型退步）', () => {
+    const plain = discoverStubsFrom(base).fingerprint;
+    for (const [label, body] of variants) {
+      assert.notEqual(discoverStubsFrom(body).fingerprint, plain, `${label} 没进指纹`);
+    }
+  });
+
+  function discoverStubsFrom(body: Record<string, unknown>) {
+    const root = project({ 'tools/x.json': JSON.stringify(body) });
+    const s = discoverStubs(join(root, 'tools'))[0];
+    assert.ok(s);
+    return s;
+  }
 });
