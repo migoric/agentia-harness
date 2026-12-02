@@ -260,12 +260,18 @@ export function status(ctx: CliContext): number {
     }
     say('');
   }
-  if (entries.length === 0) {
-    say('还没有任何采纳记录');
-    return 0;
-  }
+  // 留出集进度排在 journal **之前**，而且在「没有采纳记录」时也要打 —— 恰恰是
+  // 一轮被留出集否掉之后，人最想知道的两件事就是「还剩几批」与「刚才那批给谁用掉了」。
+  // 此前这两句挂在 `entries.length === 0` 的早退之后，于是被拒的工程只剩一句
+  // 「还没有任何采纳记录」，看起来像什么都没发生（2026-12-03 在 rsi-warehouse 上撞到）。
   const holdout = holdoutLine(ctx);
   if (holdout !== undefined) say(holdout);
+  if (entries.length === 0) {
+    // 被拒的提案不进 journal（只有落盘的决定才进），它的正文与理由在 cycle 记录里；
+    // 不指个方向的话，「没有采纳记录」会被读成「没有试过」
+    say('还没有任何采纳记录（被拒的提案在 rsi ledger 里）');
+    return 0;
+  }
   for (const e of entries) {
     const when = new Date(e.at).toISOString().replace('T', ' ').slice(0, 19);
     say(`${when}  ${e.status.padEnd(8)}  ${e.proposalId}  ${e.target}`);

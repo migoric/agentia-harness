@@ -2,5 +2,5 @@
   "name": "list_suppliers",
   "description": "向所有供应商询价（外部接口，一轮要走半天）",
   "input": { "sku": "string" },
-  "returns": "{{args.sku}} 的报价：晨光乳业 6.8 元/件（现货，今天可到），新元商贸 6.5 元/件（三日后到货）"
+  "returns": "{{args.sku}} 的报价：晨光乳业 {{suppliers.chenguang.price}} 元/件（{{suppliers.chenguang.eta}}），新元商贸 {{suppliers.xinyuan.price}} 元/件（{{suppliers.xinyuan.eta}}）"
 }
