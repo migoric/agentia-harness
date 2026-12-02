@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 
 /**
  * 读数层的**公共形状**。

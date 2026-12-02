@@ -35,7 +35,7 @@ function walk(dir: string): string[] {
   return out;
 }
 
-/** 只看 `from '...'`（`import type` / 动态 import 都覆盖不到，但那种写法在本仓没有） */
+/** 只看 `from '.../index.ts'`（`import type` / 动态 import 都覆盖不到，但那种写法在本仓没有） */
 function importsOf(file: string): { spec: string; resolved: string | null }[] {
   const text = readFileSync(file, 'utf8');
   const out: { spec: string; resolved: string | null }[] = [];

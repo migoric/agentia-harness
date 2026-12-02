@@ -1,4 +1,4 @@
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import { type AcquiredLock, acquireWorkerLock, HEARTBEAT_MS } from './worker-lock.js';
 
 /**

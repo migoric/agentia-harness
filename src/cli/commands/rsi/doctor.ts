@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { WorkspacePaths } from '../../../config.js';
+import type { WorkspacePaths } from '../../../config/index.js';
 import { describeError } from '../../../errors.js';
 import { loadEvalCases } from '../../../evals/case/load.js';
 import { classifyAcceptRecovery } from '../../../rsi/accept/commit.js';
@@ -11,7 +11,7 @@ import { readSpendWindow } from '../../../rsi/record/spend-ledger.js';
 import { describeWorker } from '../../../rsi/record/worker-lock.js';
 import { boolFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
-import { json, say, warn } from '../../output.js';
+import { json, say, warn } from '../../render/output.js';
 
 /**
  * `rsi doctor` —— 「现在能不能安全开跑、为什么不能」。

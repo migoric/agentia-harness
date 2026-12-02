@@ -6,11 +6,11 @@ import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { discoverStubs, interpolate } from '../../src/assets/tool-stub.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
 import { createRunner } from '../../src/run/runner.ts';
-import { StubWorld } from '../../src/run/stub-world.ts';
+import { StubWorld } from '../../src/run/stub/stub-world.ts';
 
 /**
  * 工具桩 —— 业务 agent 能被真正验收的那一层。

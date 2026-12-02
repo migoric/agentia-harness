@@ -1,6 +1,6 @@
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import type { ManifestFacts } from '../record/manifest.js';
 import type { FailureMode, LessonEntry, Proposal } from '../types.js';
 import type { Proposer } from './propose.js';

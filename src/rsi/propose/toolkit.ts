@@ -1,5 +1,5 @@
 import type { Asset, AssetSet } from '../../assets/types.js';
-import { visibleStubs } from '../../run/tools.js';
+import { visibleStubs } from '../../run/assembly/tools.js';
 
 /**
  * 这个资产**实际**能用到的工具清单 —— 回灌给提案器的那一份事实。

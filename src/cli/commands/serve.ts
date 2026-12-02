@@ -1,7 +1,7 @@
 import { startServer } from '../../server/serve.js';
 import { numFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
-import { say } from '../output.js';
+import { say } from '../render/output.js';
 import { requireModel } from '../require-model.js';
 import { describeStore } from './db.js';
 

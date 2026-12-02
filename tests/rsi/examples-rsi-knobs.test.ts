@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
-import { assemblyMenu } from '../../src/run/menu-tree.ts';
+import { assemblyMenu } from '../../src/run/probe/menu-tree.ts';
 
 /**
  * `examples/rsi-knobs` 的形状守卫 —— 这个工程是**实验装置**，不是生产模板。

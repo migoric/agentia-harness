@@ -8,19 +8,19 @@ import {
   type Trace,
 } from '@migor/agentia';
 import type { AgentAsset, AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import type { Assignment } from '../util/kv.js';
-import { buildApp } from './app.js';
-import { costOf, usageReported } from './cost.js';
-import { ensureEndpointEnv } from './endpoint.js';
-import { type AssemblyMenu, assemblyMenu } from './menu-tree.js';
-import { modelUsage } from './model-read.js';
-import type { StopReason } from './stop-reason.js';
-import { StubWorld } from './stub-world.js';
-import type { ToolInvocation } from './tool-events.js';
-import { costNoteOf, delegationFields, emptyTrace, tokensOf } from './trace-facts.js';
-import { mergeTraces } from './trace-merge.js';
-import { capabilityHits } from './trace-read.js';
+import { buildApp } from './assembly/app.js';
+import { costOf, usageReported } from './trace/cost.js';
+import { ensureEndpointEnv } from './probe/endpoint.js';
+import { type AssemblyMenu, assemblyMenu } from './probe/menu-tree.js';
+import { modelUsage } from './probe/model-read.js';
+import type { StopReason } from './trace/stop-reason.js';
+import { StubWorld } from './stub/stub-world.js';
+import type { ToolInvocation } from './trace/tool-events.js';
+import { costNoteOf, delegationFields, emptyTrace, tokensOf } from './trace/trace-facts.js';
+import { mergeTraces } from './trace/trace-merge.js';
+import { capabilityHits } from './trace/trace-read.js';
 
 /**
  * 跑一次任务 —— harness 里所有东西（评测、RSI 验证、CLI、server）都走这一条路。

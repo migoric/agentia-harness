@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { startServer } from '../../src/server/serve.ts';
 import { cleanupFixtures, storeFixture } from '../helpers/store-fixture.ts';
 

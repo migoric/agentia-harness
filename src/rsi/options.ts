@@ -7,7 +7,7 @@
 
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import type { GateOptions } from '../evals/gate/gate.js';
 import type { SuiteTuning } from '../evals/run/run.js';
 import type { CaseRunner } from '../run/case-runner.js';

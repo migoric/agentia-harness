@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
 import { findAsset } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { type GateOptions, gate } from '../../evals/gate/gate.js';
 import { significance } from '../../evals/gate/significance.js';
@@ -11,7 +11,7 @@ import { noisyRouteNote, routeDropNote } from '../../evals/report/route-slices.j
 import { pickTuning, runSuite, type SuiteTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
 import type { CaseRunner } from '../../run/case-runner.js';
-import { unpricedHint } from '../../run/endpoint.js';
+import { unpricedHint } from '../../run/probe/endpoint.js';
 import { menuOf } from '../propose/knob-add.js';
 import { knobBlocked, knobUnconfirmed, MAX_KNOB_LEVEL } from '../propose/knobs.js';
 import { isShrinkPatch } from '../propose/shrink.js';

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { diffTraces, type Span, type Trace } from '@migor/agentia';
-import { renderDiff } from '../../src/cli/render.js';
+import { renderDiff } from '../../src/cli/render/render.js';
 import { runCli } from '../support/cli.js';
 
 /**

@@ -7,7 +7,7 @@ import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { regress } from '../../src/cli/commands/rsi/inspect.ts';
 import { acceptFrom } from '../../src/cli/commands/rsi/manual.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { appendRun } from '../../src/evals/report/history.ts';
 import { summarize } from '../../src/evals/report/report.ts';
 import type { CaseResult } from '../../src/evals/types.ts';

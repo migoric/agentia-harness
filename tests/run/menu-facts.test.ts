@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Span, Trace } from '@migor/agentia';
-import { renderComparison } from '../../src/cli/render.js';
+import { renderComparison } from '../../src/cli/render/render.js';
 import { gate } from '../../src/evals/gate/gate.js';
 import { summarize } from '../../src/evals/report/report.js';
 import type { CaseResult } from '../../src/evals/types.js';
-import { menuFacts } from '../../src/run/menu-read.js';
+import { menuFacts } from '../../src/run/probe/menu-read.js';
 
 /**
  * 菜单签名 / 提示词资产版本 —— 可比性判断的另外两半。

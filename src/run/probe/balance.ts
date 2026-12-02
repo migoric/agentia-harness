@@ -30,8 +30,8 @@
  * 恰好是没配过任何东西的人。所以地址按 `endpoint.baseURL` 推导，配了 URL 才覆盖。
  */
 
-import type { HarnessConfig } from '../config.js';
-import { DEFAULT_PER_USD } from '../config-balance.js';
+import type { HarnessConfig } from '../../config/index.js';
+import { DEFAULT_PER_USD } from '../../config/balance.js';
 
 export interface BalanceEntry {
   readonly currency: string;

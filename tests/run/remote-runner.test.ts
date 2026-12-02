@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRemoteRunner } from '../../src/run/remote.ts';
+import { createRemoteRunner } from '../../src/run/remote/remote.ts';
 
 function fakeFetch(
   body: unknown,

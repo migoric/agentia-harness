@@ -8,7 +8,7 @@ import {
 } from '../../assets/lockfile.js';
 import { boolFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
-import { say } from '../output.js';
+import { say } from '../render/output.js';
 
 /**
  * `harness lock` / `harness lock --check`。

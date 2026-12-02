@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { createRunner } from '../../src/run/runner.ts';
-import { buildTools } from '../../src/run/tools.ts';
+import { buildTools } from '../../src/run/assembly/tools.ts';
 
 const USAGE = {
   input_tokens: 10,

@@ -6,8 +6,8 @@ import { loadEvalCases, TURN_SEPARATOR } from '../../evals/case/load.js';
 import type { EvalReport } from '../../evals/types.js';
 import { boolFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
-import { json, say } from '../output.js';
-import { findTrace } from '../traces.js';
+import { json, say } from '../render/output.js';
+import { findTrace } from '../diagnose/traces.js';
 
 /**
  * `harness harvest <traceId>` —— 把一条失败 trace 回流成回归用例。

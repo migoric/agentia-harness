@@ -12,15 +12,15 @@
  * 不该被开关挡住。
  */
 
-import type { AssetSet } from '../assets/types.js';
-import { HarnessError } from '../errors.js';
-import type { StageHook } from '../rsi/types.js';
-import { type PreflightRow, RemoteStager, remoteToken } from '../rsi/verify/remote.js';
-import type { CaseRunner } from '../run/case-runner.js';
-import { createRemoteRunner } from '../run/remote.js';
-import { boolFlag, strFlag } from './args.js';
-import { assetsOf, type CliContext } from './context.js';
-import { warn } from './output.js';
+import type { AssetSet } from '../../assets/types.js';
+import { HarnessError } from '../../errors.js';
+import type { StageHook } from '../../rsi/types.js';
+import { type PreflightRow, RemoteStager, remoteToken } from '../../rsi/verify/remote.js';
+import type { CaseRunner } from '../../run/case-runner.js';
+import { createRemoteRunner } from '../../run/remote/remote.js';
+import { boolFlag, strFlag } from '../args.js';
+import { assetsOf, type CliContext } from '../context.js';
+import { warn } from '../render/output.js';
 
 export interface RemoteStage {
   readonly runner: CaseRunner;

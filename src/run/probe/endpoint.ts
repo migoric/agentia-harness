@@ -1,6 +1,6 @@
 import { DEFAULT_PRICING } from '@migor/agentia';
-import type { HarnessConfig } from '../config.js';
-import { HarnessError } from '../errors.js';
+import type { HarnessConfig } from '../../config/index.js';
+import { HarnessError } from '../../errors.js';
 
 /**
  * 端点 —— 把配置里的 `endpoint` 段接到 agentia 实际读的地方。

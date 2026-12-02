@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { type Fail, objectAt, onlyKeys, readJsonObject, requiredText } from '../../util/shape.js';
 import { atomicWrite } from '../record/journal.js';

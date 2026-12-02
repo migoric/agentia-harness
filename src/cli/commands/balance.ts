@@ -1,8 +1,8 @@
-import { DEFAULT_PER_USD } from '../../config-balance.js';
+import { DEFAULT_PER_USD } from '../../config/balance.js';
 import { HarnessError } from '../../errors.js';
-import { balanceUrlOf, readBalance } from '../../run/balance.js';
+import { balanceUrlOf, readBalance } from '../../run/probe/balance.js';
 import type { CliContext } from '../context.js';
-import { json, say } from '../output.js';
+import { json, say } from '../render/output.js';
 
 /**
  * `harness balance` —— 账户里还有多少钱。

@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import { HarnessError } from '../errors.js';
 import { createRunner, type Runner, type RunOutcome } from '../run/runner.js';
 import { openReadStore, type ReadStore } from '../store/index.js';

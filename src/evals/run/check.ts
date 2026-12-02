@@ -1,5 +1,5 @@
 import type { RunOutcome } from '../../run/runner.js';
-import { toolInvocations } from '../../run/tool-events.js';
+import { toolInvocations } from '../../run/trace/tool-events.js';
 import type { EffectReading, EvalCase } from '../types.js';
 
 /**

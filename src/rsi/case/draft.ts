@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../../evals/case/load.js';
 import type { SuiteTuning } from '../../evals/run/run.js';

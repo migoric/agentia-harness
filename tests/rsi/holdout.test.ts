@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { acceptProposal, readJournal, revertLast } from '../../src/rsi/accept/accept.ts';
 import { runCycle } from '../../src/rsi/loop.ts';
 import { readLedger } from '../../src/rsi/record/ledger.ts';

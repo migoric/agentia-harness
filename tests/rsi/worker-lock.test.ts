@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from '
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { atomicWrite } from '../../src/rsi/record/journal.ts';
 import {
   acquireWorkerLock,
@@ -31,7 +31,7 @@ function project(): string {
 /** 子进程：拿锁 → 打印 GOT → 持有 1.5s → 释放 */
 function runChild(root: string): Promise<{ code: number; out: string }> {
   const script = `
-import { loadConfig } from ${JSON.stringify(join(import.meta.dirname, '..', '..', 'src', 'config.ts'))};
+import { loadConfig } from ${JSON.stringify(join(import.meta.dirname, '..', '..', 'src', 'config', 'index.ts'))};
 import { acquireWorkerLock } from ${JSON.stringify(join(import.meta.dirname, '..', '..', 'src', 'rsi', 'record', 'worker-lock.ts'))};
 const cfg = loadConfig(${JSON.stringify(root)});
 try {

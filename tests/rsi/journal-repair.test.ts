@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { type HarnessConfig, loadConfig } from '../../src/config.ts';
+import { type HarnessConfig, loadConfig } from '../../src/config/index.ts';
 import { HarnessError } from '../../src/errors.ts';
 import { journalPath, readJournal, repairJournal } from '../../src/rsi/record/journal.ts';
 import { runCli, tmpProject } from '../support/cli.ts';

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { HarnessError } from '../../src/errors.ts';
 import { assertBudgetEnforceable } from '../../src/rsi/budget/budget-guard.ts';
 

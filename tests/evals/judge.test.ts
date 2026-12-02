@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { type ModelClient, scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { judgeOnce, readRubric } from '../../src/evals/judge/judge.ts';
 import { pickTuning, runSuite } from '../../src/evals/run/run.ts';

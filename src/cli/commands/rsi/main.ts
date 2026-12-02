@@ -1,4 +1,4 @@
-import { DEFAULT_PER_USD } from '../../../config-balance.js';
+import { DEFAULT_PER_USD } from '../../../config/balance.js';
 import { HarnessError } from '../../../errors.js';
 import { lowBalanceWarning } from '../../../rsi/budget/billing.js';
 import { assertBudgetEnforceable } from '../../../rsi/budget/budget-guard.js';
@@ -9,7 +9,7 @@ import { LlmProposer } from '../../../rsi/propose/propose.js';
 import { readCycles } from '../../../rsi/record/cycles.js';
 import { withRsiLock, withRsiLockAsync } from '../../../rsi/record/lock-guard.js';
 import type { CycleReport, FailureMode, VerifyOutcome } from '../../../rsi/types.js';
-import { readBalance } from '../../../run/balance.js';
+import { readBalance } from '../../../run/probe/balance.js';
 import { usd } from '../../../util/usd.js';
 import { boolFlag, numFlag, strFlag } from '../../args.js';
 import { modeLine } from './mode-line.js';
@@ -18,8 +18,8 @@ import { modeLine } from './mode-line.js';
 export { modeLine };
 
 import { assetsOf, type CliContext } from '../../context.js';
-import { json, say, warn } from '../../output.js';
-import { maybeRemoteStage, type RemoteStage } from '../../remote-stage.js';
+import { json, say, warn } from '../../render/output.js';
+import { maybeRemoteStage, type RemoteStage } from '../../remote/remote-stage.js';
 import { requireModel } from '../../require-model.js';
 import { tuningOf } from '../run.js';
 import { rsiCaseCommand } from './case.js';

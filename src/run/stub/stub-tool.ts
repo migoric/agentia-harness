@@ -1,6 +1,6 @@
 import type { AgentTool } from '@migor/agentia';
-import { interpolate, type ToolStubAsset } from '../assets/tool-stub.js';
-import { parseValue } from '../util/kv.js';
+import { interpolate, type ToolStubAsset } from '../../assets/tool-stub.js';
+import { parseValue } from '../../util/kv.js';
 import type { StubWorld } from './stub-world.js';
 
 /**

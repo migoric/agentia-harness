@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.js';
-import { loadConfig } from '../../src/config.js';
+import { loadConfig } from '../../src/config/index.js';
 import type { EvalReport } from '../../src/evals/types.js';
 import type { Proposal } from '../../src/rsi/types.js';
 import { withStage } from '../../src/rsi/verify/stage.js';

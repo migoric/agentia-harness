@@ -25,10 +25,10 @@
  *    两处装配，合起来算一个会让「从其中一个摘掉」看起来毫无变化。
  */
 
-import type { ToolStubAsset } from '../assets/tool-stub.js';
-import type { AgentAsset, AssetSet } from '../assets/types.js';
-import { fingerprint } from '../util/hash.js';
-import { visibleStubs } from './tools.js';
+import type { ToolStubAsset } from '../../assets/tool-stub.js';
+import type { AgentAsset, AssetSet } from '../../assets/types.js';
+import { fingerprint } from '../../util/hash.js';
+import { visibleStubs } from '../assembly/tools.js';
 
 export interface AssemblyMenu {
   /** 给人读的紧凑树（`agent:name[孩子...]`），进报告与 CLI */

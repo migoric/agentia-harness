@@ -1,6 +1,6 @@
-import type { WorkspacePaths } from '../../../config.js';
+import type { WorkspacePaths } from '../../../config/index.js';
 import { recoverAccept } from '../../../rsi/accept/commit.js';
-import { warn } from '../../output.js';
+import { warn } from '../../render/output.js';
 
 /**
  * 每个写入口开跑前的自愈：把「上次崩溃留下的采纳中间态」补到与磁盘一致。

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { PgClient } from '@migor/agentia-pg';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import { HarnessError } from '../errors.js';
 import { readCycles } from '../rsi/record/cycles.js';
 import { readJournal } from '../rsi/record/journal.js';

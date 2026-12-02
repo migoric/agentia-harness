@@ -2,7 +2,7 @@ import { HarnessError } from '../../errors.js';
 import { buildEvidenceCorpus } from '../../rsi/detect/evidence.js';
 import { boolFlag, strFlag } from '../args.js';
 import type { CliContext } from '../context.js';
-import { json, say, warn } from '../output.js';
+import { json, say, warn } from '../render/output.js';
 import { readReport } from './observe.js';
 
 /**

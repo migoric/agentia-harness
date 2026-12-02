@@ -13,7 +13,7 @@ import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { readLock } from '../../src/assets/lockfile.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
 import {
   acceptManually,

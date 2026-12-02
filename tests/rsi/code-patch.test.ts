@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { evalCommand } from '../../src/cli/commands/patch.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { isHarnessError } from '../../src/errors.js';
 import { applyCodePatch, revertLastCode } from '../../src/rsi/code/apply.ts';
 import { parsePatch } from '../../src/rsi/code/diff.ts';

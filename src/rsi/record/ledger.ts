@@ -31,7 +31,7 @@ function loadOutcomes(config: WorkspacePaths): {
   return { verified, accepted };
 }
 
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import type { ChangeManifest, JournalEntry, LessonEntry, VerifyOutcome } from '../types.js';
 import { readCycles } from './cycles.js';
 import { readJournal } from './journal.js';

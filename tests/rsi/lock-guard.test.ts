@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { holdRsiLock, withRsiLock, withRsiLockAsync } from '../../src/rsi/record/lock-guard.ts';
 import { describeWorker } from '../../src/rsi/record/worker-lock.ts';
 

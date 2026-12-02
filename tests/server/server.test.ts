@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { type ModelClient, scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { type ServerOptions, startServer } from '../../src/server/serve.ts';
 
 /**

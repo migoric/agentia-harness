@@ -1,13 +1,13 @@
 import type { Trace } from '@migor/agentia';
-import { HarnessError } from '../errors.js';
-import type { CaseRunner } from './case-runner.js';
-import { costOf } from './cost.js';
+import { HarnessError } from '../../errors.js';
+import type { CaseRunner } from '../case-runner.js';
+import { costOf } from '../trace/cost.js';
 import { A2AClient, isPending, messageIdOf } from './remote-a2a.js';
 import { type A2AResult, capabilitiesOf, pollTaskIdOf, readingsOf } from './remote-metadata.js';
-import type { CostNote, RunOutcome } from './runner.js';
-import type { StopReason } from './stop-reason.js';
-import { mergeTraces } from './trace-merge.js';
-import { mergeToolReadings } from './turn-merge.js';
+import type { CostNote, RunOutcome } from '../runner.js';
+import type { StopReason } from '../trace/stop-reason.js';
+import { mergeTraces } from '../trace/trace-merge.js';
+import { mergeToolReadings } from '../turn-merge.js';
 
 /**
  * 把 **远程服务** 当一个 runner 用：`harness eval --remote <url>` 的实现。

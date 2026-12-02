@@ -1,6 +1,6 @@
 import { setFingerprint } from '../../assets/discover.js';
 import { type AssetSet, findAsset } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { fingerprint } from '../../util/hash.js';
 import { revertAsset } from '../propose/settings.js';

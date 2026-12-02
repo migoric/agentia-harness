@@ -6,7 +6,7 @@
  * 全仓唯一该出现「哪些断言存在」的地方）。
  */
 
-import type { StopReason } from '../../run/stop-reason.js';
+import type { StopReason } from '../../run/trace/stop-reason.js';
 import type { Assignment as KvAssignment } from '../../util/kv.js';
 
 export interface ToolArgExpect {

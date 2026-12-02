@@ -1,5 +1,5 @@
 import { assertPgClient, type PgClient } from '@migor/agentia-pg';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import { HarnessError } from '../errors.js';
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.js';
 import { splitStatements } from './sql-split.js';

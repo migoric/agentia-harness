@@ -10,8 +10,8 @@ import type { CycleReport } from '../../../rsi/types.js';
 import { usd } from '../../../util/usd.js';
 import { boolFlag, numFlag, strFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
-import { say, warn } from '../../output.js';
-import type { RemoteStage } from '../../remote-stage.js';
+import { say, warn } from '../../render/output.js';
+import type { RemoteStage } from '../../remote/remote-stage.js';
 import { tuningOf } from '../run.js';
 import { announceRecovery } from './recover.js';
 

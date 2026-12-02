@@ -10,7 +10,7 @@
  * 400 行（`tests/architecture.test.ts`）不是洁癖，它逼着「钱」这一层独立成模块。
  */
 
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import type { CycleBudget, CycleReport } from '../types.js';
 import type { CostMeter } from './billing.js';
 import { openMeter } from './billing.js';

@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { discoverAssets } from '../assets/discover.js';
 import { buildLock, writeLock } from '../assets/lockfile.js';
-import { loadConfig } from '../config.js';
-import { say } from './output.js';
+import { loadConfig } from '../config/index.js';
+import { say } from './render/output.js';
 
 /**
  * `harness init` —— 生成一个立刻能跑的最小工程。

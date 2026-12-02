@@ -1,6 +1,6 @@
 import type { DiffEntry, Span, Trace, TraceDiff } from '@migor/agentia';
-import type { GateResult } from '../evals/gate/gate.js';
-import type { CaseResult, EvalReport } from '../evals/types.js';
+import type { GateResult } from '../../evals/gate/gate.js';
+import type { CaseResult, EvalReport } from '../../evals/types.js';
 
 /**
  * 终端渲染 —— 纯函数，不碰 IO。

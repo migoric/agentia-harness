@@ -18,7 +18,7 @@
  * agentia 用自己的缺省（与今天逐字一致）。
  */
 import { type ContextPolicy, createBudgetPolicy, type RetryOptions } from '@migor/agentia';
-import { HarnessError } from '../errors.js';
+import { HarnessError } from '../../errors.js';
 
 /** 一条声明式策略字段的解析结果 */
 export interface PolicyFields {

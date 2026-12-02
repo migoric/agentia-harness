@@ -7,8 +7,8 @@
  */
 
 import { isAbsolute, resolve } from 'node:path';
-import { HarnessError } from './errors.js';
-import { type Fail, objectAt, onlyKeys } from './util/shape.js';
+import { HarnessError } from '../errors.js';
+import { type Fail, objectAt, onlyKeys } from '../util/shape.js';
 
 const fail: Fail = (message) => {
   throw new HarnessError('config.invalid', message);

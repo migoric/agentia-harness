@@ -9,7 +9,7 @@ import { verifyInSandbox } from '../../rsi/code/sandbox.js';
 import type { EvalSummary } from '../../rsi/code/types.js';
 import { boolFlag, numFlag, strFlag } from '../args.js';
 import type { CliContext } from '../context.js';
-import { json, say } from '../output.js';
+import { json, say } from '../render/output.js';
 
 /**
  * `harness patch <diff>` —— L2 的唯一入口。

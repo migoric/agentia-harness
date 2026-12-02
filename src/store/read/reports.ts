@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { reportsDir, type WorkspacePaths } from '../../config.js';
+import { reportsDir, type WorkspacePaths } from '../../config/index.js';
 import { reportSchemaVersion } from '../../evals/report/report.js';
 
 // 目录归属只有一处（`config.reportsDir`）：写侧 `eval --save` 与这里必须是同一个

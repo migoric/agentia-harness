@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import type { PgClient } from '@migor/agentia-pg';
 import type { AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import { describeWorker } from '../rsi/record/worker-lock.js';
 import { openPool, resolveDbUrl, storeWorkspace } from './connect.js';
 import { FileStore } from './fs.js';

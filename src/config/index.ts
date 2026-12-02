@@ -1,15 +1,15 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { type BalanceSettings, readBalanceConfig } from './config-balance.js';
-import { type ModelPrice, readPricing } from './config-pricing.js';
-import type { RemoteConfig } from './config-remote.js';
-import { readRemote } from './config-remote.js';
-import { HarnessError } from './errors.js';
-import { type Fail, objectAt, onlyKeys, readJsonObject } from './util/shape.js';
+import { type BalanceSettings, readBalanceConfig } from './balance.js';
+import { type ModelPrice, readPricing } from './pricing.js';
+import type { RemoteConfig } from './remote.js';
+import { readRemote } from './remote.js';
+import { HarnessError } from '../errors.js';
+import { type Fail, objectAt, onlyKeys, readJsonObject } from '../util/shape.js';
 
-export type { BalanceSettings } from './config-balance.js';
-export type { ModelPrice } from './config-pricing.js';
-export type { RemoteConfig } from './config-remote.js';
+export type { BalanceSettings } from './balance.js';
+export type { ModelPrice } from './pricing.js';
+export type { RemoteConfig } from './remote.js';
 
 // ⚠️ 必须**注解在变量上**（`const fail: Fail`）而不是只注解箭头函数的返回类型：
 // TS 的「never 返回 ⇒ 后续分支已收敛」只认「变量有显式类型」的那种声明，否则

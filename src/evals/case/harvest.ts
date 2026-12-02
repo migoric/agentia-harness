@@ -1,7 +1,7 @@
 import type { Trace } from '@migor/agentia';
 import { HarnessError } from '../../errors.js';
-import { toolInvocations } from '../../run/tool-events.js';
-import { capabilityHits } from '../../run/trace-read.js';
+import { toolInvocations } from '../../run/trace/tool-events.js';
+import { capabilityHits } from '../../run/trace/trace-read.js';
 
 /**
  * 从一条 trace 回流出一个 eval case（纯函数，不碰磁盘）。

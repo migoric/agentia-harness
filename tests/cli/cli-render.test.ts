@@ -8,7 +8,7 @@ import { journal, ledger, status } from '../../src/cli/commands/rsi/inspect.ts';
 import { modeLine, rsiCommand } from '../../src/cli/commands/rsi/main.ts';
 import { watchCommand } from '../../src/cli/commands/rsi/watch.ts';
 import type { CliContext } from '../../src/cli/context.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { HarnessError } from '../../src/errors.ts';
 import type { FailureMode } from '../../src/rsi/types.ts';
 import { cleanupFixtures, storeFixture, write } from '../helpers/store-fixture.ts';

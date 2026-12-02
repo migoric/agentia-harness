@@ -16,12 +16,12 @@
  * 可以凑，但订单状态是不是 refunded 只有世界知道。
  */
 
-import type { StopReason } from '../run/stop-reason.js';
+import type { StopReason } from '../run/trace/stop-reason.js';
 import type { Assignment, EffectReading, EvalExpect } from './case/eval-expect.js';
 import type { JudgeRecord, Rubric } from './judge/judge.js';
 import type { StruggleSummary } from './run/struggle.js';
 
-export { isStopReason, STOP_REASONS, type StopReason } from '../run/stop-reason.js';
+export { isStopReason, STOP_REASONS, type StopReason } from '../run/trace/stop-reason.js';
 // 从 `types.ts` 一个入口全部拿到（老代码都是这么 import 的）。真正的定义在
 // `eval-expect.ts`（判定标准）与 `stop-reason.ts`（收尾词表）—— 那两个模块能单独
 // 被读，而「一条用例长什么样」留在这里。

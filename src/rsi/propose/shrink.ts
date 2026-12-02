@@ -1,4 +1,4 @@
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import type { CycleRecord } from '../record/cycles.js';
 import { readCycles } from '../record/cycles.js';

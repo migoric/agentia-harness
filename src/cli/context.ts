@@ -1,8 +1,8 @@
 import { discoverAssets } from '../assets/discover.js';
 import type { AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import type { Flags } from './args.js';
-import { warn } from './output.js';
+import { warn } from './render/output.js';
 
 /**
  * 命令之间共享的上下文。

@@ -15,8 +15,8 @@ import { evalCommand, runCommand } from './cli/commands/run.js';
 import { serveCommand } from './cli/commands/serve.js';
 import type { CliContext } from './cli/context.js';
 import { initCommand } from './cli/init.js';
-import { say, warn } from './cli/output.js';
-import { loadConfig } from './config.js';
+import { say, warn } from './cli/render/output.js';
+import { loadConfig } from './config/index.js';
 import { describeError, isHarnessError } from './errors.js';
 
 /**

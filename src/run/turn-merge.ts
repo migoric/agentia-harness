@@ -9,7 +9,7 @@
  */
 
 import type { RunOutcome } from './runner.js';
-import type { ToolInvocation } from './tool-events.js';
+import type { ToolInvocation } from './trace/tool-events.js';
 
 export interface MergedToolReadings {
   /** 缺席 = 任一轮没报（无从得知），不是「没调」 */

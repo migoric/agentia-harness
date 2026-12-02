@@ -3,13 +3,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { type HarnessConfig, loadConfig } from '../src/config.ts';
+import { type HarnessConfig, loadConfig } from '../src/config/index.ts';
 import {
   assertEndpointKey,
   endpointSummary,
   ensureEndpointEnv,
   unpricedHint,
-} from '../src/run/endpoint.ts';
+} from '../src/run/probe/endpoint.ts';
 
 /**
  * 配置层与端点桥接。

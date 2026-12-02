@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { type RoundTick, runWatch } from '../../src/rsi/cycle/watch.ts';
 import { readWorkerLock, workerLockPath } from '../../src/rsi/record/worker-lock.ts';
 

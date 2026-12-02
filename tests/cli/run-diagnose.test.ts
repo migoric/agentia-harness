@@ -3,8 +3,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { authHint, formatError } from '../../src/cli/run-diagnose.ts';
-import { type HarnessConfig, loadConfig } from '../../src/config.ts';
+import { authHint, formatError } from '../../src/cli/diagnose/run-diagnose.ts';
+import { type HarnessConfig, loadConfig } from '../../src/config/index.ts';
 
 /**
  * `run` 失败的诊断文案。

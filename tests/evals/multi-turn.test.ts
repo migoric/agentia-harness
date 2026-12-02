@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
 import { createRunner } from '../../src/run/runner.ts';
-import { mergeTraces } from '../../src/run/trace-merge.ts';
+import { mergeTraces } from '../../src/run/trace/trace-merge.ts';
 import { runCli } from '../support/cli.ts';
 
 const USAGE = {

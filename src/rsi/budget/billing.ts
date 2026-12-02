@@ -11,9 +11,9 @@
  * 的本轮花费（`Budget.reconcile`）—— 幂等，不需要记「上次读到哪」。
  */
 
-import type { HarnessConfig } from '../../config.js';
-import { DEFAULT_PER_USD } from '../../config-balance.js';
-import { type BalanceSnapshot, type Billed, billedSince, readBalance } from '../../run/balance.js';
+import type { HarnessConfig } from '../../config/index.js';
+import { DEFAULT_PER_USD } from '../../config/balance.js';
+import { type BalanceSnapshot, type Billed, billedSince, readBalance } from '../../run/probe/balance.js';
 
 export interface CostMeter {
   /** 开跑那一刻的余额快照（诊断与「余额不足」提醒都看它） */

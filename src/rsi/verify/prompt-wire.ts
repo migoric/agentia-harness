@@ -16,7 +16,7 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { RemoteConfig } from '../../config.js';
+import type { RemoteConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { type RemoteCallInit, RemoteStatusError } from './remote-call.js';
 

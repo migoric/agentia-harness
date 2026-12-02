@@ -18,8 +18,8 @@
  * 只写 `{ "perUsd": 7.2 }` 也可以：`url` 省略时按 `endpoint.baseURL` 推导。
  */
 
-import { HarnessError } from './errors.js';
-import { type Fail, isPlainObject, onlyKeys } from './util/shape.js';
+import { HarnessError } from '../errors.js';
+import { type Fail, isPlainObject, onlyKeys } from '../util/shape.js';
 
 const fail: Fail = (message) => {
   throw new HarnessError('config.invalid', message);

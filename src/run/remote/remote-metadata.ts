@@ -6,7 +6,7 @@
  * 加一个新读数（比如这次的 `toolCalls`）只该动这里。
  */
 
-import type { ToolInvocation } from './tool-events.js';
+import type { ToolInvocation } from '../trace/tool-events.js';
 
 export interface A2AMetadata {
   readonly routedTo?: string;

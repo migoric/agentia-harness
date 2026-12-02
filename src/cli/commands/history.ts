@@ -6,7 +6,7 @@ import {
 } from '../../evals/report/history.js';
 import { boolFlag, numFlag } from '../args.js';
 import type { CliContext } from '../context.js';
-import { json, say, warn } from '../output.js';
+import { json, say, warn } from '../render/output.js';
 
 /**
  * `harness history` —— 每条用例的时间维度。

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import type { PgClient } from '@migor/agentia-pg';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { resolveDbUrl, storeWorkspace } from '../../src/store/connect.ts';
 import { FileStore } from '../../src/store/fs.ts';
 import { syncWorkspace } from '../../src/store/ingest.ts';

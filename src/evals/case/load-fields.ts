@@ -10,7 +10,7 @@
  */
 
 import { HarnessError } from '../../errors.js';
-import { isStopReason, STOP_REASONS, type StopReason } from '../../run/stop-reason.js';
+import { isStopReason, STOP_REASONS, type StopReason } from '../../run/trace/stop-reason.js';
 import { readAssignment } from '../../util/kv.js';
 import type { Assignment, ToolArgExpect } from '../types.js';
 

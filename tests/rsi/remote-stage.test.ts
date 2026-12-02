@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import type { AssetSet } from '../../src/assets/types.js';
-import { loadConfig, type RemoteConfig } from '../../src/config.js';
+import { loadConfig, type RemoteConfig } from '../../src/config/index.js';
 import { readPending } from '../../src/rsi/record/pending.js';
 import type { Proposal } from '../../src/rsi/types.js';
 import { bodyDigest, RemoteStager } from '../../src/rsi/verify/remote.js';

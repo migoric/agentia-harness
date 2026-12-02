@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { WorkspacePaths } from '../config.js';
+import type { WorkspacePaths } from '../config/index.js';
 
 /**
  * RSI 的落盘路径。

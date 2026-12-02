@@ -49,7 +49,7 @@ export {
   findAsset,
   type SkillAsset,
 } from './assets/types.js';
-export { CONFIG_FILENAME, type HarnessConfig, loadConfig, type ModelPrice } from './config.js';
+export { CONFIG_FILENAME, type HarnessConfig, loadConfig, type ModelPrice } from './config/index.js';
 export { describeError, HarnessError, type HarnessErrorCode, isHarnessError } from './errors.js';
 export { type HarvestedCase, harvestCase } from './evals/case/harvest.js';
 export { loadEvalCases, TURN_SEPARATOR } from './evals/case/load.js';
@@ -177,15 +177,15 @@ export {
   type VerifyOptions,
   verifyProposal,
 } from './rsi/verify/verify.js';
-export { type BuildAppOptions, type BuiltApp, buildApp, effectiveModel } from './run/app.js';
+export { type BuildAppOptions, type BuiltApp, buildApp, effectiveModel } from './run/assembly/app.js';
 export {
   assertEndpointKey,
   type EndpointSummary,
   endpointSummary,
   ensureEndpointEnv,
   unpricedHint,
-} from './run/endpoint.js';
-export { type ModelUsage, modelUsage, sameModelSet } from './run/model-read.js';
+} from './run/probe/endpoint.js';
+export { type ModelUsage, modelUsage, sameModelSet } from './run/probe/model-read.js';
 export {
   type CostNote,
   createRunner,
@@ -193,6 +193,6 @@ export {
   type RunOptions,
   type RunOutcome,
 } from './run/runner.js';
-export { assertNoCycles, buildSkillTools, buildTools } from './run/tools.js';
-export { mergeTraces, mergeUsage } from './run/trace-merge.js';
-export { type CapabilityHits, capabilityHits } from './run/trace-read.js';
+export { assertNoCycles, buildSkillTools, buildTools } from './run/assembly/tools.js';
+export { mergeTraces, mergeUsage } from './run/trace/trace-merge.js';
+export { type CapabilityHits, capabilityHits } from './run/trace/trace-read.js';

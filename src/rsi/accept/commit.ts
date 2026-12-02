@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { discoverAssets } from '../../assets/discover.js';
 import { buildLock, writeLock } from '../../assets/lockfile.js';
 import { type AssetSet, findAsset } from '../../assets/types.js';
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { parseFrontmatter } from '../../util/frontmatter.js';
 import { appendJournal, atomicWrite, readJournal } from '../record/journal.js';

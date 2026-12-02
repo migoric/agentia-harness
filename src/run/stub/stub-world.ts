@@ -1,4 +1,4 @@
-import type { Assignment } from '../util/kv.js';
+import type { Assignment } from '../../util/kv.js';
 
 /**
  * 世界的固定起点时刻。

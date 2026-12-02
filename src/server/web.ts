@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AssetSet } from '../assets/types.js';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import { buildOverview, type ReadStore } from '../store/index.js';
 import { isSafeReportName } from '../store/read/reports.js';
 import { workspaceOverview } from '../store/read/workspace.js';

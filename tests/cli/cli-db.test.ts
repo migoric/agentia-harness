@@ -5,7 +5,7 @@ import type { PgClient } from '@migor/agentia-pg';
 import type { Flags } from '../../src/cli/args.ts';
 import { type DbDeps, dbCommand, describeStore } from '../../src/cli/commands/db.ts';
 import type { CliContext } from '../../src/cli/context.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { cleanupFixtures, storeFixture } from '../helpers/store-fixture.ts';
 
 /**

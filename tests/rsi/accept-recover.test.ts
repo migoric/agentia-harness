@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { commitAccept, recoverAccept } from '../../src/rsi/accept/commit.ts';
 import { readJournal } from '../../src/rsi/record/journal.ts';
 import type { Proposal } from '../../src/rsi/types.ts';

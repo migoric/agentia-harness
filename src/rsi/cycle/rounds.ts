@@ -1,6 +1,6 @@
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import type { GateOptions } from '../../evals/gate/gate.js';
 import type { JudgeSettings } from '../../evals/judge/judge-gate.js';

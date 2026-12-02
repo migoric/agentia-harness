@@ -1,9 +1,9 @@
 import { type ModelClient, mapWithConcurrency } from '@migor/agentia';
 import type { ToolStubAsset } from '../../assets/tool-stub.js';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { effectiveModel } from '../../run/app.js';
+import { effectiveModel } from '../../run/assembly/app.js';
 import type { CaseRunner } from '../../run/case-runner.js';
 import { createRunner } from '../../run/runner.js';
 import { harnessVersion } from '../../version.js';
@@ -15,7 +15,7 @@ import { runSampled } from './sample.js';
 
 // 工具事件提取的唯一实现搬到了 tool-events.ts（序列 / 次数 / 参数共用一份扫描）。
 // 保留从本模块再导出：index.ts 与既有测试一直从这里取 toolSequence。
-export { toolInvocations, toolSequence } from '../../run/tool-events.js';
+export { toolInvocations, toolSequence } from '../../run/trace/tool-events.js';
 
 /**
  * 跑评测集。

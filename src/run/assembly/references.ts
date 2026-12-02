@@ -1,5 +1,5 @@
 import type { AgentTool, JsonSchema } from '@migor/agentia';
-import { HarnessError } from '../errors.js';
+import { HarnessError } from '../../errors.js';
 
 /**
  * 三阶段加载的第三层 —— 技能正文里的「参考」段按需加载。

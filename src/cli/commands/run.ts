@@ -1,23 +1,23 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join as joinPath, relative as relativePath, resolve } from 'node:path';
 import type { AssetSet } from '../../assets/types.js';
-import { type HarnessConfig, reportsDir } from '../../config.js';
+import { type HarnessConfig, reportsDir } from '../../config/index.js';
 import { describeError, HarnessError } from '../../errors.js';
 import type { JudgeSettings } from '../../evals/judge/judge-gate.js';
 import { appendRun } from '../../evals/report/history.js';
 import { assertCasesExist, runSuite, type SuiteTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
-import { effectiveModel } from '../../run/app.js';
+import { effectiveModel } from '../../run/assembly/app.js';
 import type { CaseRunner } from '../../run/case-runner.js';
-import { unpricedHint } from '../../run/endpoint.js';
-import { createRemoteRunner } from '../../run/remote.js';
+import { unpricedHint } from '../../run/probe/endpoint.js';
+import { createRemoteRunner } from '../../run/remote/remote.js';
 import { type CostNote, createRunner } from '../../run/runner.js';
 import { boolFlag, csvFlag, numFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
-import { json, say, warn } from '../output.js';
-import { renderReport } from '../render.js';
+import { json, say, warn } from '../render/output.js';
+import { renderReport } from '../render/render.js';
 import { requireModel } from '../require-model.js';
-import { authHint, formatError } from '../run-diagnose.js';
+import { authHint, formatError } from '../diagnose/run-diagnose.js';
 
 /**
  * `--judge [模型名]`：开判官。

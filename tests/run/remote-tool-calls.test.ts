@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
-import { createRemoteRunner } from '../../src/run/remote.ts';
-import { type A2AMetadata, readingsOf } from '../../src/run/remote-metadata.ts';
+import { createRemoteRunner } from '../../src/run/remote/remote.ts';
+import { type A2AMetadata, readingsOf } from '../../src/run/remote/remote-metadata.ts';
 
 /**
  * 远程模式的**工具调用次数**读数。

@@ -1,5 +1,5 @@
 import type { PgClient } from '@migor/agentia-pg';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import {
   migrate,
@@ -12,7 +12,7 @@ import { syncWorkspace } from '../../store/ingest.js';
 import { PgStore } from '../../store/pg.js';
 import { boolFlag, strFlag } from '../args.js';
 import type { CliContext } from '../context.js';
-import { say, warn } from '../output.js';
+import { say, warn } from '../render/output.js';
 
 /**
  * `harness db` —— 读数库的运维入口：状态、迁移、回填、裁剪。

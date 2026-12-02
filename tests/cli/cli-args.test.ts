@@ -8,7 +8,7 @@ import {
   parseArgs,
   strFlag,
 } from '../../src/cli/args.ts';
-import { DEFAULT_PER_USD, readBalanceConfig } from '../../src/config-balance.ts';
+import { DEFAULT_PER_USD, readBalanceConfig } from '../../src/config/balance.ts';
 import { HarnessError } from '../../src/errors.ts';
 import { openClient } from '../../src/store/connect.ts';
 

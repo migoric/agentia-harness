@@ -1,4 +1,4 @@
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 
 /**
  * `harness run` 失败时的两段人话：**发生了什么**，以及**你现在该改什么**。

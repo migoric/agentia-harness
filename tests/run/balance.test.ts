@@ -3,14 +3,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { Spender } from '../../src/rsi/budget/spender.ts';
 import {
   type BalanceSnapshot,
   balanceUrlOf,
   billedSince,
   readBalance,
-} from '../../src/run/balance.ts';
+} from '../../src/run/probe/balance.ts';
 
 /**
  * 余额盘 —— 「这次真的扣了多少钱」的唯一来源。

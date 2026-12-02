@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { HarnessConfig, WorkspacePaths } from '../../config.js';
+import type { HarnessConfig, WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { objectAt, readJsonObject, requiredText } from '../../util/shape.js';
 import { cyclesDir } from '../paths.js';

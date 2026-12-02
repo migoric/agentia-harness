@@ -1,5 +1,5 @@
-import { HarnessError } from '../errors.js';
-import { fingerprint } from '../util/hash.js';
+import { HarnessError } from '../../errors.js';
+import { fingerprint } from '../../util/hash.js';
 import type { A2AResult } from './remote-metadata.js';
 
 /**

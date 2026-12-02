@@ -1,8 +1,8 @@
 import type { Trace } from '@migor/agentia';
-import type { HarnessConfig } from '../config.js';
-import { HarnessError } from '../errors.js';
-import { readTraceLines } from '../run/trace-read.js';
-import { warn } from './output.js';
+import type { HarnessConfig } from '../../config/index.js';
+import { HarnessError } from '../../errors.js';
+import { readTraceLines } from '../../run/trace/trace-read.js';
+import { warn } from '../render/output.js';
 
 /**
  * `trace` 与 `harvest` 共用的一份 trace 读取。

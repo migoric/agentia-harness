@@ -1,9 +1,9 @@
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { effectiveModel } from '../../run/app.js';
-import { balanceUrlOf } from '../../run/balance.js';
-import { unpricedHint } from '../../run/endpoint.js';
+import { effectiveModel } from '../../run/assembly/app.js';
+import { balanceUrlOf } from '../../run/probe/balance.js';
+import { unpricedHint } from '../../run/probe/endpoint.js';
 
 export interface BudgetGuardInput {
   readonly config: HarnessConfig;

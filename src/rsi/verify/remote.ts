@@ -16,7 +16,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AssetSet, findAsset } from '../../assets/types.js';
-import type { HarnessConfig, RemoteConfig } from '../../config.js';
+import type { HarnessConfig, RemoteConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { atomicWrite } from '../record/journal.js';
 import { beginPending, finishPending, readPending, restoreFromPending } from '../record/pending.js';

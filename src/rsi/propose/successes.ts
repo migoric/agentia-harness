@@ -1,4 +1,4 @@
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import { changeHunks } from '../record/diff-hunks.js';
 import { readJournal } from '../record/journal.js';
 import { readLedger } from '../record/ledger.js';

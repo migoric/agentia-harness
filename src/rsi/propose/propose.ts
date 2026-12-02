@@ -6,11 +6,11 @@ import {
   SystemPrompt,
 } from '@migor/agentia';
 import { type Asset, type AssetSet, findAsset } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { effectiveModel } from '../../run/app.js';
-import { costOf } from '../../run/cost.js';
-import { ensureEndpointEnv } from '../../run/endpoint.js';
+import { effectiveModel } from '../../run/assembly/app.js';
+import { costOf } from '../../run/trace/cost.js';
+import { ensureEndpointEnv } from '../../run/probe/endpoint.js';
 import { blamesOf } from '../detect/blame.js';
 import { type ManifestFacts, manifestFor } from '../record/manifest.js';
 import type { FailureMode, LessonEntry, Proposal } from '../types.js';

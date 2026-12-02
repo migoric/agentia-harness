@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { applyEdits, parseEdits } from '../../src/rsi/propose/edits.ts';
 import { LlmProposer } from '../../src/rsi/propose/propose.ts';
 import { keywordsOf, suggestedRegions } from '../../src/rsi/propose/region.ts';

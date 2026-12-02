@@ -1,7 +1,7 @@
 import { resolveDefaultModel } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
-import { effectiveModel } from '../../run/app.js';
+import type { HarnessConfig } from '../../config/index.js';
+import { effectiveModel } from '../../run/assembly/app.js';
 
 /**
  * 红绿双跑里的**读数**与判定 —— 从 `case/draft.ts` 拆出来（400 行守卫）。

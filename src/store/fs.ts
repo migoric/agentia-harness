@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { HarnessConfig } from '../config.js';
+import type { HarnessConfig } from '../config/index.js';
 import { readCycles } from '../rsi/record/cycles.js';
 import { readJournal } from '../rsi/record/journal.js';
 import { spendWindowPath } from '../rsi/record/spend-ledger.js';

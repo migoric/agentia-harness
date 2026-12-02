@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { discoverAssets } from '../../assets/discover.js';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { readCycles } from '../../rsi/record/cycles.js';
 import { readJournal } from '../../rsi/record/journal.js';
 import { describeWorker } from '../../rsi/record/worker-lock.js';

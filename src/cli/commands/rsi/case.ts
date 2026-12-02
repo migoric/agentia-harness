@@ -10,7 +10,7 @@ import { findFailureMode } from '../../../rsi/record/cycles.js';
 import type { FailureKind } from '../../../rsi/types.js';
 import { boolFlag, numFlag, strFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
-import { json, say, warn } from '../../output.js';
+import { json, say, warn } from '../../render/output.js';
 import { requireModel } from '../../require-model.js';
 import { tuningOf } from '../run.js';
 

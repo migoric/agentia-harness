@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { ROUTES } from '../../src/server/routes.ts';
 import { startServer } from '../../src/server/serve.ts';
 import { listCycles } from '../../src/store/read/rsi.ts';

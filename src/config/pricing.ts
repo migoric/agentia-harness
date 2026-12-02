@@ -6,8 +6,8 @@
  * 光是注释就占了四十行。
  */
 
-import { HarnessError } from './errors.js';
-import { type Fail, isPlainObject, onlyKeys } from './util/shape.js';
+import { HarnessError } from '../errors.js';
+import { type Fail, isPlainObject, onlyKeys } from '../util/shape.js';
 
 /**
  * 一条单价（对齐 agentia 的 `ModelPricing`，但**不 import** 它：配置文件层不认识

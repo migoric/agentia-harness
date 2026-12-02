@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAnthropicClient, type ModelClient } from '@migor/agentia';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { ensureEndpointEnv } from '../../run/endpoint.js';
+import { ensureEndpointEnv } from '../../run/probe/endpoint.js';
 import type { EvalCase } from '../types.js';
 import {
   assertCalibrated,

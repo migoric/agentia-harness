@@ -9,7 +9,7 @@
  * 算死了，工厂在对账之后才求值。
  */
 
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import type { Spender } from '../budget/spender.js';
 import { writeCycle } from '../record/cycles.js';
 import type { CycleReport } from '../types.js';

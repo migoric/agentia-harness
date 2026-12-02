@@ -13,11 +13,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Span, Trace } from '@migor/agentia';
-import { renderReport } from '../../src/cli/render.ts';
+import { renderReport } from '../../src/cli/render/render.ts';
 import { summarize } from '../../src/evals/report/report.ts';
 import type { CaseResult } from '../../src/evals/types.ts';
 import { attribute } from '../../src/rsi/detect/attribute.ts';
-import { delegationStats } from '../../src/run/trace-read.ts';
+import { delegationStats } from '../../src/run/trace/trace-read.ts';
 
 const USAGE = {
   inputTokens: 10,

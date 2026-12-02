@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
-import { createRemoteRunner } from '../../src/run/remote.ts';
+import { createRemoteRunner } from '../../src/run/remote/remote.ts';
 
 /**
  * 远程模式下的副作用验证 —— 契约是 `metadata.world`。

@@ -1,4 +1,4 @@
-import { assertEndpointKey, ensureEndpointEnv } from '../run/endpoint.js';
+import { assertEndpointKey, ensureEndpointEnv } from '../run/probe/endpoint.js';
 import type { CliContext } from './context.js';
 
 /**

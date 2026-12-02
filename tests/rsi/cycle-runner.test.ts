@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import type { Trace } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.js';
-import { loadConfig } from '../../src/config.js';
+import { loadConfig } from '../../src/config/index.js';
 import { runCycle } from '../../src/rsi/loop.js';
 import type { Proposer } from '../../src/rsi/propose/propose.js';
 import type { CaseRunner } from '../../src/run/case-runner.js';

@@ -1,4 +1,4 @@
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { type AcquiredLock, acquireWorkerLock, HEARTBEAT_MS } from '../record/worker-lock.js';
 

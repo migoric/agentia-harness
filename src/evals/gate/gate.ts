@@ -1,4 +1,4 @@
-import { sameModelSet } from '../../run/model-read.js';
+import { sameModelSet } from '../../run/probe/model-read.js';
 import { usd } from '../../util/usd.js';
 import type { EvalReport } from '../types.js';
 import type { GateOptions, GateResult } from './gate-types.js';

@@ -6,10 +6,10 @@ import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { discoverStubs, parseDurationMs } from '../../src/assets/tool-stub.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
-import { DEFAULT_NOW_MS, isoOf, StubWorld } from '../../src/run/stub-world.ts';
+import { DEFAULT_NOW_MS, isoOf, StubWorld } from '../../src/run/stub/stub-world.ts';
 
 /**
  * 时序 —— 世界里有时间，而时间可以被推进。
@@ -171,7 +171,7 @@ describe('桩里的 advance 与 latency_ms', () => {
     const stubs = discoverStubs(join(root, 'tools'));
     const w = new StubWorld();
     w.reset([]);
-    const { buildStubTools } = await import('../../src/run/stub-tool.ts');
+    const { buildStubTools } = await import('../../src/run/stub/stub-tool.ts');
     const [tool] = buildStubTools(stubs, w);
     const started = Date.now();
     await tool?.run({}, undefined as never);

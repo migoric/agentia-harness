@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import type { AssetSet } from '../../src/assets/types.ts';
-import { assemblyMenu } from '../../src/run/menu-tree.ts';
-import { StubWorld } from '../../src/run/stub-world.ts';
-import { buildTools, visibleStubs } from '../../src/run/tools.ts';
+import { assemblyMenu } from '../../src/run/probe/menu-tree.ts';
+import { StubWorld } from '../../src/run/stub/stub-world.ts';
+import { buildTools, visibleStubs } from '../../src/run/assembly/tools.ts';
 
 /**
  * 业务工具的范围（`businessTools`）与装配签名。

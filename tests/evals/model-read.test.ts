@@ -4,7 +4,7 @@ import type { Span, Trace } from '@migor/agentia';
 import { gate } from '../../src/evals/gate/gate.js';
 import { summarize } from '../../src/evals/report/report.js';
 import type { CaseResult } from '../../src/evals/types.js';
-import { modelUsage, sameModelSet } from '../../src/run/model-read.js';
+import { modelUsage, sameModelSet } from '../../src/run/probe/model-read.js';
 
 /**
  * 模型事实的读取与可比性判定。

@@ -1,4 +1,4 @@
-import type { WorkspacePaths } from '../../config.js';
+import type { WorkspacePaths } from '../../config/index.js';
 import { readCycles } from '../../rsi/record/cycles.js';
 import { readJournal } from '../../rsi/record/journal.js';
 import { describeWorker } from '../../rsi/record/worker-lock.js';

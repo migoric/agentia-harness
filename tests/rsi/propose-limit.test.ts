@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { LlmProposer, maxAfterChars } from '../../src/rsi/propose/propose.ts';
 import type { FailureMode } from '../../src/rsi/types.ts';
 

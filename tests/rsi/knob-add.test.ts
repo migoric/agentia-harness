@@ -15,7 +15,7 @@ import {
 import { knobBlocked, validateKnob } from '../../src/rsi/propose/knobs.ts';
 import { settingFacts } from '../../src/rsi/propose/setting-facts.ts';
 import { revertAsset } from '../../src/rsi/propose/settings.ts';
-import { assemblyMenu } from '../../src/run/menu-tree.ts';
+import { assemblyMenu } from '../../src/run/probe/menu-tree.ts';
 
 /**
  * 受控的「加」通道（S2）。

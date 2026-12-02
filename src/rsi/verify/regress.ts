@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config.js';
+import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { flakyCases } from '../../evals/report/history.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../../evals/run/run.js';

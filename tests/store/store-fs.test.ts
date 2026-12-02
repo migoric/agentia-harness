@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '../../src/config/index.ts';
 import { FileStore } from '../../src/store/fs.ts';
 import { cleanupFixtures, storeFixture, write } from '../helpers/store-fixture.ts';
 
