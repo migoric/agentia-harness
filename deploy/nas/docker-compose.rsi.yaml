@@ -1,0 +1,59 @@
+# 在 NAS 上「跑一轮 RSI」的批处理形态 —— 与看板项目并存，互不干扰。
+#
+# 为什么需要第二份 compose：
+#   看板那份（docker-compose.yaml）最后一句是 `exec node cli.js serve`，容器里没有
+#   任何执行口：只读路由（GET /api/*）、`unc docker` 没有 exec、entrypoint 也没有
+#   模式开关。于是「在 NAS 上跑 RSI」不能靠在看板容器里敲命令，只能起第二个容器。
+#
+# 关键取舍：**复用同一份 /app，只读挂载**。
+#   RSI 要验的必须是「看板上正在跑的那一版代码」，所以不从别处带 dist 进来 ——
+#   直接挂 `agentia-harness-nas/app`，与看板容器读到的是同一批文件。看板重部署之后
+#   这里自动跟着变，不需要重启（每次 run 都是一次新进程）。
+#
+# 与看板项目的边界：
+#   - 不共享 workspace 卷：RSI 会改写资产（那是它的目的），看板的工作区是要给人看的；
+#   - 不连库：不设 DATABASE_URL，store 走文件后端（`store/index.ts` 的判据），
+#     读数落在本卷 .workspace 里，跑完直接用 `unc file cat` 取；
+#   - restart: 'no'：跑完就退出，不占常驻资源，也不会被重启策略反复拉起。
+#
+# 用法（见 docs/deploy.md 第七节「在 NAS 上跑 RSI」）：
+#   unc docker compose up --name agentia-harness-rsi \
+#     --path /volume1/docker/agentia-harness-rsi \
+#     --from-file deploy/nas/docker-compose.rsi.yaml --run --yes
+
+name: agentia-harness-rsi
+
+services:
+  rsi:
+    image: ${HARNESS_NODE_IMAGE:-node:22-alpine}
+    # 跑完就退出：这不是服务，是一次性批处理
+    restart: 'no'
+    # 与看板容器同一个 uid：宿主目录由 `unc file mkdir` 建出来是 1000
+    user: '1000:1000'
+    working_dir: /ws
+    environment:
+      # 批处理没人看着，出错要能自己说清原因链（`describeError(deep)`）
+      HARNESS_DEBUG: '1'
+    volumes:
+      # 只读：这份代码属于看板项目，本容器只有取用权
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/ws:/ws
+      - /volume1/docker/agentia-harness-rsi/ws.tar.gz:/tmp/ws.tar.gz:ro
+      - /volume1/docker/agentia-harness-rsi/logs:/ws/logs
+    # 只做「解包 → 交出」，真正的批次逻辑在 `/ws/run.sh` 里。
+    # 内联脚本会把 `$d` / `$rc` 交给 compose 插值（展开成空字符串，而且不报错），
+    # 所以 shell 变量一律写在脚本文件里。
+    #
+    # 标记文件故意**不带点**：`unc file ls` 不列隐藏文件，`.ready` 藏在 /ws 里会让
+    # 「为什么没解包」变成一个查不到的问题（实测：新包上传后 run.sh 不存在）。
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        if [ ! -f /ws/ws.ready ]; then
+          echo "首启：解开工作区到 /ws"
+          tar -xzf /tmp/ws.tar.gz -C /ws
+          touch /ws/ws.ready
+        fi
+        exec sh /ws/run.sh

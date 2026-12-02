@@ -4,6 +4,17 @@
 
 格式：`## [版本] - 日期`，每条都说清「改了什么」与「为什么」。
 
+## [Unreleased]
+
+### 新增
+
+- **`deploy/nas/docker-compose.rsi.yaml`：在 NAS 上跑 RSI 的批处理形态**。看板容器没有执行口
+  （entrypoint 只 `serve`、路由只读、`unc docker` 没有 `exec`），此前「在 NAS 上跑 RSI」只能靠
+  改 compose 的 command 并重建项目，看板会中断。现在起第二个一次性容器：`/app` 只读挂看板
+  那份（验的必须是看板上正在跑的那一版代码）、独立工作区卷、不连库（走文件后端）。
+  `docs/deploy.md` 第七节记了六个坑（compose 插值吃掉 `$d`、隐藏标记文件让解包被跳过、
+  工作区包漏 `tools/` 导致 `asset.invalid` 等），以及三个工程的真机读数。
+
 ## [0.10.1] - 2026-12-02
 
 > 这是一次 **patch**：没有新功能，全部是 0.10.0 之后的评审修复（两轮，见

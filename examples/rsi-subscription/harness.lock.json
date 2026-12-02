@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:main": {
+      "version": "1",
+      "fingerprint": "ea3ebd664b00"
+    },
+    "skill:dunning_policy": {
+      "version": "1",
+      "fingerprint": "b71b570f99c9"
+    },
+    "skill:refund_prorate": {
+      "version": "1",
+      "fingerprint": "d5d5950ebd23"
+    }
+  }
+}

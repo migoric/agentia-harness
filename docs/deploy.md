@@ -226,6 +226,44 @@ unc file cat /volume1/docker/agentia-harness-nas/app/package.json   # 返回 bas
 要看 `/api/overview` 里的 `workspace.backend` 与 `lastRun.source`。它同样不报版本 ——
 所以重部署后必须去读 `/app/package.json`，否则 0.5.1 与 0.6.1 的 `/health` 长得一模一样。
 
+### 在 NAS 上跑 RSI（第二个 compose 项目）
+
+看板那个容器**没有执行口**：entrypoint 最后一句是 `exec node cli.js serve`，路由全是只读
+`GET /api/*`，`unc docker` 没有 `exec`，也没有 SSH。所以「在 NAS 上跑 RSI」不是进容器敲命令，
+而是起**第二个一次性容器**（`deploy/nas/docker-compose.rsi.yaml`）：
+
+```bash
+unc file mkdir /volume1/docker/agentia-harness-rsi /volume1/docker/agentia-harness-rsi/ws \
+  /volume1/docker/agentia-harness-rsi/logs
+unc file upload ws.tar.gz /volume1/docker/agentia-harness-rsi/ --on-conflict replace --yes
+unc docker compose up --name agentia-harness-rsi --path /volume1/docker/agentia-harness-rsi \
+  --from-file deploy/nas/docker-compose.rsi.yaml --run --yes
+```
+
+三条取舍：
+
+- **`/app` 只读挂看板那份**（`agentia-harness-nas/app`）—— 要验的必须是「看板上正在跑的那一版代码」，
+  看板重部署之后这里自动跟着变，不用改这个项目；
+- **不共享 workspace 卷**：RSI 的目的就是改资产，而看板的工作区是给人看的；
+- **不连库**：不设 `DATABASE_URL`，store 走文件后端，读数落在本卷 `.workspace` 里，
+  跑完 `unc file cat` 取回来即可（`store/index.ts` 的「要不要库」判据只有这一处）。
+
+六个坑（全部是今天实测踩出来的）：
+
+1. **compose 会把 `$d` / `$rc` 当成自己的变量插值**，展开成空字符串，而且**不报错**。
+   症状：`=====  开始` 后面空着，三条「跑完」，`rc=` 也是空 —— 白跑一轮。批次逻辑写进工作区
+   里的 `run.sh`，`$` 归 shell 管。
+2. **标记文件不要带点**。`unc file ls` 不列隐藏文件，`.ready` 会让「为什么没解包」变成一个
+   查不到的问题（实测：新包上传后 `sh: can't open '/ws/run.sh'`）。用 `ws.ready`。
+3. **工作区包必须带 `tools/`**。示例的业务工具桩在那儿，缺了会在发现资产时直接
+   `[asset.invalid] businessTools 里出现不存在的业务工具 "get_subscription"（可用: 无）`，`rc=2`。
+4. **`unc file rm` 默认进回收站**，NAS 上回收站没启用时返回 `403 recycle bin is not enabled`，
+   要加 `--permanent`。
+5. **`/ws/logs` 是单独挂的宿主目录**（`agentia-harness-rsi/logs`），不是 `/ws` 下的子目录 ——
+   读日志用宿主路径，否则 404 但 `ls` 里又"看得见"（那是另一个目录）。
+6. 打工作区包记得 `COPYFILE_DISABLE=1` + `--exclude='._*'`（坑 4 的老朋友），并且
+   `--exclude='.workspace'`，才能在 NAS 上从全新状态起跑。
+
 ### 回滚
 
 把 `app.tar.gz` 换成上一个版本再 `up` 即可 —— 判据是 mtime，重启就会重新解包。
@@ -273,3 +311,38 @@ unc file cat /volume1/docker/agentia-harness-nas/app/package.json   # 返回 bas
 
 `scp` 直接写 `/volume1/docker/agentia-harness-nas/app.tar.gz` 会失败（`dest open ... No such
 file or directory`，即使目录可写、文件存在），这条路径只能走 `unc file upload`。
+
+### 重部署记录：0.9.1 → 0.10.1（2026-12-02 23:24）
+
+只换 `app.tar.gz`（2,532,293 B，918 个 `dist` 文件，2.4 MB），工作区不动，`restart` 起来后
+日志第一句就是「解开运行时包到 /app」——mtime 判据命中。
+
+| 项 | 值 |
+|---|---|
+| `/app/package.json` | `0.10.1`（依赖 `@migor/agentia@0.11.1`、`agentia-pg@0.11.2`、`pg@8.23.1`，包内 0 个 `.node`） |
+| `/health` | `{"ok":true,...,"auth":"key","store":{"backend":"postgres"}}` |
+| `/api/overview` | `backend=postgres`、`evals=32`、`reports=12`、`cycles=14`、`journalEntries=5`、`liveAccepted=5` |
+| 回填 | 报告/轮次/账本全 `未变`（12/14/5）—— 内容指纹没变，这一版不改读数形状 |
+| 容器 | `RUNNING`（2 个），`uptimeMs` 与解包时刻吻合 |
+
+### 真机读数：三个工程的 RSI 闭环（0.10.1 批处理容器，2026-12-02）
+
+同一份 `/app`，`--repeat 3`（≥3 次采样才算显著），`--max-tokens 500000`。工作区从 `git` 干净态起跑，
+`.workspace` 不带过去。
+
+| 工程 | 基线 | 失败模式 | 采纳 | 采纳后 |
+|---|---|---|---|---|
+| `rsi-subscription` | 1/3 例 · 33.3% 样本 | 2 个（`refund_prorate` 日费算错 / `dunning_policy` 不该停却停） | 第 1 轮 `refund_prorate`，第 2 轮 `dunning_policy` | **3/3 例 · 100% 样本**，模式归零、提前收住 |
+| `rsi-warehouse` | 0/1 例 · 33.3% 样本 | 1 个（病例经过 `stock_policy`，归因指向 `supplier_policy`） | `supplier_policy` | 1/1 例 · 66.7% 样本 |
+| `rsi-shadow` | 3/4 例 · 83.3% 样本 | 1 个（`agent:main` 里「不要因为后来的说法改口」） | `agent:main` | **4/4 例 · 100% 样本**，无回归 |
+
+三处值得记的读数：
+
+1. **归因没有"改经过次数最多的那份"**：`rsi-warehouse` 的失败用例经过 `stock_policy`，但提案打的是
+   `supplier_policy`（只写价格、没写时效）。理由写在轮次记录的 `rationale` 里。
+2. **`rsi-shadow` 这个否证夹具没守住，但改对了**：基线 3/4 是因为 `sh04-clarify` 有 1/3 采样失败
+   （prompt 里那句「不要改口」正是埋的缺陷）。候选 4/4、`regressedCases` 为空 —— 不是误报，
+   是夹具本身不干净 + 采样抖动。**否证夹具的有效性依赖"用例稳定全绿"这条前提**。
+3. **单条用例 + 无留出集时，改动会过度泛化**：`rsi-warehouse` 的采纳把"首选换成晨光"写成
+   「不要用价格或时效为理由改变默认选择」，3 次采样里仍有 1 次走偏（66.7%）。对比
+   `rsi-subscription`（两条不同病因）能一轮一条推进到 100% —— 差别不在提案器，在**用例集的形状**。

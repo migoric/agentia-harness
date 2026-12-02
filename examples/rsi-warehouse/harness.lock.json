@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:main": {
+      "version": "1",
+      "fingerprint": "eb24b9390595"
+    },
+    "skill:stock_policy": {
+      "version": "1",
+      "fingerprint": "70401f473d76"
+    },
+    "skill:supplier_policy": {
+      "version": "1",
+      "fingerprint": "6727ab12ee6f"
+    }
+  }
+}
