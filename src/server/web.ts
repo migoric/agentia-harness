@@ -7,6 +7,7 @@ import { workspaceOverview } from '../store/read/workspace.js';
 import { serveEcharts } from './asset-echarts.js';
 import { authorized } from './http.js';
 import { BOARD_HTML } from './page/shell.js';
+import { brief, decodeParams, numberParam, send, sendHtml } from './reply.js';
 import { type MatchResult, matchPath, matchRoute, openApiDocument, ROUTES } from './routes.js';
 
 /**
@@ -333,62 +334,4 @@ async function compareReply(rt: ReadRuntime, q: URLSearchParams): Promise<Reply>
       changed: cases.filter((c) => c.a !== c.b).length,
     },
   };
-}
-
-function brief(run: NonNullable<Awaited<ReturnType<ReadStore['run']>>>): Record<string, unknown> {
-  return {
-    name: run.name,
-    finishedAt: run.finishedAt,
-    total: run.total,
-    passed: run.passed,
-    passRate: run.passRate,
-    tokens: run.tokens,
-    costUsd: run.costUsd,
-  };
-}
-
-/** 数值查询参数：非数字当作没传（而不是 NaN 进 SQL） */
-function numberParam(q: URLSearchParams, key: string): number | undefined {
-  const raw = q.get(key);
-  if (raw === null) return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
-}
-
-/** 路径参数逐个解码；解不开就按原样（随后会被各自的白名单挡掉） */
-function decodeParams(params: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(params)) {
-    try {
-      out[k] = decodeURIComponent(v);
-    } catch {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-function send(res: ServerResponse, status: number, body: unknown, head: boolean): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(text),
-    // 只读数据一律不缓存：看板的价值在于「现在是什么样」
-    'cache-control': 'no-store',
-  });
-  if (head) res.end();
-  else res.end(text);
-}
-
-function sendHtml(res: ServerResponse, status: number, html: string, head: boolean): void {
-  res.writeHead(status, {
-    'content-type': 'text/html; charset=utf-8',
-    'content-length': Buffer.byteLength(html),
-    /* 整页 CSS/JS 都内联在这个响应里，缓存住就等于把界面钉死在旧版本上。
-       没有 ETag / Last-Modified 时浏览器会自己决定要不要复用，实测重部署后
-       仍有人看到上一版界面 —— 直接禁掉，让每次刷新都取当前进程的页面。 */
-    'cache-control': 'no-store',
-  });
-  if (head) res.end();
-  else res.end(html);
 }

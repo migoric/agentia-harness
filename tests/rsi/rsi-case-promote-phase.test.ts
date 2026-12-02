@@ -118,7 +118,7 @@ describe('草稿的批次号在提升时才分配（H-4）', () => {
 
   it('提升时按当时的进度分配，并写回文件', () => {
     const root = setup();
-    const path = draft(root, 'new');
+    draft(root, 'new');
     const r = promoteDraft(loadConfig(root), 'new--strict');
     assert.equal(r.phase, 3, '已有两批 ⇒ 第三批');
     assert.match(readFileSync(r.to, 'utf8'), /^phase: 3$/m);

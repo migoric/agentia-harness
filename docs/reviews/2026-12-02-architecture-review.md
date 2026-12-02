@@ -575,9 +575,58 @@ runner、余额窗口开在「一轮」上）。四段各自成文件、各自�
 - **`appendStop` 原来不 fsync**（见 4.7 一行的附带修复）。它自己的注释写着「容器被 OOM 杀掉
   之后第二天早上靠这一行」，而 `appendFileSync` 不保证落盘 —— 存在理由与实现互相矛盾。
 
-### 7.5 剩下的（不进这一版）
+### 7.5 剩下的
 
-- `docs/reviews/` 之外**没有第二处**记录守卫的允许清单（`LONG_OK` / 动态 import 白名单）
-  —— 现在靠双向断言防过期，够用；如果清单变长到十条以上，再考虑生成一份。
-- §2.2 里 25 条 lint warning（多为测试里的非空断言与 `MIN_LATIN` 这类未用常量）是**评审
-  时就有的**，与这一轮无关，没顺手改 —— 混进一个「修九条问题」的提交会让 diff 更难读。
+第一轮留下的三条（`lastError` 断链、25 条 lint warning、覆盖率门槛偏松）与两处目录缺口
+在第二轮补齐，见 §八。唯一仍然故意留着的是「`LONG_OK` 与动态 import 白名单没有第二处
+记录」—— 双向断言已经能防过期，清单长度在十条以内时生成一份只会多一处要同步的东西。
+
+---
+
+## 八、第二轮：把剩下的债补齐（同日）
+
+第一轮把八维里最弱的「鲁棒性」从 B 拉到 A−，但留了一处**断在最后一段**的链：`HARNESS_DEBUG`
+接在 CLI 顶层，而 `stops.jsonl` —— 唯一无人值守的出口 —— 仍然只写 `err.message`。这一轮
+连同另外四项一起收掉。
+
+### 8.1 干了什么
+
+| 项 | 处置 | 校核 |
+|---|---|---|
+| `lastError` 断链 | 改走 `describeError`：盘上是 `[code] message`，`HARNESS_DEBUG=1` 时带原因链与栈（JSON 转义换行，仍是一行） | `tests/rsi/watch.test.ts` 新增 2 条：错误码在、原因链在、落盘不含裸换行 |
+| 25 条 lint warning | 0 条：4 处非空断言改真收窄（`attribute` / `settings`×2 / `references`）、`MIN_LATIN` 从「摆设常量」接进正则构造、两个 `noUnusedVariables` 删掉、其余是未用 import 与 `useTemplate` | `biome check .` 零告警 |
+| 覆盖率门槛偏松 | 87 / 79 / 88 → **93 / 83 / 92**（实际 94.10 / 84.87 / 94.36） | `npm test` 退出 0；删掉一个分支测试会红 |
+| `rsi/cycle/` 无内部约束 | 加「叶子 → 组合 → 多轮」三层 rank + 「新文件必须登记」 | 反向验证：让 `apply-winner` 反向 import `decide-winner` ⇒ 该条红，复原即绿 |
+| `cli/commands/` 无约束 | 加「无孤儿文件」（判据是被 `src/` 里任何文件 import） | 反向验证：塞一个 `zzz-orphan.ts` ⇒ 该条红 |
+| 文件贴着 400 行 | `server/web.ts` 394 → **337**（HTTP 写回与查询参数搬进 `server/reply.ts`）；`rsi/case/draft.ts` 399 → **354**（五道判别力关搬进 `case/draft-vet.ts`） | 全量 1420 条断言 + e2e 61/61 |
+
+现在**没有文件在 390 行以上**（最大 `rsi/propose/propose.ts` 389），离守卫最近的一档从
+「6 行」变成「11 行」。
+
+### 8.2 决定不拆的：12 个 150–200 行的定义
+
+拆完 `draftOne`（194 → 155，`draft-vet.ts` 单独可测）之后，剩下的都在 200 以内，分两类：
+
+- **多方法的 class**：`A2AClient` 193 / `FileStore` 185 / `Runner` 184 / `Budget` 152。
+  行数是 N 个小方法之和，拆开只多一层转发 —— 读者要跳三次才看完一条路径，比读一个 185 行
+  的类更累。判据应该是「一个方法能不能一屏读完」，不是「一个类」。
+- **编排函数**：`watchCommand` 175 / `parseCase` 170 / `runCycle` 159 /
+  `createRemoteRunner` 158。这些的剩余减法只有「把注释搬走」，属于假拆分。
+
+这条边界写进了 `AGENTS.md` 五节，附一句可操作的判据：**拆出来的那半段能不能单独读懂、
+单独测？** 不能，就别拆。
+
+### 8.3 顺手修的一处「注释与实现不符」
+
+`rsi/propose/region.ts` 的 `MIN_LATIN = 4` 是个**没人读的常量**，而「英文 4 字起」这条
+规矩其实硬编码在下一条正则的 `{3,}` 里。改成正则由常量构造（`{${MIN_LATIN - 1},}`）——
+注释说的和代码做的是同一件事，改下界时不会漏掉第二处。
+
+### 8.4 门禁
+
+```
+npm run check          # typecheck + lint + 1420 断言 + build，退出 0
+覆盖率                 94.10 / 84.87 / 94.36（门槛 93 / 83 / 92）
+npm run e2e:offline    # 61/61
+架构守卫               23 条（新增 3 条：cycle 三层 / cycle 登记 / commands 无孤儿）
+```

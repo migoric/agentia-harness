@@ -120,16 +120,15 @@ function fixture(
   mkdirSync(join(root, 'tools'), { recursive: true });
   writeFileSync(
     join(root, 'agents', 'main.md'),
-    [
-      '---',
-      'name: main',
-      'version: 1',
-      'description: 售后主 agent',
-      'tools: [lookup_order]',
-      '---',
-      '',
-      opts.bodyAfter ?? 'FIXED：先核对订单，再发起退款。',
-    ].join('\n') + '\n',
+    `---
+name: main
+version: 1
+description: 售后主 agent
+tools: [lookup_order]
+---
+
+${opts.bodyAfter ?? 'FIXED：先核对订单，再发起退款。'}
+`,
     'utf8',
   );
   // `tools: [lookup_order]` 必须指向真的技能：装配期对 agent 的 tools 是静默过滤

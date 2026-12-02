@@ -8,7 +8,7 @@ import { parseApprovalLevel, parseKnobLevel } from '../../../rsi/propose/knobs.j
 import { LlmProposer } from '../../../rsi/propose/propose.js';
 import { readCycles } from '../../../rsi/record/cycles.js';
 import { withRsiLock, withRsiLockAsync } from '../../../rsi/record/lock-guard.js';
-import type { CycleReport, FailureMode } from '../../../rsi/types.js';
+import type { CycleReport } from '../../../rsi/types.js';
 import { readBalance } from '../../../run/probe/balance.js';
 import { usd } from '../../../util/usd.js';
 import { boolFlag, numFlag, strFlag } from '../../args.js';

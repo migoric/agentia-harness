@@ -52,10 +52,11 @@ export function splitReferences(body: string): SplitBody {
   };
 
   for (const line of lines) {
-    const m = REFERENCE_HEADING.exec(line);
-    if (m !== null) {
+    // 收窄一步做完：`m[1]` 在不写非空断言时是 `string | undefined`，而「命中标题」
+    // 与「拿到名字」本来就是同一件事 —— 合进一个 `if` 比在取值处挂 `!` 更接近语义
+    const name = REFERENCE_HEADING.exec(line)?.[1];
+    if (name !== undefined) {
       flush();
-      const name = m[1]!;
       if (seen.has(name)) {
         throw new HarnessError(
           'asset.invalid',

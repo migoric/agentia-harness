@@ -57,7 +57,7 @@ describe('describeError', () => {
 
   it('detail 里循环引用不抛（退回 String）', () => {
     const loop: Record<string, unknown> = { name: 'loop' };
-    loop['self'] = loop;
+    loop.self = loop;
     const text = describeError(new HarnessError('config.invalid', 'x', loop), true);
     assert.match(text, /由: /, '哪怕打不出 JSON 也不能抛');
   });

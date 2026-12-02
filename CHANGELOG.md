@@ -45,6 +45,11 @@
 - **`appendStop` 改用 `appendDurable`**（`O_APPEND` + fsync）。它原来用 `appendFileSync`
   不 fsync —— 与它自己的存在理由（「容器被 OOM 杀掉之后第二天早上靠这一行」）矛盾。
 
+- **`stops.jsonl` 的 `lastError` 现在带错误码**（`[code] message`，取自 `describeError`）。
+  原来取 `err.message`，于是「模型端点 401」与「用例路径写错」在盘上又长得一样了 ——
+  而那正是 `lastError` 存在的唯一理由。`HARNESS_DEBUG=1` 时连原因链与栈一起存
+  （JSON 把换行转义，`stops.jsonl` 仍然是一行）。
+
 ### 门禁
 
 - **架构守卫：动态 import 必须逐条登记**（`tests/architecture.test.ts`）。原来的 `importsOf`
@@ -60,6 +65,13 @@
 - **e2e 前置校验 `dist/` 新鲜度**（`scripts/offline-e2e.mjs`）。忘了 `npm run build` 时它
   静默测旧代码并全绿 —— 比报错更糟，因为给出的是「刚改的没问题」的错觉。现在比 mtime，
   旧的直接失败并说清「这轮测的是旧代码，而它会全绿」。
+
+- **`rsi/cycle/` 内部三层依赖 + `cli/commands/` 无孤儿文件**。前者把「叶子 → 组合 → 多轮」
+  写成断言（`watch.ts` 直接调 `apply-winner` 会让「谁决定什么时候落盘」出现第二个答案）；
+  后者防一种极安静的漏接：文件写了、tsc 绿、测试绿，`harness <新命令>` 却是「未知命令」。
+
+- **覆盖率门槛从 87 / 79 / 88 提到 93 / 83 / 92**。原门槛比实际（93.87 / 84.51 / 93.29）
+  低 6 个点 ⇒ 等于没在守：删掉一个分支测试也照绿。
 
 ## [0.10.0] - 2026-12-02
 

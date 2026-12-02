@@ -7,7 +7,6 @@ import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { discoverStubs, parseDurationMs } from '../../src/assets/tool-stub.ts';
 import { loadConfig } from '../../src/config/index.ts';
-import { loadEvalCases } from '../../src/evals/case/load.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
 import { DEFAULT_NOW_MS, isoOf, StubWorld } from '../../src/run/stub/stub-world.ts';
 

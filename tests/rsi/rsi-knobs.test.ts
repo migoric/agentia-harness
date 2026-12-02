@@ -437,9 +437,15 @@ describe('落盘：内存 patched 资产与文件是同一份推导', () => {
     mkdirSync(join(root, 'agents'), { recursive: true });
     writeFileSync(
       join(root, 'agents', 'main.md'),
-      ['---', 'name: main', 'version: 1', 'description: 旧描述', 'tools: [a, b]', '---', ''].join(
-        '\n',
-      ) + '正文\n',
+      `---
+name: main
+version: 1
+description: 旧描述
+tools: [a, b]
+---
+
+正文
+`,
       'utf8',
     );
     // `tools: [a, b]` 要指向真的技能（H-8：未知名字在加载期就拒）
@@ -502,9 +508,15 @@ describe('验证入口：前置条件不满足时连评测都不跑', () => {
     mkdirSync(join(root, 'agents'), { recursive: true });
     writeFileSync(
       join(root, 'agents', 'main.md'),
-      ['---', 'name: main', 'version: 1', 'description: 旧描述', 'tools: [a, b]', '---', ''].join(
-        '\n',
-      ) + '正文\n',
+      `---
+name: main
+version: 1
+description: 旧描述
+tools: [a, b]
+---
+
+正文
+`,
       'utf8',
     );
     // `tools: [a, b]` 要指向真的技能（H-8：未知名字在加载期就拒）

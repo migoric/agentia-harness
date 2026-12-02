@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
 import { findAsset } from '../../assets/types.js';
@@ -13,7 +12,7 @@ import type { EvalReport } from '../../evals/types.js';
 import type { CaseRunner } from '../../run/case-runner.js';
 import { unpricedHint } from '../../run/probe/endpoint.js';
 import { menuOf } from '../propose/knob-add.js';
-import { knobBlocked, knobUnconfirmed, MAX_KNOB_LEVEL } from '../propose/knobs.js';
+import { knobBlocked, knobUnconfirmed } from '../propose/knobs.js';
 import { isShrinkPatch } from '../propose/shrink.js';
 import type { FailureMode, Proposal, StageHook, VerifyOutcome } from '../types.js';
 import { ablateVerdict, isAblatePatch } from './ablate.js';

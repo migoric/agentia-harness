@@ -26,6 +26,15 @@ export interface Region {
 const MIN_CJK = 2;
 const MIN_LATIN = 4;
 
+/**
+ * 拉丁词：首字符必须是字母，其余至少 `MIN_LATIN - 1` 个。
+ *
+ * 从常量拼而不是把 `{3,}` 直接写进字面量：那个 3 是「英文 4 字」这条规矩的实现，
+ * 写死之后常量就成了摆设（它此前正是因此被 lint 报成未使用），改了下界也不会有人
+ * 想起还有第二个地方要改。
+ */
+const LATIN_WORD = new RegExp(`[A-Za-z][A-Za-z0-9_.-]{${MIN_LATIN - 1},}`, 'g');
+
 /** 这些词出现在失败描述里，但对定位没有帮助（它们是断言措辞，不是资产里的内容） */
 const STOP = new Set([
   '期望',
@@ -60,7 +69,7 @@ export function keywordsOf(hints: readonly string[]): string[] {
       const v = m[1]?.trim();
       if (v !== undefined && v !== '') out.add(v);
     }
-    for (const m of hint.matchAll(/[A-Za-z][A-Za-z0-9_.-]{3,}/g)) {
+    for (const m of hint.matchAll(LATIN_WORD)) {
       const v = m[0];
       if (!STOP.has(v)) out.add(v);
     }

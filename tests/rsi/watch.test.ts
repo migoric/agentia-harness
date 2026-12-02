@@ -4,6 +4,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../../src/config/index.ts';
+import { HarnessError } from '../../src/errors.ts';
 import { type RoundTick, runWatch, type WatchReport } from '../../src/rsi/cycle/watch.ts';
 import { readWorkerLock, workerLockPath } from '../../src/rsi/record/worker-lock.ts';
 
@@ -298,6 +299,59 @@ describe('rsi --watch · 停手要留痕（无人值守的唯一线索）', () =
     assert.equal(report.stopReason, 'error');
     assert.equal(stopped?.stopReason, 'error');
     assert.match(stopped?.lastError ?? '', /DEEPSEEK_API_KEY/);
+  });
+
+  it('lastError 带错误码（裸 message 会让 401 与「路径写错」在盘上长得一样）', async () => {
+    const root = project();
+    let stopped: WatchReport | undefined;
+    await runWatch({
+      config: loadConfig(root),
+      maxConsecutiveFailures: 1,
+      everySec: 0.01,
+      sleep: noSleep,
+      onStop: (r) => {
+        stopped = r;
+      },
+      runRound: async () => {
+        // 与真实现场同一形状：`runCycle` 里抛的都是带码的 HarnessError
+        throw new HarnessError('run.failed', '模型端点返回 401');
+      },
+    });
+    // `[code] message`：处置时先看码（换 key / 改配置 / 加预算），再看话
+    assert.match(stopped?.lastError ?? '', /^\[run\.failed\] 模型端点返回 401$/);
+  });
+
+  it('HARNESS_DEBUG=1 时 lastError 带原因链（stops.jsonl 仍然是一行 JSON）', async () => {
+    const root = project();
+    let stopped: WatchReport | undefined;
+    const before = process.env.HARNESS_DEBUG;
+    process.env.HARNESS_DEBUG = '1';
+    try {
+      await runWatch({
+        config: loadConfig(root),
+        maxConsecutiveFailures: 1,
+        everySec: 0.01,
+        sleep: noSleep,
+        onStop: (r) => {
+          stopped = r;
+        },
+        runRound: async () => {
+          throw new HarnessError(
+            'run.failed',
+            '用例执行失败',
+            new TypeError('world.tools 是 undefined'),
+          );
+        },
+      });
+    } finally {
+      if (before === undefined) delete process.env.HARNESS_DEBUG;
+      else process.env.HARNESS_DEBUG = before;
+    }
+    const text = stopped?.lastError ?? '';
+    assert.match(text, /\[run\.failed\] 用例执行失败/);
+    assert.match(text, /由: TypeError: world\.tools 是 undefined/);
+    // 换行被 JSON 转义，所以落盘之后仍然是**一行** —— 这正是 stops.jsonl 的要求
+    assert.equal(JSON.stringify({ lastError: text }).includes('\n'), false);
   });
 
   it('onStop 自己抛错不影响报告（通知渠道坏了不是运行失败）', async () => {

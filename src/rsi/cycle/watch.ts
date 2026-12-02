@@ -1,5 +1,5 @@
 import type { HarnessConfig } from '../../config/index.js';
-import { HarnessError } from '../../errors.js';
+import { describeError, HarnessError } from '../../errors.js';
 import { type AcquiredLock, acquireWorkerLock, HEARTBEAT_MS } from '../record/worker-lock.js';
 
 /**
@@ -236,7 +236,13 @@ export async function runWatch(opts: WatchOptions): Promise<WatchReport> {
         }
         failures += 1;
         consecutive += 1;
-        lastError = err instanceof Error ? err.message : String(err);
+        // 记录的是**能拿去处置的那一份**，不是 `err.message`：`message` 会把
+        // `[run.failed]` 这类错误码丢掉，于是「端点 401」与「用例路径写错」在盘上
+        // 又长得一样了 —— 而这正是 `lastError` 存在的唯一理由。
+        //
+        // `HARNESS_DEBUG=1` 时连原因链与栈一起存（`detail` / `cause`）：stops.jsonl 是
+        // 一行 JSON，换行会被转义，读盘的人仍然一行看完；不开时保持一行短句。
+        lastError = describeError(err, process.env.HARNESS_DEBUG === '1');
         state.current = undefined;
         // 心跳要跟上：否则一轮 10 分钟的失败会让人以为整个 worker 卡死了
         lock.heartbeat(state.rounds);

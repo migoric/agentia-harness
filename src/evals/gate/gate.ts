@@ -54,7 +54,7 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
   const f = compareFacts(baseline, candidate);
   const { common, setIssue, rateUnit, scopeNote, candCost, baseCost, baseRate, candRate } = f;
   const { regressedCases, fixedCases } = common;
-  const { passRateDelta, tokenDelta, costDelta, base, cand, shared } = f;
+  const { passRateDelta, tokenDelta, costDelta, cand, shared } = f;
 
   // 被预算截断的报告不是完整样本。判在 `case_set_changed` **之前**，因为下一步相反：
   // 那一条要「重跑基线」，这一条要「加预算」—— 混成一个结论，人会去重跑一份同样

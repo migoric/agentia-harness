@@ -13,6 +13,7 @@ import {
   policyFieldKeys,
 } from '../../src/run/assembly/policy-fields.ts';
 import { createRunner } from '../../src/run/runner.ts';
+import { must } from '../support/must.ts';
 
 const dirs: string[] = [];
 function workspace(): string {
@@ -76,7 +77,7 @@ describe('声明式策略字段：资产发现抽取', () => {
     );
     mkdirSync(join(root, 'nope'), { recursive: true });
     const set = discoverAssets({ skills: join(root, 'nope'), agents: root });
-    const agent = set.agents[0]!;
+    const agent = must(set.agents[0], '第 0 条 agent');
     assert.deepEqual(agent.policyFields, {
       contextBudgetTokens: '9000',
       retryMaxAttempts: '4',
@@ -88,7 +89,7 @@ describe('声明式策略字段：资产发现抽取', () => {
     writeFileSync(join(root, 'main.md'), '---\nname: main\ndescription: d\n---\n正文\n', 'utf8');
     mkdirSync(join(root, 'nope'), { recursive: true });
     const set = discoverAssets({ skills: join(root, 'nope'), agents: root });
-    assert.deepEqual(set.agents[0]!.policyFields, {});
+    assert.deepEqual(must(set.agents[0], '第 0 条 agent').policyFields, {});
   });
 });
 

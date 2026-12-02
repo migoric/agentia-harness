@@ -196,17 +196,21 @@ export function applySettings(asset: Asset, settings: Settings): Asset {
   const updated = { ...asset.policyFields };
   let changed = false;
   for (const k of policyKeys) {
-    if (settings[k] !== undefined) {
-      updated[k] = settings[k]!;
-      changed = true;
-    }
+    // 取一次再判：`Record<string, string>` 上 `settings[k]` 两次取值之间的收窄不成立
+    // （`noUncheckedIndexedAccess`），于是老写法只能在第二次取值上挂一个非空断言
+    const v = settings[k];
+    if (v === undefined) continue;
+    updated[k] = v;
+    changed = true;
   }
   if (changed) next.policyFields = updated;
   // 结构旋钮：描述 / 工具表 / 模型。写在这里而不是各调用点，是因为「验证时看到的行为」
   // 与「采纳后磁盘上的行为」必须是同一份推导 —— 两处各写一遍，迟早有一处漏改。
   let current = next as unknown as Asset;
   for (const key of Object.keys(settings)) {
-    if (levelOf(key) !== undefined) current = applyKnob(current, key, settings[key]!);
+    const v = settings[key];
+    if (levelOf(key) === undefined || v === undefined) continue;
+    current = applyKnob(current, key, v);
   }
   return current;
 }

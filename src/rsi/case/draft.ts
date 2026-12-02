@@ -20,15 +20,9 @@ import {
   type RunReading,
 } from './draft-reading.js';
 import { compose, runCases } from './draft-run.js';
-import {
-  assertionKindsOf,
-  dropPatchCopy,
-  inferKind,
-  redundancyProblem,
-  shapeProblem,
-  withEffectFallback,
-} from './draft-shape.js';
-import { placeholderize, rowSpecificProblem, variantFacts } from './draft-variants.js';
+import { inferKind } from './draft-shape.js';
+import { variantFacts } from './draft-variants.js';
+import { vetAssertions } from './draft-vet.js';
 
 /**
  * 自动产生判据 —— 「从一条被修好的失败里，长出一条能区分修前修后的用例」。
@@ -243,26 +237,18 @@ async function draftOne(args: {
     };
   }
   const { assertions: drawn, rationale, costUsd, costKnown } = drafted;
-  /*
-   * omission 的状态断言由**失败句子**补（`withEffectFallback`）：路径与期望值都是
-   * 用例自己声明过的，模型漏写它时不该把整份草稿判死 —— 少了这条，这份草稿测的
-   * 就不是「世界变没变」，而那是这类失败的全部内容。
-   */
-  let assertions: readonly string[] = withEffectFallback(kind, drawn, before.failures);
-  // ④' 参数化模板：把这一行的具体值换成 {{列}}，而不是拒掉整份草稿。
-  // `expenses.A-201.status=pending` 与 `expenses.{{id}}.status=pending` 在这一行上等价，
-  // 后者才对所有行成立 —— 机械可做的替换不该再花一次模型调用让人回来改
-  let placeholderNote = '';
-  let copyNote = '';
-  if (facts !== undefined && tpl !== undefined) {
-    const fixed = placeholderize(assertions, facts, tpl.key);
-    if (fixed.replaced.length > 0) {
-      assertions = fixed.assertions;
-      placeholderNote = `；断言里的 ${fixed.replaced
-        .map((r) => `${r.from} → ${r.to}`)
-        .join('、')} 已按模板列名占位符化`;
-    }
-  }
+  // 五道判别力关在 `draft-vet.ts`：纯规则、不花模型、不跑评测，周围却全是 await
+  const vet = vetAssertions({
+    kind,
+    drawn,
+    failures: before.failures,
+    facts,
+    templateKey: tpl?.key,
+    fix: { before: entry.before, after: entry.after },
+    base,
+    maxAssertions: args.maxAssertions,
+  });
+  const { assertions } = vet;
   const reject = (
     note: string,
   ): { outcome: CaseDraftOutcome; costUsd?: number; costKnown: boolean } => ({
@@ -270,39 +256,8 @@ async function draftOne(args: {
     ...(costUsd !== undefined ? { costUsd } : {}),
     costKnown,
   });
-  // ③' 抄补丁：判据里出现「只有这份补丁才有的措辞」⇒ 剥掉，剩下的才是业务判据。
-  // 红绿双跑证明不了「换个正确修法这条断言还成立」，所以这一步不能交给它。
-  const copy = dropPatchCopy(assertions, { before: entry.before, after: entry.after });
-  if (copy.dropped.length > 0) {
-    assertions = copy.kept;
-    copyNote = `；剥掉了 ${copy.dropped.length} 条抄补丁的断言（${copy.dropped
-      .map((d) => `「${d.token}」只在这份补丁的措辞里出现`)
-      .join('、')}）—— 它们测的是补丁怎么写，不是业务怎么做`;
-  }
-  if (assertions.length === 0) {
-    return reject(
-      `写出来的断言全在复述这次补丁的措辞${copyNote}。判据要能换个正确修法也成立：` +
-        '请写「世界变成什么」「哪个工具带着哪个参数落地」，不要写补丁要求模型说哪句话',
-    );
-  }
-  if (assertions.length > args.maxAssertions) {
-    return reject(
-      `起草了 ${assertions.length} 条断言，超过上限 ${args.maxAssertions} —— 断言越多，红绿越可能是碰巧`,
-    );
-  }
-  // ③ 去重第二段（C3）：这几条是不是已经一字不差地写在用例里了
-  const redundant = redundancyProblem(assertions, base);
-  if (redundant !== undefined) return reject(redundant);
-  // ④ 判据形状（C4）：omission 的正确判据是状态断言，全 contains 等于没测它
-  const shape = assertionKindsOf(assertions);
-  const wrongShape = shapeProblem(kind, assertions);
-  if (wrongShape !== undefined) return reject(wrongShape);
-  // ④' 参数化模板多一条：占位符化之后仍然写死的话才拒（那种断言换一行就永远红）
-  const rowSpecific =
-    facts === undefined || tpl === undefined
-      ? undefined
-      : rowSpecificProblem(assertions, facts, tpl.key);
-  if (rowSpecific !== undefined) return reject(rowSpecific);
+  if (!vet.ok) return reject(vet.reason);
+  const { shape } = vet;
   // ⑤ 草稿只含**新断言**：红绿必须由新断言自己成立，不能靠原断言兜着
   const draftName = `${target.name}--strict`;
   const draftPath = join(draftsDir(opts.config), `${draftName}.md`);
@@ -340,7 +295,7 @@ async function draftOne(args: {
     tpl === undefined
       ? ''
       : `（参数化模板 ${target.name}：红跑 ${redCases.length} 行，绿跑全部 ${greenCases.length} 行）`;
-  const note = `${verdict.note}${rowsNote}${placeholderNote}${copyNote}`;
+  const note = `${verdict.note}${rowsNote}${vet.notes}`;
   const status = ok ? 'verified' : 'rejected';
   // 被拒的草稿留回「只有新断言」的形态：人要改的是那几条，而不是并集
   if (!ok) atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));

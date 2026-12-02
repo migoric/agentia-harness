@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { keywordsOf, suggestedRegions } from '../../src/rsi/propose/region.ts';
+import { must } from '../support/must.ts';
 
 /**
  * 段级定位（A2）。
@@ -41,7 +42,7 @@ describe('段级定位', () => {
   it('命中行 ±1 行作为候选段落，行号是 1-based', () => {
     const regions = suggestedRegions(BODY, ['没有读 refund_policy']);
     assert.equal(regions.length, 1);
-    const r = regions[0]!;
+    const r = must(regions[0], '第一条候选段落');
     assert.equal(r.line, 5, '命中在正文第 5 行');
     assert.match(r.text, /大额退款/);
     assert.ok(r.text.includes('小额退款'), '上下文要带上相邻行');
@@ -79,7 +80,8 @@ describe('段级定位', () => {
     ].join('\n');
     const regions = suggestedRegions(body, ['refund_policy', '上限'], 2);
     assert.equal(regions.length, 2);
-    assert.equal(regions[0]!.line, 1, '命中两个词的行排第一');
-    assert.deepEqual([...regions[0]!.hits].sort(), ['refund_policy', '上限'].sort());
+    const top = must(regions[0], '第一条候选段落');
+    assert.equal(top.line, 1, '命中两个词的行排第一');
+    assert.deepEqual([...top.hits].sort(), ['refund_policy', '上限'].sort());
   });
 });

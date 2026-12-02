@@ -18,6 +18,7 @@ import {
 } from '../../src/rsi/propose/settings.ts';
 import type { FailureMode } from '../../src/rsi/types.ts';
 import { applyPatch, renderFile } from '../../src/rsi/verify/verify.ts';
+import { must } from '../support/must.ts';
 
 const dirs: string[] = [];
 function workspace(): string {
@@ -186,16 +187,16 @@ describe('frontmatter 白名单：renderFile', () => {
 describe('frontmatter 白名单：applyPatch 与应用到资产', () => {
   it('settings 应用到运行时字段，指纹按渲染后的真实文件算', () => {
     const root = workspace();
-    const p = write(root, 'main.md', '---\nname: main\ndescription: d\n---\n原正文\n');
+    write(root, 'main.md', '---\nname: main\ndescription: d\n---\n原正文\n');
     const set = discoverAssets({ skills: join(root, 'nope'), agents: root });
-    const before = set.agents[0]!;
+    const before = must(set.agents[0], '第 0 条 agent');
     const patched = applyPatch(set, {
       target: 'agent:main',
       before: '原正文',
       after: '新正文',
       settings: { maxIterations: '7', maxCostUsd: '1.5' },
     });
-    const after = patched.agents[0]!;
+    const after = must(patched.agents[0], '第 0 条 agent');
     assert.equal(after.maxIterations, 7);
     assert.equal(after.maxCostUsd, 1.5);
     assert.equal(after.body, '新正文');

@@ -40,7 +40,7 @@ import { BOARD_VIEWS } from './views-overview.js';
  * 页面（缓存或连错了实例），在 = 页面已经是这一版的代码。靠肉眼比对版式判断
  * 「是不是新的」太不可靠，一次改版改的就是版式本身。
  */
-const BOOT_AT = new Date().toISOString().slice(11, 16) + 'Z';
+const BOOT_AT = `${new Date().toISOString().slice(11, 16)}Z`;
 
 export const BOARD_HTML = `<!doctype html>
 <html lang="zh-CN">

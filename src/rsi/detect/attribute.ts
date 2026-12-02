@@ -24,36 +24,46 @@ export function collectFailures(report: EvalReport): FailureSample[] {
   // 抖动的成因往往正是那句「有时生效、有时不生效」的指令，它比稳定失败更该修。
   return report.cases
     .filter((c) => !c.passed || c.failures.length > 0 || (struggleScore(c.struggle) ?? 0) > 0)
-    .map((c) => ({
-      case: c.name,
-      // 有断言失败文本就照用（含「（1/5 次）」后缀，归因会剥掉）；只有一处没挂的纯挣扎
-      // 样本才换成机械描述。不能按 `passed` 分叉 —— 那会把部分失败换成「过程挣扎」。
-      failures: c.failures.length > 0 ? c.failures : [`过程挣扎：${describeStruggle(c.struggle!)}`],
-      stopReason: c.stopReason,
-      tokens: c.tokens,
-      iterations: c.iterations,
-      // 行为摘要四读数（来自 agentia runSummary）—— 归因从 1 维扩到 4 维。
-      // 条件展开：字段缺席（老报告 / 无 trace）就保持缺席，别写成 0。
-      ...(c.peakContextTokens !== undefined ? { peakContextTokens: c.peakContextTokens } : {}),
-      ...(c.compactions !== undefined ? { compactions: c.compactions } : {}),
-      ...(c.toolCalls !== undefined ? { toolCalls: c.toolCalls } : {}),
-      ...(c.struggle === undefined ? {} : { struggle: c.struggle }),
-      excerpt: c.excerpt,
-      ...(c.traceId !== undefined ? { traceId: c.traceId } : {}),
-      skills: c.skills,
-      subagents: c.subagents,
-      ...(c.delegations === undefined
-        ? {}
-        : {
-            delegations: c.delegations,
-            emptyDelegations: c.emptyDelegations ?? 0,
-            ...(c.emptyHanded === undefined ? {} : { emptyHanded: c.emptyHanded }),
-          }),
-      // 谁答的 —— 提案的「主 system」候选靠它，而不是靠 assets.agents[0]
-      ...(c.routedTo !== undefined ? { routedTo: c.routedTo } : {}),
-      // 期望派给谁 —— not_delegated / wrong_target 的唯一判据来源；缺席就保持缺席
-      ...(c.expectRoute !== undefined ? { expectRoute: c.expectRoute } : {}),
-    }));
+    .map((c) => {
+      // 走到这里 `failures` 为空 ⇒ 这是「纯挣扎」样本，filter 已经保证它有读数。
+      // 仍然显式收窄而不是 `!`：这个仓不用非空断言（`tests/architecture.test.ts` 也没有
+      // 例外），而「filter 保证过」是推理、不是类型 —— 写成三元让它一眼可核对。
+      const struggle = c.struggle;
+      const failures =
+        c.failures.length > 0
+          ? c.failures
+          : [`过程挣扎：${struggle === undefined ? '无读数' : describeStruggle(struggle)}`];
+      return {
+        case: c.name,
+        // 有断言失败文本就照用（含「（1/5 次）」后缀，归因会剥掉）；只有一处没挂的纯挣扎
+        // 样本才换成机械描述。不能按 `passed` 分叉 —— 那会把部分失败换成「过程挣扎」。
+        failures,
+        stopReason: c.stopReason,
+        tokens: c.tokens,
+        iterations: c.iterations,
+        // 行为摘要四读数（来自 agentia runSummary）—— 归因从 1 维扩到 4 维。
+        // 条件展开：字段缺席（老报告 / 无 trace）就保持缺席，别写成 0。
+        ...(c.peakContextTokens !== undefined ? { peakContextTokens: c.peakContextTokens } : {}),
+        ...(c.compactions !== undefined ? { compactions: c.compactions } : {}),
+        ...(c.toolCalls !== undefined ? { toolCalls: c.toolCalls } : {}),
+        ...(c.struggle === undefined ? {} : { struggle: c.struggle }),
+        excerpt: c.excerpt,
+        ...(c.traceId !== undefined ? { traceId: c.traceId } : {}),
+        skills: c.skills,
+        subagents: c.subagents,
+        ...(c.delegations === undefined
+          ? {}
+          : {
+              delegations: c.delegations,
+              emptyDelegations: c.emptyDelegations ?? 0,
+              ...(c.emptyHanded === undefined ? {} : { emptyHanded: c.emptyHanded }),
+            }),
+        // 谁答的 —— 提案的「主 system」候选靠它，而不是靠 assets.agents[0]
+        ...(c.routedTo !== undefined ? { routedTo: c.routedTo } : {}),
+        // 期望派给谁 —— not_delegated / wrong_target 的唯一判据来源；缺席就保持缺席
+        ...(c.expectRoute !== undefined ? { expectRoute: c.expectRoute } : {}),
+      };
+    });
 }
 
 /**

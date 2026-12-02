@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import { HarnessError } from '../../../errors.js';
-import { acceptLevelOf } from '../../../rsi/accept/approval.js';
 import { assertBudgetEnforceable } from '../../../rsi/budget/budget-guard.js';
 import { runRounds } from '../../../rsi/cycle/rounds.js';
 import {

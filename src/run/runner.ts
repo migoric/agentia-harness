@@ -15,7 +15,7 @@ import { ensureEndpointEnv } from './probe/endpoint.js';
 import { type AssemblyMenu, assemblyMenu } from './probe/menu-tree.js';
 import { modelUsage } from './probe/model-read.js';
 import { StubWorld } from './stub/stub-world.js';
-import { costOf, usageReported } from './trace/cost.js';
+import { costOf } from './trace/cost.js';
 import type { StopReason } from './trace/stop-reason.js';
 import type { ToolInvocation } from './trace/tool-events.js';
 import { costNoteOf, delegationFields, emptyTrace, tokensOf } from './trace/trace-facts.js';

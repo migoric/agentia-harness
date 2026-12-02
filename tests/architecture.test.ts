@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import {
   CONFIG_FALLBACKS_ATTR,
@@ -373,6 +373,87 @@ describe('架构守卫', () => {
         );
       }
     }
+  });
+
+  /**
+   * `rsi/cycle/` **内部**的三层 —— `rsi/` 那张表只管到「子域」，`cycle/` 里 12 个文件
+   * 此前一条约束都没有。
+   *
+   * 它是编排层（rank 6，谁都能 import），正因如此最容易长出跨层捷径：
+   * `watch.ts` 直接调 `apply-winner` —— 看起来完全正常，但「谁决定什么时候落盘」就
+   * 有两处答案了。三层划分来自实测的依赖图，不是理想图：
+   *
+   * - **叶子**（只 import 别人的类型或更早的阶段）：类型、记录出口、单步动作；
+   * - **组合**：把叶子接成一段，各自只做一件事（开一轮 / 验候选 / 定赢家）；
+   * - **多轮**：`rounds` 与 `watch` —— 它们调的是「一整轮」，不是段。
+   */
+  const CYCLE_RANK: Record<string, number> = {
+    'cycle-report': 1,
+    'cycle-sink': 1,
+    'apply-winner': 1,
+    'holdout-apply': 1,
+    'cycle-calls': 1,
+    'plan-gates': 1,
+    'open-cycle': 2,
+    'report-build': 2,
+    'verify-candidates': 2,
+    'decide-winner': 2,
+    rounds: 3,
+    watch: 3,
+  };
+
+  it('rsi/cycle/ 内部只许向下依赖（叶子 → 组合 → 多轮）', () => {
+    const CYCLE = join(SRC, 'rsi', 'cycle');
+    for (const file of walk(CYCLE)) {
+      const from = CYCLE_RANK[basename(file, '.ts')] ?? 99;
+      for (const imp of importsOf(file)) {
+        if (imp.resolved === null || !imp.resolved.startsWith(`${CYCLE}/`)) continue;
+        const name = basename(imp.resolved, '.ts');
+        const to = CYCLE_RANK[name] ?? 99;
+        assert.ok(
+          to <= from,
+          `${label(file)} 依赖了 cycle/${name}（${imp.spec}）—— 那是更靠上的一层；` +
+            '跨层调用会让「谁决定这件事」出现第二个答案，请经过组合层',
+        );
+      }
+    }
+  });
+
+  it('rsi/cycle/ 的每个文件都登记了层级（新增文件必须想清它属于哪一层）', () => {
+    const CYCLE = join(SRC, 'rsi', 'cycle');
+    const unranked = readdirSync(CYCLE)
+      .filter((n) => n.endsWith('.ts') && CYCLE_RANK[basename(n, '.ts')] === undefined)
+      .map((n) => `cycle/${n}`);
+    assert.deepEqual(
+      unranked,
+      [],
+      '这些文件还没进 CYCLE_RANK —— 不登记就等于自动获得 99（最上层），' +
+        '它能 import 任何人而守卫不会说话。说清它属于哪一层，再决定要不要拦',
+    );
+  });
+
+  /**
+   * `cli/commands/` 下不许有孤儿文件。
+   *
+   * 这一层此前唯一的纪律是「命令名对得上」，而漏接命令的症状极安静：文件写了、
+   * tsc 绿、测试绿，`harness <新命令>` 却是「未知命令」—— 因为没人 import 它。
+   * 反向也成立：删掉命令表里的一项，剩下的文件永远不会再被调用。
+   *
+   * 判据用「有人 import 它」而不是「出现在 case 语句里」：`observe.ts` 一个文件导出
+   * 三个命令、`run.ts` 两个，按 case 名去对文件是错的抽象。
+   */
+  it('cli/commands/ 下没有孤儿文件（写了命令却忘了接进命令表）', () => {
+    const CMDS = join(SRC, 'cli', 'commands');
+    const referenced = new Set<string>();
+    for (const file of walk(SRC)) {
+      for (const imp of importsOf(file)) {
+        if (imp.resolved !== null) referenced.add(imp.resolved);
+      }
+    }
+    const orphans = walk(CMDS)
+      .filter((f) => !referenced.has(f))
+      .map((f) => label(f));
+    assert.deepEqual(orphans, [], '这些文件没有任何地方 import —— 命令写了却没接进命令表');
   });
 
   /**
