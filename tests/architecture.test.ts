@@ -248,6 +248,83 @@ describe('架构守卫', () => {
     }
   });
 
+  /**
+   * `run/` 的子域 —— 第三张表，理由与前两张相同，只是证据来自**实测的依赖矩阵**。
+   *
+   * 迁移前 23 个文件平铺：执行（runner）、trace 事实、远程、读上游能力面、桩运行时
+   * 混在一层，而隔壁 `rsi/`（9 个子域）与 `evals/`（5 个）都分了。同仓三种粒度，
+   * 找「改 trace 的读取会不会波及远程」只能靠打开文件。
+   *
+   * 表里的顺序不是重要性，是**依赖方向**：`stub`/`trace` 是两个叶子（谁都不认识），
+   * `assembly` 把它们装成 app，`probe` 读装配出来的菜单与模型面，`remote` 在最上
+   * （它要复用跑一条用例的 `case-runner`，而那个留在根）。根是编排面，按定义认识所有子域。
+   */
+  const RUN_RANK: Record<string, number> = {
+    trace: 1,
+    stub: 1,
+    assembly: 2,
+    probe: 3,
+    remote: 4,
+  };
+
+  it('run/ 根目录只放编排入口', () => {
+    const ALLOWED = new Set(['runner.ts', 'case-runner.ts', 'turn-merge.ts']);
+    const files = readdirSync(join(SRC, 'run')).filter((n) => n.endsWith('.ts'));
+    const extra = files.filter((n) => !ALLOWED.has(n));
+    assert.deepEqual(
+      extra,
+      [],
+      `run/ 根目录多了 ${extra.join('、')} —— 根只放编排（runner / case-runner / 多轮合并），` +
+        '其余落到 assembly/ trace/ stub/ probe/ remote/ 之一，否则会退回「23 个文件平铺」',
+    );
+  });
+
+  it('run/ 子域之间只许向下依赖（trace/stub → assembly → probe → remote）', () => {
+    const RUN = join(SRC, 'run');
+    const region = (file: string): string => {
+      const parts = relative(RUN, file).split('/');
+      return parts.length === 1 ? '(root)' : (parts[0] ?? '(root)');
+    };
+    for (const file of walk(RUN)) {
+      const from = region(file);
+      if (from === '(root)') continue;
+      for (const imp of importsOf(file)) {
+        if (imp.resolved === null || !imp.resolved.startsWith(RUN)) continue;
+        const to = region(imp.resolved);
+        if (to === '(root)' || to === from) continue;
+        assert.ok(
+          (RUN_RANK[to] ?? 99) <= (RUN_RANK[from] ?? 99),
+          `${label(file)} 依赖了 ${to}/（${imp.spec}）—— ${to} 在 ${from} 之后，` +
+            '回指会让执行层的子域重新粘在一起；共用的形状放 run/ 根或各自的 types',
+        );
+      }
+    }
+  });
+
+  it('cli/ 根只放命令入口的装配（渲染 / 诊断 / 远程各有归处）', () => {
+    const ALLOWED = new Set(['args.ts', 'context.ts', 'init.ts', 'require-model.ts']);
+    const files = readdirSync(join(SRC, 'cli')).filter((n) => n.endsWith('.ts'));
+    const extra = files.filter((n) => !ALLOWED.has(n));
+    assert.deepEqual(
+      extra,
+      [],
+      `cli/ 根目录多了 ${extra.join('、')} —— 命令进 commands/，渲染进 render/，` +
+        '诊断进 diagnose/，远程阶段编排进 remote/；根只留参数、上下文、初始化',
+    );
+  });
+
+  it('src/ 根只放公共出口与跨层词汇（配置不许散成 config-*.ts）', () => {
+    const ALLOWED_FILES = new Set(['index.ts', 'cli.ts', 'errors.ts', 'version.ts']);
+    const entries = readdirSync(SRC);
+    const extraFiles = entries.filter((n) => n.endsWith('.ts') && !ALLOWED_FILES.has(n));
+    assert.deepEqual(
+      extraFiles,
+      [],
+      `src/ 根多了 ${extraFiles.join('、')} —— 根只放公共出口（index）、CLI 入口（cli）、` +
+        '错误码（errors）与版本（version）；配置切面进 config/，其余按层建目录',
+    );
+  });
+
   it('store/ 不依赖宿主层（server/、cli/）', () => {
     for (const file of walk(join(SRC, 'store'))) {
       for (const imp of importsOf(file)) {

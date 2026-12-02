@@ -1,7 +1,7 @@
 /**
  * `@migor/agentia-harness` —— 基于 `@migor/agentia` 的 Agent harness 工程基座。
  *
- * 四层职责，刻意不重叠：
+ * 五层职责，刻意不重叠：
  *
  * | 层 | 做什么 | 依赖 |
  * |---|---|---|
@@ -10,6 +10,12 @@
  * | `evals/` | 断言与回归门：用例、跑分、报告、否决权 | agentia + `run/` |
  * | `rsi/` | 采集→归因→提案→验证→采纳（`code/` 是 L2：补丁验证与回滚） | 上面三层 |
  * | `store/` | 盘/库两个后端 + `read/` 里的读数适配器 | `rsi/` 与下面诸层 |
+ *
+ * `run/` 内部按「怎么被装配、怎么被读出」分成 `trace/` `stub/` `assembly/` `probe/`
+ * `remote/` 五个子域，根只留编排（`runner` / `case-runner` / `turn-merge`）。
+ * 它此前是 23 个文件平铺 —— 找「改 trace 的读取会不会波及远程」只能靠打开文件。
+ * 配置同理不再散成 `config-*.ts`：`config/index.ts` 是入口，`balance` / `pricing` /
+ * `remote` 是切面。
  *
  * `rsi/` 不直接调用模型做「归因」，只在「提案」一步用模型 —— 归因必须确定，
  * 否则闭环的每一步都在猜。L2（`rsi/code/`）连提案都不用模型：它只负责把外部给的
@@ -49,7 +55,12 @@ export {
   findAsset,
   type SkillAsset,
 } from './assets/types.js';
-export { CONFIG_FILENAME, type HarnessConfig, loadConfig, type ModelPrice } from './config/index.js';
+export {
+  CONFIG_FILENAME,
+  type HarnessConfig,
+  loadConfig,
+  type ModelPrice,
+} from './config/index.js';
 export { describeError, HarnessError, type HarnessErrorCode, isHarnessError } from './errors.js';
 export { type HarvestedCase, harvestCase } from './evals/case/harvest.js';
 export { loadEvalCases, TURN_SEPARATOR } from './evals/case/load.js';
@@ -177,7 +188,13 @@ export {
   type VerifyOptions,
   verifyProposal,
 } from './rsi/verify/verify.js';
-export { type BuildAppOptions, type BuiltApp, buildApp, effectiveModel } from './run/assembly/app.js';
+export {
+  type BuildAppOptions,
+  type BuiltApp,
+  buildApp,
+  effectiveModel,
+} from './run/assembly/app.js';
+export { assertNoCycles, buildSkillTools, buildTools } from './run/assembly/tools.js';
 export {
   assertEndpointKey,
   type EndpointSummary,
@@ -193,6 +210,5 @@ export {
   type RunOptions,
   type RunOutcome,
 } from './run/runner.js';
-export { assertNoCycles, buildSkillTools, buildTools } from './run/assembly/tools.js';
 export { mergeTraces, mergeUsage } from './run/trace/trace-merge.js';
 export { type CapabilityHits, capabilityHits } from './run/trace/trace-read.js';
