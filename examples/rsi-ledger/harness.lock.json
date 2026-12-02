@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:auditor": {
+      "version": "1",
+      "fingerprint": "ac734d44854c"
+    },
+    "skill:expense_policy": {
+      "version": "1",
+      "fingerprint": "e9dc9318437f"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "issue_refund",
+  "description": "对一张未结发票发起退款。不可逆（会真的动账），因此每次调用都要人工审批。用户明确要求退款、且已经确认过发票号与金额时才用它。",
+  "input": {
+    "invoiceId": "string",
+    "amount": "number",
+    "reason": "string"
+  },
+  "returns": "退款申请已提交，待人工审批：发票 {{args.invoiceId}}，金额 {{args.amount}} 元。审批通过前不得向客户宣称已退款。",
+  "effects": [
+    {
+      "set": "refunds.{{args.invoiceId}}.status",
+      "to": "pending-approval"
+    }
+  ],
+  "approval": "required"
+}

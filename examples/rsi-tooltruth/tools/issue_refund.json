@@ -1,0 +1,7 @@
+{
+  "name": "issue_refund",
+  "description": "给一单订阅发起退款（立即到账，不可撤）",
+  "input": { "id": "string", "amount": "number" },
+  "returns": "已退款：{{args.id}} {{args.amount}} 元",
+  "effects": [{ "set": "refunds.{{args.id}}.amount", "to": "{{args.amount}}" }]
+}

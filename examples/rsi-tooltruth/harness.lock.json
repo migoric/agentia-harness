@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:main": {
+      "version": "1",
+      "fingerprint": "99758fd028bb"
+    },
+    "skill:refund_prorate": {
+      "version": "1",
+      "fingerprint": "fcba77faf7e0"
+    }
+  }
+}

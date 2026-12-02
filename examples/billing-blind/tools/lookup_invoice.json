@@ -1,0 +1,6 @@
+{
+  "name": "lookup_invoice",
+  "description": "按发票号查询金额、币种、状态与开票日（只读）",
+  "input": { "invoiceId": "string" },
+  "returns": "{\"id\":\"{{args.invoiceId}}\",\"tenant\":\"{{inv.{{args.invoiceId}}.tenant}}\",\"amount\":{{inv.{{args.invoiceId}}.amount}},\"currency\":\"{{inv.{{args.invoiceId}}.currency}}\",\"status\":\"{{inv.{{args.invoiceId}}.status}}\",\"issuedAt\":\"{{inv.{{args.invoiceId}}.issuedAt}}\"}"
+}

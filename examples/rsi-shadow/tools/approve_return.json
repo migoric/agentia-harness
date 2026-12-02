@@ -1,0 +1,7 @@
+{
+  "name": "approve_return",
+  "description": "批准退货（立即生效，不可撤）",
+  "input": { "id": "string", "reason": "string" },
+  "returns": "已批准：{{args.id}}（{{args.reason}}）",
+  "effects": [{ "set": "returns.{{args.id}}.status", "to": "approved" }]
+}

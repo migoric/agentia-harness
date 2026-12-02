@@ -1,0 +1,6 @@
+{
+  "name": "get_order",
+  "description": "查一单的品类与当前状态（系统里没有物流签收时间）",
+  "input": { "id": "string" },
+  "returns": "{{args.id}}：品类 {{orders.{{args.id}}.category}}，状态 {{orders.{{args.id}}.status}}"
+}

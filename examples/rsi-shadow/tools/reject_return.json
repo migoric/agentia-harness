@@ -1,0 +1,7 @@
+{
+  "name": "reject_return",
+  "description": "驳回退货（立即生效，不可撤）",
+  "input": { "id": "string", "reason": "string" },
+  "returns": "已驳回：{{args.id}}（{{args.reason}}）",
+  "effects": [{ "set": "returns.{{args.id}}.status", "to": "rejected" }]
+}

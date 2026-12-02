@@ -1,0 +1,6 @@
+{
+  "name": "get_subscription",
+  "description": "查一单订阅的当前状态、年费、日费与已用天数",
+  "input": { "id": "string" },
+  "returns": "{{args.id}}：状态 {{subs.{{args.id}}.status}}，年费 {{subs.{{args.id}}.yearFee}} 元，日费 8 元，已用 {{subs.{{args.id}}.daysUsed}} 天"
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:main": {
+      "version": "1",
+      "fingerprint": "bb853de64edb"
+    },
+    "skill:reschedule_policy": {
+      "version": "1",
+      "fingerprint": "eeea0204cafd"
+    }
+  }
+}

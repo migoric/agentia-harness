@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:billing": {
+      "version": "1",
+      "fingerprint": "d4c4f6e78b56"
+    },
+    "agent:tech": {
+      "version": "1",
+      "fingerprint": "a683fd00f421"
+    },
+    "agent:triage": {
+      "version": "1",
+      "fingerprint": "53dd3bc0dc93"
+    },
+    "skill:refund_policy": {
+      "version": "1",
+      "fingerprint": "bd46958a9010"
+    }
+  }
+}
