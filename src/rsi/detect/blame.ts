@@ -36,14 +36,24 @@ import type { FailureSample } from '../types.js';
  * 「X 缺货才用 Y」合起来只覆盖了缺货，覆盖不到「X 赶不上时效」这种情况，第一行仍然
  * 说反了。`rsi-warehouse` 正是这个形状。
  *
- * 刻意**只认字面量、不认数字**：金额、阈值、箱规这类数字冲突要的是「哪个数写错了」
- * 而不是「哪句写了」，判据完全不同，那边由 `propose/numerals.ts` 负责。
- * 把数字塞进这里只会让「正文里恰好出现 24」变成一条假证据。
+ * 字面量这条路**不认数字**：金额、阈值、箱规这类数字冲突要的是「哪个数写错了」而不是
+ * 「哪句写了」，按字面量找只会让「正文里恰好出现 24」变成一条假证据。
+ *
+ * 但数字**不是没有病根**，它的判据是另一条：数字是**算出来的**，算法只存在于走过的那份
+ * 技能里。2026-12-02 的第五个陌生工程（`examples/rsi-subscription`）给出了反例 ——
+ * `refund_prorate` 把日费写成 8 元（年费 3650 ÷ 365 = 10，应为 10），失败证据是
+ * 「算出来 2560，期望 3200」。因为走的是纯数字，这里返回了 undefined，`omission` 例外
+ * 于是把主 agent 提到第一，提案在主提示词里**重写了一遍折算口径**，还加了一句
+ * 「`refund_prorate` 返回的条款若与均价口径不一致，一律以均价口径为准」，然后被采纳：
+ * 用例绿了、token −2.3%、那份技能里的 8 元**一字未改**，只是从此被上层宣告作废。
+ *
+ * 所以数字走这一条：**病根 = 唯一走过的那份技能**（口径只能由它定义）。不要求逐字命中，
+ * 因为它给的是计算结果，不是原文。
  */
 export interface BlameRef {
   /** `skill:name` / `agent:name` */
   readonly target: string;
-  /** 命中那一行的原文 —— 进 rationale，也是「修完它必须变」的比对基线 */
+  /** 命中那一行的原文 —— 进 rationale，也是「修完它必须变」的比对基线。数值型为空 */
   readonly quote: string;
   /** 实际发生过的字面量 */
   readonly actual: string;
@@ -51,6 +61,11 @@ export interface BlameRef {
   readonly expected: string;
   /** 有哪几条失败用例指向它 */
   readonly cases: readonly string[];
+  /**
+   * 数值型病根（`actual` / `expected` 都是数字）。此时 `quote` 为空：正文里没有那一行，
+   * 只有一条算得出这个数的公式或常量。判「碰到病根」因此不看引用，只看改的是不是它。
+   */
+  readonly numeric?: true | undefined;
 }
 
 /** 失败句子 → (实际值, 期望值)。不是外部状态类失败就返回 undefined */
@@ -105,8 +120,10 @@ export function blamesOf(samples: readonly FailureSample[], assets: AssetSet): B
 function blameOne(sample: FailureSample, assets: AssetSet): Omit<BlameRef, 'cases'> | undefined {
   const exp = firstExpectation(sample.failures);
   if (exp === undefined) return undefined;
-  // 纯数字留给 numerals.ts：这里判的是「哪句写着 A」，数字要问的是「哪个数写错了」
-  if (/^-?\d+(?:\.\d+)?$/.test(exp.actual)) return undefined;
+  // 两边都是数 ⇒ 走数值那条（计算结果不会逐字出现在正文里，按字面量找不到）
+  if (isNumber(exp.actual) && isNumber(exp.expected)) return blameNumeric(sample, assets, exp);
+  // 纯数字对字面量（「是 2560，期望 active」）是两类失败混在一起，指认哪边都是猜
+  if (isNumber(exp.actual)) return undefined;
   // 单字符字面量（"是"、"a"）在正文里到处都是，命中它等于随机指认
   if (exp.actual.length < 2) return undefined;
 
@@ -130,6 +147,35 @@ function blameOne(sample: FailureSample, assets: AssetSet): Omit<BlameRef, 'case
     return { target, quote, actual: exp.actual, expected: exp.expected };
   }
   return undefined;
+}
+
+/**
+ * 数值型病根：算出来的数不对，口径只可能在**唯一走过的那份技能**里。
+ *
+ * 三条限制都是为了不猜：
+ * - **只认技能**。数字由规则算出来，而规则写在技能里；agent 的提示词通常只转述流程。
+ * - **必须恰好一份**。走过两份技能时，谁定的口径无法从证据里区分 —— 此时不指认，
+ *   让候选表按默认顺序走，比指错一份强。
+ * - **正文里得有数字**。一个数都没有的技能算不出这个值，那这个值另有来源（工具的
+ *   returns 模板、seed、外部系统），不归它背锅。
+ */
+function blameNumeric(
+  sample: FailureSample,
+  assets: AssetSet,
+  exp: { actual: string; expected: string },
+): Omit<BlameRef, 'cases'> | undefined {
+  if (sample.skills.length !== 1) return undefined;
+  const name = sample.skills[0];
+  if (name === undefined) return undefined;
+  const target = `skill:${name}`;
+  const body = findAsset(assets, target)?.body;
+  if (body === undefined) return undefined;
+  if (!/\d/.test(body)) return undefined;
+  return { target, quote: '', actual: exp.actual, expected: exp.expected, numeric: true };
+}
+
+function isNumber(v: string): boolean {
+  return /^-?\d+(?:\.\d+)?$/.test(v);
 }
 
 /** 模式里第一条能解析出「实际/期望」的失败 —— 一个模式内这几句通常同源 */

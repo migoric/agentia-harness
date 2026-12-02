@@ -142,11 +142,53 @@ describe('blamesOf：谁在正文里说着与用例相反的话', () => {
     assert.deepEqual(out, []);
   });
 
-  it('纯数字的实际值不参与（「正文里恰好出现 24」是假证据）', () => {
+  it('两边都是数字 ⇒ 数值型病根：指向唯一走过的那份技能（口径是它定的）', () => {
     const assets = project(['# 政策', '', '- 每箱 24 件，不足一箱按一箱。'].join('\n'));
     const out = blamesOf(
       [
         sample('wh02', ['外部状态 "orders.S-118.qty" 是 24，期望 36'], {
+          skills: ['supplier_policy'],
+        }),
+      ],
+      assets,
+    );
+    assert.equal(out[0]?.target, 'skill:supplier_policy');
+    assert.equal(out[0]?.numeric, true);
+    // 数值型没有可引用的那一行 —— 结果是算出来的，不是抄出来的
+    assert.equal(out[0]?.quote, '');
+  });
+
+  it('数字对字面量（两类失败混在一起）⇒ 不指认，指哪边都是猜', () => {
+    const assets = project();
+    const out = blamesOf(
+      [
+        sample('wh03', ['外部状态 "subs.S-1.status" 是 2560，期望 "active"'], {
+          skills: ['supplier_policy'],
+        }),
+      ],
+      assets,
+    );
+    assert.deepEqual(out, []);
+  });
+
+  it('走过两份技能 ⇒ 数字不指认（谁定的口径无法从证据里区分）', () => {
+    const assets = project();
+    const out = blamesOf(
+      [
+        sample('wh04', ['外部状态 "r.S-1.amount" 是 2560，期望 3200'], {
+          skills: ['supplier_policy', 'stock_policy'],
+        }),
+      ],
+      assets,
+    );
+    assert.deepEqual(out, []);
+  });
+
+  it('技能正文里一个数字都没有 ⇒ 这个值另有来源，不归它背锅', () => {
+    const assets = project(['# 政策', '', '- 按供应商政策决定，不写死任何数。'].join('\n'));
+    const out = blamesOf(
+      [
+        sample('wh05', ['外部状态 "r.S-1.amount" 是 2560，期望 3200'], {
           skills: ['supplier_policy'],
         }),
       ],
@@ -192,6 +234,28 @@ describe('targetCandidates：病根比 omission 例外更硬', () => {
     assert.equal(first?.key, 'skill:supplier_policy');
     assert.match(first?.why ?? '', /新元商贸/);
     assert.match(first?.why ?? '', /晨光乳业/);
+  });
+
+  it('数值型病根也排第一，理由说的是「数字是它算出来的」', () => {
+    const numericAssets = project(
+      ['# 退款折算', '', '- 退款金额 = 剩余天数 × 日费。', '- 日费按 **8 元** 计。'].join('\n'),
+    );
+    const [first] = targetCandidates({
+      mode: MODE([
+        sample('s1', ['外部状态 "refunds.S-1.amount" 是 2560，期望 3200'], {
+          skills: ['supplier_policy'],
+          routedTo: 'main',
+        }),
+      ]),
+      assets: numericAssets,
+      agent: 'main',
+    });
+    assert.equal(
+      first?.key,
+      'skill:supplier_policy',
+      '数值失败时主 agent 不该被 omission 例外顶上来',
+    );
+    assert.match(first?.why ?? '', /数值不符/);
   });
 
   it('没有病根 ⇒ `omission` 的老规矩仍然成立（决策者第一）', () => {
@@ -280,5 +344,57 @@ describe('assertSaneProposal：没碰病根却撑大 ⇒ 直接拒', () => {
 
   it('没有病根时这条守卫完全不参与（老工程行为不变）', () => {
     assert.doesNotThrow(() => assertSaneProposal(mode, AGENT_BODY, padded, 'agent:main'));
+  });
+});
+
+describe('assertSaneProposal：数值型病根只认「改口径」这一种修法', () => {
+  // 第五个陌生工程（rsi-subscription）的原样：日费写 8 元，年费 3650 ÷ 365 = 10
+  const body = [
+    '# 退款折算',
+    '',
+    '- 退款金额 = 剩余天数 × 日费。',
+    '- 日费按 **8 元** 计。',
+    '- 年费 3650 元，一年 365 天。',
+  ].join('\n');
+  const assets = project(body);
+  const f = '外部状态 "refunds.S-1.amount" 是 2560，期望 3200';
+  const blame = blamesOf([sample('s1', [f], { skills: ['supplier_policy'] })], assets)[0];
+  const mode = MODE([sample('s1', [f], { skills: ['supplier_policy'] })]);
+
+  it('夹具必须能定位到数值型病根，否则下面测不到东西', () => {
+    assert.equal(blame?.target, 'skill:supplier_policy');
+    assert.equal(blame?.numeric, true);
+  });
+
+  it('改主 agent 重写一遍口径 ⇒ 拒，哪怕净增是负的', () => {
+    // 真机上被采纳的那条就是长这样：它在主提示词里重写折算公式，还加一句
+    // 「政策返回的条款与均价口径不一致时一律以均价口径为准」—— 净增 −2.3%，
+    // 涨幅判据完全合法，可那份技能里的 8 元从此被冻结成死规则。
+    const agentBefore = [
+      AGENT_BODY,
+      '',
+      '按用户说的做，一次做完，不要中途停下问人：',
+      '1. 先调 get_subscription 看状态。',
+      '2. 要退订就按政策算金额、调 issue_refund。',
+    ].join('\n');
+    const agentAfter =
+      '你负责计费客服。日单价 = 年费 ÷ 365；可退 = 日单价 ×（365 − 已用天数）。' +
+      '政策返回的条款若与这个口径不一致，一律以这个口径为准。';
+    assert.ok(agentAfter.length < agentBefore.length, '这一稿确实比原文短，涨幅判据拦不住它');
+    assert.throws(
+      () => assertSaneProposal(mode, agentBefore, agentAfter, 'agent:main', blame),
+      (e: Error) => {
+        assert.match(e.message, /数值不符/);
+        assert.match(e.message, /skill:supplier_policy/);
+        return true;
+      },
+    );
+  });
+
+  it('改到定口径的那份技能 ⇒ 放行（改对那个数就行）', () => {
+    const fixed = body.replace('**8 元**', '**10 元**（年费 ÷ 365）');
+    assert.doesNotThrow(() =>
+      assertSaneProposal(mode, body, fixed, 'skill:supplier_policy', blame),
+    );
   });
 });

@@ -111,6 +111,14 @@ export interface DraftVerdict {
   readonly note: string;
 }
 
+/** 行为类断言 —— 它们失败说明世界没变对；它们的 key 一出现就说明这条用例有行为判据 */
+const BEHAVIOR_KEYS = /^\s*(?:expect_effects|expect_tool_counts|expect_tool_args|expect_tools)\s*:/;
+
+/** 失败句子是不是文本类断言产生的（行为类的都以「外部状态」「工具」开头） */
+function isTextFailure(failure: string): boolean {
+  return failure.startsWith('正文');
+}
+
 /** `mergeFailures` 会给同一句加「（1/3 次）」；比对两句是不是同一断言前要剥掉 */
 const SAMPLE_SUFFIX = /（\d+\/\d+ 次）$/;
 
@@ -138,7 +146,11 @@ function quote(failure: string | undefined): string {
  * 属于断言或修复的深度问题（这两者从红绿数据上分不开，note 里如实说）。
  * 绿跑里出现红跑没有的句子 ⇒ 那是原断言，只可能是修复弄坏的。
  */
-export function judgeDraft(red: RunReading, green: RunReading): DraftVerdict {
+export function judgeDraft(
+  red: RunReading,
+  green: RunReading,
+  assertions: readonly string[] = [],
+): DraftVerdict {
   if (isGreen(red)) {
     return {
       ok: false,
@@ -173,6 +185,30 @@ export function judgeDraft(red: RunReading, green: RunReading): DraftVerdict {
   }
   if (stability === 'flaky') {
     const missed = green.samples - green.passed;
+    /*
+     * 「绿 2/3」有两种完全不同的成因，处理动作相反：
+     * - **行为漂移**：同一份资产有时仍做旧事 ⇒ 修复不稳，重跑；
+     * - **措辞漂移**：行为每次都对，只是模型换了个说法 ⇒ 是那条文本断言写死了措辞。
+     *
+     * 能分开，因为证据就在手里：行为类断言（effects / tool_counts / tool_args）
+     * 在绿跑里**一条都没失败**，失败的只有以「正文」开头的文本类 —— 那说明世界已经
+     * 稳定地变对了。真机依据（2026-12-02 第五个陌生工程）：`subs.SUB-2207.status=active`
+     * 3/3 全过，挂的只有 `expect_matches: 未(满|到)\s*7\s*天`（模型有时写「未满 7 天」、
+     * 有时写「还没到 7 天」），却被判成「修复不稳，先重跑」—— 重跑一万次也不会绿。
+     */
+    const textual = green.failures.length > 0 && green.failures.every((f) => isTextFailure(f));
+    const behavioral = assertions.some((line) => BEHAVIOR_KEYS.test(line));
+    if (textual && behavioral) {
+      return {
+        ok: false,
+        blame: 'assertion',
+        stability,
+        note:
+          `不稳的是**文本断言**，不是修复：行为断言在绿跑里 ${green.passed}/${green.samples} 全过，` +
+          `降到 ${missed} 次的是措辞（${quote(green.failures[0])}）—— 把这句删掉或收窄，` +
+          '别重跑同一条（模型换个说法它就挂）',
+      };
+    }
     return {
       ok: false,
       blame: 'flaky',

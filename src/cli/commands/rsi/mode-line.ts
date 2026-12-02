@@ -27,10 +27,13 @@ export function modeLine(
   const head = `  [${m.kind}] ${m.signature}  ×${m.count} → 失败用例最常经过 ${via}`;
   if (m.kind !== 'omission') return head;
   if (aim !== undefined && aim !== '') {
+    // `baseline.agent` 带版本（`main@1`），`patch.target` 只有名字（`agent:main`）。
+    // 直接拼会永假 —— 真机上就是这样把「改主 agent」印成「病根在别处」的。
+    const bare = rootAgent?.replace(/@\d+\S*$/, '');
     const why =
-      rootAgent !== undefined && aim === `agent:${rootAgent}`
+      bare !== undefined && bare !== '' && aim === `agent:${bare}`
         ? '该做没做先改有决策权的那份提示词'
-        : '归因在它正文里找到了与用例相反的那句，先改它';
+        : '归因指出病根在那份资产上，先改它';
     return `${head}；提案目标 ${aim}（${why}）`;
   }
   // 一条都没提出来时不替提案器许一个目标，只把规则说清

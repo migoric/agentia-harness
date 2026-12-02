@@ -1,0 +1,7 @@
+{
+  "name": "suspend_account",
+  "description": "暂停一单订阅的服务（用户续费后需人工恢复）",
+  "input": { "id": "string" },
+  "returns": "已停服：{{args.id}}",
+  "effects": [{ "set": "subs.{{args.id}}.status", "to": "suspended" }]
+}

@@ -112,9 +112,13 @@ export function targetCandidates(args: CandidateArgs): TargetCandidate[] {
         key: blame.target,
         body: asset.body,
         why:
-          `归因在它正文里找到了那句说反的话：「${blame.quote}」—— ` +
-          `用例要的是 "${blame.expected}"，它却写着 "${blame.actual}"` +
-          `${blame.cases.length > 0 ? `（${blame.cases.join(', ')}）` : ''}`,
+          blame.numeric === true
+            ? `判据是数值不符（算出来 ${blame.actual}，用例要 ${blame.expected}）—— ` +
+              '口径只可能由它定义，数字是它算出来的' +
+              `${blame.cases.length > 0 ? `（${blame.cases.join(', ')}）` : ''}`
+            : `归因在它正文里找到了那句说反的话：「${blame.quote}」—— ` +
+              `用例要的是 "${blame.expected}"，它却写着 "${blame.actual}"` +
+              `${blame.cases.length > 0 ? `（${blame.cases.join(', ')}）` : ''}`,
         root: false,
       };
       return [entry, ...out.slice(0, at), ...out.slice(at + 1)];

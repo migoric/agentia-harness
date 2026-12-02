@@ -1,0 +1,6 @@
+{
+  "name": "get_subscription",
+  "description": "查一单订阅的当前状态、套餐、已用天数与逾期天数",
+  "input": { "id": "string" },
+  "returns": "{{args.id}}：状态 {{subs.{{args.id}}.status}}，套餐 {{subs.{{args.id}}.plan}}，已用 {{subs.{{args.id}}.daysUsed}} 天，逾期 {{subs.{{args.id}}.overdueDays}} 天，年费 {{subs.{{args.id}}.yearFee}} 元"
+}

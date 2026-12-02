@@ -21,7 +21,22 @@ export const BLAME_PAD_GROWTH = 0.25;
  * 目标名）：病根在别的资产上时，这一节会把模型引去改一份与它无关的正文。
  */
 export function renderBlame(blame: BlameRef | undefined, current: string): string {
-  if (blame === undefined || !current.includes(blame.actual)) return '';
+  if (blame === undefined) return '';
+  if (blame.numeric === true) {
+    if (!/\d/.test(current)) return '';
+    return `
+## 归因指出这是数值口径问题
+
+用例要的是 **${blame.expected}**，照现在这套口径算出来是 **${blame.actual}**。数字是算出来
+的，算法就在本文件里 —— 差额来自这里的某个常量或某条公式。
+
+改它：把那个常量改对，或者把公式改成能算出 ${blame.expected} 的那一种。**不要**把口径
+搬到别处重写一遍、再声明本文件作废：那样两份规则并存，谁先被读到谁算数，而这里的错数
+下次还会算错。数值型失败只认这一种修法 —— 改到别的资产上会被直接丢弃、连验证都不跑。
+
+`;
+  }
+  if (!current.includes(blame.actual)) return '';
   return `
 ## 归因已经定位到这一句
 

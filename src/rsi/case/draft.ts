@@ -333,7 +333,7 @@ async function draftOne(args: {
     if (err instanceof HarnessError) return reject(`绿跑没能开始：${err.message}`);
     throw err;
   }
-  const verdict = judgeDraft(red, green);
+  const verdict = judgeDraft(red, green, assertions);
   const ok = verdict.ok;
   // 参数化时多一句「跑了几行」：一份断言对 N 行同时生效，绿跑的样本数就是这件事的证据
   const rowsNote =

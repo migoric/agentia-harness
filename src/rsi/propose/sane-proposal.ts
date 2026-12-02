@@ -79,6 +79,30 @@ function assertBlameAddressed(
   blame: BlameRef | undefined,
 ): void {
   if (blame === undefined) return;
+
+  /*
+   * 数值型病根：无条件要求改在病根那份资产上。
+   *
+   * 这里**不看净增**，与下面那条不同。原因在真机上：第五个陌生工程的绕开型补丁
+   * 净增是 **−2.3%**（它在 agent 里重写公式，同时删了几句流程话），按涨幅判它完全
+   * 合法 —— 可它做的事是在上层重写一遍口径，并加一句「政策返回的条款与均价口径
+   * 不一致时一律以均价口径为准」，把那份技能里的错数就地冻结成死资产。
+   *
+   * 数字与字面量的差别在这儿：字面量错可以靠「加条件」在别处补救（下面那条允许），
+   * 而**数值口径只能定义一次**。定义两次就是两份真相，谁先读到谁算数。所以数值失败
+   * 只有一种正当修法：改定义它的那份技能。
+   */
+  if (blame.numeric === true) {
+    if (blame.target === target) return;
+    throw new HarnessError(
+      'rsi.no_signal',
+      `失败是数值不符（算出来 ${blame.actual}，用例要 ${blame.expected}），口径由 ` +
+        `${blame.target} 里的常量与公式决定。这一稿改的是 ${target} —— 在上层重写一遍口径` +
+        `只能盖住它：那份文件里的错数还在，换个场景照样算错，而且从此两份规则并存、` +
+        `谁先被读到谁算数。请直接改 ${blame.target}`,
+    );
+  }
+
   const grew = after.trim().length > before.trim().length * (1 + BLAME_PAD_GROWTH);
   if (!grew) return;
   /*

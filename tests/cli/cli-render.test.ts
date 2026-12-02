@@ -283,7 +283,7 @@ describe('rsi 轮次回执 · 「经过」不等于「提案目标」（B-2）',
       'skill:supplier_policy',
     );
     assert.match(line, /提案目标 skill:supplier_policy/);
-    assert.match(line, /找到了与用例相反的那句/);
+    assert.match(line, /归因指出病根在那份资产上/);
   });
 
   it('一条提案都没提出来：不替提案器许目标，只把规则说清', () => {
