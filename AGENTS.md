@@ -63,6 +63,27 @@ evals/types.ts              ← 共享词汇：一条用例、一份报告的形
   反过来的症状是「改评测口径，`run/` 跟着编译失败」。两边都要读的 trace 事实
   （`tool-events`、`stop-reason`）住 `run/`。
 
+### `run/` 内部：按「一次运行怎么被装配、怎么被读出」分区
+
+```
+run/runner.ts · case-runner.ts · turn-merge.ts   ← 编排面（根只放这三个）
+  trace/     trace 事实：调用序列、收尾原因、用量与成本、跨轮合并
+  stub/      外部世界的替身：世界状态 + 桩执行（含 not_found / normalize / approval）
+  assembly/  把资产装成 app：createApp、工具表、@引用展开、策略字段
+  probe/     读上游能力面：菜单、模型、端点、余额
+  remote/    远程模式：直连、A2A、世界快照
+```
+
+顺序是**依赖方向**，不是发生顺序：`stub` 与 `trace` 是两个叶子（谁都不认识），
+`assembly` 把它们装成 app，`probe` 读装配出来的菜单与模型面，`remote` 在最上
+（它要复用 `case-runner`，而那个留在根）。规则同上：子域只许向下依赖，根是编排面。
+
+`cli/` 同理：根只放 `args` / `context` / `init` / `require-model`；命令进 `commands/`，
+渲染进 `render/`，诊断进 `diagnose/`，远程阶段编排进 `remote/`。
+
+配置不再散成 `config-*.ts`：`config/index.ts` 是入口，`balance` / `pricing` / `remote`
+是三个切面。
+
 其它：
 
 - `assets/` 不 import 任何 agentia 的东西，也不 import `run/`。它是纯文件层，因此在

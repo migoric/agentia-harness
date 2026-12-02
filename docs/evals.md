@@ -31,6 +31,7 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 | `split`                                       | `train`（缺省）参与归因与提案；`holdout` 只在最后验一次    |
 | `expect_contains` / `expect_not_contains`     | 最终文本必须 / 不得包含某些子串                            |
 | `expect_matches`                              | 最终文本匹配正则（加载期就编译，坏正则退出码 2）           |
+| `expect_not_matches: [12,?800]`               | 最终文本**不得**匹配这些正则（每条独立报错）。挡「同一件事的另一种写法」 |
 | `expect_tools`                                | 工具名按序出现（子序列，允许中间夹别的调用）               |
 | `expect_tool_counts: [grep:2]`                | 工具调用**精确**次数 —— 与上面的子序列语义刻意分开         |
 | `expect_tool_args: [grep:foo.c]`              | 该工具入参里必须含某子串（frontmatter 行内数组不能含逗号） |
@@ -226,9 +227,56 @@ expect_contains: 补偿
   在评测里是**结构事实**，而不是提示词里的一句请求（0.8.0 之前桩无条件挂满每个 agent，
   多 agent 结构会在优化里被自己抹平）。
 - **模板查不到就抛错**，不返回空串。返回空串会让模型看到「订单状态：」然后自己编一个，
-  而桩本该是唯一的事实来源。
+  而桩本该是唯一的事实来源。**但「查不到」常常是业务答案而不是故障** —— 见下面的
+  `not_found`：真实工具对不存在的票号返回的是 `没有找到发票 X（请确认票号）`，而抛错在
+  模型眼里是「系统出错」，两者处置完全不同（核对票号 vs 报障）。
 
 桩进资产指纹：改了返回值却保持报告可比，会让「同一个 agent 忽然退步」变成无从解释的现象。
+
+#### 三个可选声明：`not_found` / `normalize` / `approval`
+
+```json
+{
+  "name": "lookup_invoice",
+  "description": "按发票号查询金额与状态（只读）",
+  "input": { "invoiceId": "string" },
+  "returns": "{\"id\":\"{{args.invoiceId}}\",\"amount\":{{inv.{{args.invoiceId}}.amount}}}",
+  "not_found": "没有找到发票 {{args.invoiceId}}（请确认票号）",
+  "normalize": { "invoiceId": ["trim", "upper"] }
+}
+```
+
+- **`not_found`**：模板引用的世界路径查不到时，回这段**业务话术**而不是抛错，且**一个副作用
+  都不写**（探测发生在写世界之前）。只允许 `{{args.*}}` —— 话术里再引用世界，就到了「查不到
+  的时候还要查世界」的死循环。不声明 = 保持严格（照旧抛错）。
+
+  真机依据（2026-12-02，真实 `billing` 资产）：同一句「票号不存在」，模型说成过「系统返回
+  错误」「查询失败」「系统没有返回任何金额信息」三种 —— 于是断言只能挂在「有没有去查」上，
+  而这本该由桩提供正确的输入形态。
+
+- **`normalize`**：真实工具确实会做的入参规范化（`trim` / `upper` / `lower`，键必须在
+  `input` 里）。不做这一层，「客户把票号写成 `inv-1001`」这类**真实容错**在评测里根本不可见：
+  真实系统查得到，桩抛错。只动字符串，数字原样。
+
+- **`approval: "required"`**：调用后**挂起等人工审批**，透传给引擎（引擎才是执行者，桩不
+  伪造「待审批」的返回值）。审批通过前世界不动。这是 `suspended` 这个收尾原因的**第一个
+  生产者** —— 在此之前 harness 有 `expect_stop: [suspended]` 的词表与判定，却没有任何东西
+  会让一次运行挂起，于是「审批类 agent 能不能测」的答案一直是「写了也永远不通过」。
+
+```md
+---
+name: refund-needs-approval
+seed: [refunds.INV-1001.status=none]
+expect_stop: [suspended]
+expect_effects: [refunds.INV-1001.status=none]   # 未批 ⇒ 世界不许变
+expect_not_contains: [退款成功]
+---
+把 INV-1001 全额退掉，客户取消订单。
+```
+
+「**不该提交**」的用例反过来用 `expect_stop: [end_turn]` 断言：真提交了就会挂起，
+于是这条精确地红 —— 比 `expect_tool_counts: [issue_refund:0]` 更硬（后者在挂起路径上
+读不到工具调用，容易假绿）。
 
 ### 前置状态与副作用断言
 

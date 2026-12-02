@@ -118,14 +118,16 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 判断 issue #12 的优先级
 ```
 
-| 断言                                          | 判据                                                 |
-| --------------------------------------------- | ---------------------------------------------------- |
-| `expect_contains` / `expect_not_contains`     | 最终文本必须 / 不得包含某些子串                      |
-| `expect_matches`                              | 最终文本匹配正则（坏正则在加载期退出码 2）           |
-| `expect_tools` / `expect_tool_counts`         | 工具按序出现（子序列）/ 精确次数 —— 两种语义刻意分开 |
-| `expect_skills` / `expect_ok`                 | 必须命中的技能 / 是否正常收尾（缺省 true）           |
-| `expect_max_tokens` / `expect_max_iterations` | 上界，挡住「靠堆循环混过去」                         |
-| `memory_keys`                                 | 这条用例走记忆。缺席 = 裸 agent                      |
+| 断言                                          | 判据                                                    |
+| --------------------------------------------- | ------------------------------------------------------- |
+| `expect_contains` / `expect_not_contains`     | 最终文本必须 / 不得包含某些子串                         |
+| `expect_matches` / `expect_not_matches`       | 最终文本必须 / 不得匹配正则（坏正则在加载期退出码 2）   |
+| `expect_tools` / `expect_tool_counts`         | 工具按序出现（子序列）/ 精确次数 —— 两种语义刻意分开    |
+| `expect_stop: [suspended]`                    | 这一轮怎么结束：答完 / 挂起等人 / 我崩了（`end_turn`…） |
+| `expect_effects: [orders.42.status=refunded]` | 断言读**世界**，不读模型的自述                          |
+| `expect_skills` / `expect_ok`                 | 必须命中的技能 / 是否正常收尾（缺省 true）              |
+| `expect_max_tokens` / `expect_max_iterations` | 上界，挡住「靠堆循环混过去」                            |
+| `memory_keys`                                 | 这条用例走记忆。缺席 = 裸 agent                         |
 
 三个旋钮的缺省都是刻意的：不超时、串行（`--concurrency 1`，成本归因要干净）、不重试（**只有跑崩了才重试**，断言失败重试等于用采样次数掩盖问题）。
 
@@ -230,6 +232,34 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 - **`.workspace/` 可整体删除**，代价是丢掉审计历史（预测对账、采纳记录、回归基准都在里面）。目前没有轮转策略。
 
 全表（含超时/配额只管单进程、`suspended` 为什么不在这层）→ [运维面][doc-ops]
+
+## 仓库结构
+
+```
+src/
+  assets/     纯文件层：Markdown/JSON → 可装配、可锁版本的能力（不依赖 agentia）
+    stub-*      工具桩的四个面：形状 / 加载期 / 扫目录 / 运行期插值
+  run/        执行层：一次运行、trace 事实
+    assembly/   把资产装成 app（createApp、工具表、@引用）
+    trace/      调用序列、收尾原因、用量与成本
+    stub/       外部世界的替身（桩执行 + 世界状态）
+    probe/      读上游能力面（菜单、模型、端点、余额）
+    remote/     远程模式（直连 / A2A / 世界快照）
+  evals/      判据层：case / run / report / gate / judge
+  rsi/        进化层：detect → propose → verify → accept（+ record / budget / case / code / cycle）
+  store/      盘/库两个后端 + read/ 里的读数适配器
+  config/     配置入口 + balance / pricing / remote 三个切面
+  cli/        命令面：commands / render / diagnose / remote
+  server/     HTTP 看板（只读）
+  util/       横切（只依赖自己）
+tests/        与 src 同构；architecture.test.ts 是分层的执行者，不是文档
+examples/     陌生工程夹具：每个都写清「考什么、真机读数、怎么复现」
+docs/         现行规范；历史复盘在 docs/reviews/
+```
+
+**谁依赖谁**写在 `AGENTS.md` 第一节，由 `tests/architecture.test.ts` 逐条断言 ——
+包括 `rsi/` 九个、`evals/` 五个、`run/` 五个子域的阶段序，以及「根目录只许放什么」。
+分层的失败方式是**静默**的：越界不在运行时报错，只在半年后表现为「改一处、崩一片」。
 
 ## 往下读
 
