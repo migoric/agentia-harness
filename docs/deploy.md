@@ -178,7 +178,7 @@ unc docker compose up --name agentia-harness-nas --path /volume1/docker/agentia-
 `up` 只回执"已受理"，用 `unc docker compose ls` 轮询到 `RUNNING`，再看日志。
 `CREATING` 期间会停在 `containers=0`，这时不要重复提交。
 
-### 六个坑（全部是实测，不是推测）
+### 八个坑（全部是实测，不是推测）
 
 1. **`postgres:18` 的数据卷必须挂 `/var/lib/postgresql`，不是 `.../data`。** 18 起官方
    镜像把数据放进大版本子目录，按老写法挂 `.../data` 会直接拒绝启动，日志是
@@ -203,6 +203,12 @@ unc docker compose up --name agentia-harness-nas --path /volume1/docker/agentia-
    无害（`index.js` 只 import 新路径），但「容器跑的是新代码吗」这个问题从此没法只看
    目录回答 —— 而部署验证要的正是这个。现在 compose 里 `rm -rf /app/dist` 再解包：
    `dist` 完全由包提供，`node_modules` 仍按 diff 合并（每次全删重解没必要，2.3MB 也要几秒）。
+8. **打包前也要清本地 `dist` —— `npm run build` 不清理 outDir。** 它是 `tsc -p` 直出，
+   重排/改名之后旧产物会留在本地 `dist/` 里，一起被打进 `app.tar.gz`；容器那边的
+   `rm -rf /app/dist` 只清宿主目录，清不掉**包里自带**的旧文件。0.9.1 第一次重部署就踩到：
+   `dist/config-*.js`（重排前的 4 个文件）与新的 `dist/config/` 并存 —— 功能无害，但
+   「跑的是新代码吗」又变回只能靠读 mtime 回答。
+   判据：`ls dist | grep -E '^config-'` 为空，且包内 `tar -tzf app.tar.gz | grep '^dist/config-'` 为空。
 
 ### 验证
 
@@ -243,3 +249,27 @@ unc file cat /volume1/docker/agentia-harness-nas/app/package.json   # 返回 bas
 
 `unc docker compose restart` 只回执「已受理」，要轮询 `compose ls` 到 `RUNNING` 再看日志 ——
 这次日志里能看到完整的「解开包 → 回填 → 启动看板」四段。
+
+
+### 重部署记录：0.9.0 → 0.9.1（2026-12-02 11:03）
+
+同样只换 `app.tar.gz`。两轮，因为第一轮踩了坑 8：
+
+| 轮次 | 包 | 结果 |
+|---|---|---|
+| 1 | 2,596,098 B（本地 `dist` 未清） | 起来了、版本是 `0.9.1`，但 `/app/dist` 里留着 `config-balance.js` 等 4 个重排前产物 |
+| 2 | 2,463,801 B（`rm -rf dist` 后重建） | 干净：`/app/dist` 无 `config-*`，只有 `config/` |
+
+第 2 轮的读数：
+
+| 项 | 值 |
+|---|---|
+| `/app/package.json` | `0.9.1` |
+| `/health` | `{"ok":true,...,"auth":"key","store":{"backend":"postgres"}}` |
+| `/api/overview` | `backend=postgres`、`evals=32`、`reports=12`、`cycles=14`、`journalEntries=5`、`liveAccepted=5` |
+| 回填 | 报告/账本 `未变`，轮次 `未变 14`（内容指纹没变，0.9.1 不涉及读数形状） |
+| 鉴权 | 不带 key `401`、带 key `200`、静态壳 `/` `200` |
+| 容器 | `RUNNING`（2 个），`uptimeMs` 与第二次解包时刻（11:04:26）吻合 |
+
+`scp` 直接写 `/volume1/docker/agentia-harness-nas/app.tar.gz` 会失败（`dest open ... No such
+file or directory`，即使目录可写、文件存在），这条路径只能走 `unc file upload`。
