@@ -18,8 +18,8 @@ import { modeLine } from './mode-line.js';
 export { modeLine };
 
 import { assetsOf, type CliContext } from '../../context.js';
-import { json, say, warn } from '../../render/output.js';
 import { maybeRemoteStage, type RemoteStage } from '../../remote/remote-stage.js';
+import { json, say, warn } from '../../render/output.js';
 import { requireModel } from '../../require-model.js';
 import { tuningOf } from '../run.js';
 import { rsiCaseCommand } from './case.js';

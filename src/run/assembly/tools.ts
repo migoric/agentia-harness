@@ -7,9 +7,9 @@ import {
 } from '@migor/agentia';
 import type { AgentAsset, Asset, AssetSet, SkillAsset } from '../../assets/types.js';
 import { HarnessError } from '../../errors.js';
-import { REFERENCE_TOOL, referenceTool, splitReferences } from './references.js';
 import { buildStubTools } from '../stub/stub-tool.js';
 import type { StubWorld } from '../stub/stub-world.js';
+import { REFERENCE_TOOL, referenceTool, splitReferences } from './references.js';
 
 /**
  * 子循环没指定模型时的兜底 —— 取本工程**实际生效**的模型（`config.model ??

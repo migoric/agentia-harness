@@ -8,9 +8,9 @@ import { EVAL_REPORT_SCHEMA_VERSION, reportSchemaVersion } from '../../evals/rep
 import type { EvalReport } from '../../evals/types.js';
 import { boolFlag, numFlag } from '../args.js';
 import type { CliContext } from '../context.js';
+import { findTrace, readTraces } from '../diagnose/traces.js';
 import { json, say } from '../render/output.js';
 import { renderComparison, renderDiff, renderTrace } from '../render/render.js';
-import { findTrace, readTraces } from '../diagnose/traces.js';
 
 /**
  * `harness trace <id>` —— 把一次运行的 span 树打出来。

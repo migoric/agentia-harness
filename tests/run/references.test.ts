@@ -9,8 +9,8 @@ import type { SkillAsset } from '../../src/assets/types.ts';
 import { loadConfig } from '../../src/config/index.ts';
 import { HarnessError } from '../../src/errors.ts';
 import { referenceTool, splitReferences } from '../../src/run/assembly/references.ts';
-import { createRunner } from '../../src/run/runner.ts';
 import { buildSkillTools } from '../../src/run/assembly/tools.ts';
+import { createRunner } from '../../src/run/runner.ts';
 
 /**
  * 三阶段加载的第三层 —— 参考段按需加载。

@@ -14,8 +14,8 @@ import {
 import { checkRegression } from '../../../rsi/verify/regress.js';
 import { boolFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
-import { json, say, warn } from '../../render/output.js';
 import type { RemoteStage } from '../../remote/remote-stage.js';
+import { json, say, warn } from '../../render/output.js';
 import { tuningOf } from '../run.js';
 
 /**

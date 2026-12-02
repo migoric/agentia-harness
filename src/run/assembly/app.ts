@@ -8,8 +8,8 @@ import {
 import type { AgentAsset, AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { buildPolicyFields } from './policy-fields.js';
 import type { StubWorld } from '../stub/stub-world.js';
+import { buildPolicyFields } from './policy-fields.js';
 import { buildTools } from './tools.js';
 
 /**

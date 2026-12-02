@@ -14,10 +14,10 @@ import { createRemoteRunner } from '../../run/remote/remote.js';
 import { type CostNote, createRunner } from '../../run/runner.js';
 import { boolFlag, csvFlag, numFlag, strFlag } from '../args.js';
 import { assetsOf, type CliContext } from '../context.js';
+import { authHint, formatError } from '../diagnose/run-diagnose.js';
 import { json, say, warn } from '../render/output.js';
 import { renderReport } from '../render/render.js';
 import { requireModel } from '../require-model.js';
-import { authHint, formatError } from '../diagnose/run-diagnose.js';
 
 /**
  * `--judge [模型名]`：开判官。

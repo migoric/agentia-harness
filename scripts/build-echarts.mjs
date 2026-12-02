@@ -62,7 +62,7 @@ const code = result.outputFiles[0].text;
 const banner = `/*! ECharts 5 (subset: line + tooltip + markLine) | Apache-2.0 | https://echarts.apache.org */\n`;
 writeFileSync(out, banner + code);
 
-const kb = (n) => (n / 1024).toFixed(1) + ' KB';
+const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 const gz = (await import('node:zlib')).gzipSync(readFileSync(out)).length;
 console.log(`echarts 按需版 → ${out}`);
 console.log(`  raw ${kb(statSync(out).size)} · gzip ${kb(gz)}`);

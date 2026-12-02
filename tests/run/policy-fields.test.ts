@@ -7,7 +7,11 @@ import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config/index.ts';
 import { HarnessError } from '../../src/errors.ts';
-import { buildPolicyFields, isPolicyField, policyFieldKeys } from '../../src/run/assembly/policy-fields.ts';
+import {
+  buildPolicyFields,
+  isPolicyField,
+  policyFieldKeys,
+} from '../../src/run/assembly/policy-fields.ts';
 import { createRunner } from '../../src/run/runner.ts';
 
 const dirs: string[] = [];
