@@ -10,7 +10,7 @@ import { harnessVersion } from '../../version.js';
 import { loadEvalCases } from '../case/load.js';
 import { ensureJudgeReady, type JudgeSettings } from '../judge/judge-gate.js';
 import { summarize } from '../report/report.js';
-import { caseSetFingerprint, type EvalCase, type EvalReport } from '../types.js';
+import { type CaseResult, caseSetFingerprint, type EvalCase, type EvalReport } from '../types.js';
 import { runSampled } from './sample.js';
 
 // 工具事件提取的唯一实现搬到了 tool-events.ts（序列 / 次数 / 参数共用一份扫描）。
@@ -115,6 +115,15 @@ export interface RunSuiteOptions extends SuiteTuning {
    * 实现、同一份报告汇总 —— 两套实现迟早在某个边上分叉（多轮、副作用、超时）。
    */
   readonly extraCases?: readonly EvalCase[] | undefined;
+  /**
+   * 「还要不要接着跑下一条用例」。返回 `false` 时**不再启动新用例**，已跑的表留，
+   * 跳过的条数写进报告的 `skipped`（`rsi --max-cost` 用它当中断点）。
+   *
+   * 为什么是「用例级」而不是「采样级」：`--repeat 3` 的一条用例跑到第 2 次停下，
+   * 那半批样本与其它用例的样本数不再一致，而报告的可比性全靠这个一致性。用例级
+   * 的代价是「最多多跑一条用例的钱」，换来的是「每一份跑完的报告都是完整的」。
+   */
+  readonly shouldContinue?: (() => boolean) | undefined;
 }
 
 /**
@@ -197,49 +206,53 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
   // `judge` 先从 `opts` 里摘掉再按需放回 —— `RunSuiteOptions.judge` 允许不给 client
   // （由预检现造），而 `OneShotOptions.judge` 要求一定有；把两个形状混着传，
   // 类型检查会在别处报一个看不出病因的错
-  const { judge: _judgeSeed, ...caseOpts } = opts;
+  // `shouldContinue` 与 `judge` 一样不进逐条执行的选项：它管的是「还派不派新用例」，
+  // 逐条执行器看见它只会多一个没人读的字段
+  const { judge: _judgeSeed, shouldContinue: _cb, ...caseOpts } = opts;
   const execOpts = {
     ...caseOpts,
     ...(judgeReady === undefined
       ? {}
       : { judge: { client: judgeReady.client, model: opts.judge?.model ?? 'unknown' } }),
   };
-  const results = await mapWithConcurrency(cases, limit, (c) =>
-    runSampled(local ? make() : runner, c, execOpts, repeat),
-  );
-  return summarize(
-    results,
-    opts.assets.fingerprint,
-    `${runner.agent.name}@${runner.agent.version}`,
-    {
-      // 可比性靠这几个事实判断，缺一条就会把「换了模型 / 改了断言 / 升级了 harness」
-      // 读成 agent 的进退步（见 gate.ts 的 case_set_changed 与 model 提示）
-      // 远程 runner 报什么模型就写什么；它没报就是 unknown ——
-      // 绝不能填本地配置里的模型名（那会让「远程换了模型」在报告里看不出来）
-      model:
-        opts.runner !== undefined
-          ? (opts.runner.model ?? 'unknown')
-          : effectiveModel(opts.config, runner.agent as never),
-      harnessVersion: harnessVersion(),
-      finishedAt: new Date().toISOString(),
-      caseFingerprint: caseSetFingerprint(cases),
-      // 路由读数可不可观测由 runner 自己说（本地恒等 ⇒ false）。RSI 的 L1 门槛
-      // 读它来拒绝「本地改 description」—— 那种报告里的 routeAccuracy 是个常数
-      ...(runner.routeObservable === undefined ? {} : { routeObservable: runner.routeObservable }),
-      // 判官的校准事实随报告落盘：没有它，读报告的人无法判断「那条 judge 失败」
-      // 是不是一个可信的结论 —— 而这正是判官这个特性最容易被误读的地方
-      ...(judgeReady?.calibration === undefined
-        ? {}
-        : {
-            judgeCalibration: {
-              model: opts.judge?.model ?? 'unknown',
-              entries: judgeReady.calibration.entries,
-              agreement: judgeReady.calibration.agreement,
-              rubrics: judgeReady.calibration.rubrics,
-            },
-          }),
-    },
-  );
+  const results = await mapWithConcurrency(cases, limit, async (c) => {
+    // 预算的中断点选在**用例边界**，不选在采样中间：一条用例跑一半停下，那半批样本
+    // 与另外几十条的口径不再一致，报告反而更不能读。跳过的条数进 `skipped`，
+    // gate 见到它就判 `incomplete` —— 宁可这轮没结论，也不给一个分母悄悄变小的通过率
+    if (opts.shouldContinue !== undefined && !opts.shouldContinue()) return null;
+    return await runSampled(local ? make() : runner, c, execOpts, repeat);
+  });
+  const done = results.filter((r): r is CaseResult => r !== null);
+  const skipped = results.length - done.length;
+  return summarize(done, opts.assets.fingerprint, `${runner.agent.name}@${runner.agent.version}`, {
+    ...(skipped > 0 ? { skipped } : {}),
+    // 可比性靠这几个事实判断，缺一条就会把「换了模型 / 改了断言 / 升级了 harness」
+    // 读成 agent 的进退步（见 gate.ts 的 case_set_changed 与 model 提示）
+    // 远程 runner 报什么模型就写什么；它没报就是 unknown ——
+    // 绝不能填本地配置里的模型名（那会让「远程换了模型」在报告里看不出来）
+    model:
+      opts.runner !== undefined
+        ? (opts.runner.model ?? 'unknown')
+        : effectiveModel(opts.config, runner.agent as never),
+    harnessVersion: harnessVersion(),
+    finishedAt: new Date().toISOString(),
+    caseFingerprint: caseSetFingerprint(cases),
+    // 路由读数可不可观测由 runner 自己说（本地恒等 ⇒ false）。RSI 的 L1 门槛
+    // 读它来拒绝「本地改 description」—— 那种报告里的 routeAccuracy 是个常数
+    ...(runner.routeObservable === undefined ? {} : { routeObservable: runner.routeObservable }),
+    // 判官的校准事实随报告落盘：没有它，读报告的人无法判断「那条 judge 失败」
+    // 是不是一个可信的结论 —— 而这正是判官这个特性最容易被误读的地方
+    ...(judgeReady?.calibration === undefined
+      ? {}
+      : {
+          judgeCalibration: {
+            model: opts.judge?.model ?? 'unknown',
+            entries: judgeReady.calibration.entries,
+            agreement: judgeReady.calibration.agreement,
+            rubrics: judgeReady.calibration.rubrics,
+          },
+        }),
+  });
 }
 
 /**

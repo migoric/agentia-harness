@@ -35,12 +35,82 @@ function walk(dir: string): string[] {
   return out;
 }
 
-/** 只看 `from '.../index.ts'`（`import type` / 动态 import 都覆盖不到，但那种写法在本仓没有） */
-function importsOf(file: string): { spec: string; resolved: string | null }[] {
-  const text = readFileSync(file, 'utf8');
-  const out: { spec: string; resolved: string | null }[] = [];
-  for (const m of text.matchAll(/from\s+'([^']+)'/g)) {
+/**
+ * 把注释换成等长空格（保留行号与列号），字符串字面量原样保留。
+ *
+ * 为什么需要它：下面 `importsOf` 要同时认静态与动态 import，而动态 import 的写法
+ * 很容易在注释里被举例（`// 别写 await import('../server/web.js')`）。把注释当代码
+ * 扫出来的误报，代价是「下一个人去删守卫」—— 那比没有守卫更糟。
+ */
+function stripComments(text: string): string {
+  const out = text.split('');
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i++;
+      while (i < text.length && text[i] !== ch) {
+        if (text[i] === '\\') i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') out[i++] = ' ';
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        if (text[i] !== '\n') out[i] = ' ';
+        i++;
+      }
+      out[i] = ' ';
+      out[i + 1] = ' ';
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return out.join('');
+}
+
+/**
+ * 取**运行时**的动态 import。
+ *
+ * `import('./x.js').Type` 与 `typeof import('./x.js')` 是**类型查询**（TS 会在编译期
+ * 擦掉），不是模块加载 —— 它们后面紧跟 `.` / `[`，据此排除。其余全部算真加载。
+ */
+function dynamicSpecsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\bimport\s*\(\s*'([^']+)'\s*\)/g)) {
     const spec = m[1];
+    if (spec === undefined) continue;
+    const end = m.index + m[0].length;
+    const next = text.slice(end).trimStart()[0];
+    if (next === '.' || next === '[') continue; // 类型查询
+    if (/\btypeof\s*$/.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    out.push(spec);
+  }
+  return out;
+}
+
+/**
+ * 文件里的模块依赖 —— 静态 `from '...'` 与动态 `import('...')` 都算。
+ *
+ * 2026-12-02 之前这里只匹配 `from '...'`，注释还写着「动态 import 在本仓没有」。
+ * 而它已经有了三处，其中两处正好落在被明令禁止反向依赖的 `store/` ——
+ * 一个 `await import('../server/web.js')` 能绕过全部六条分层断言，CI 仍绿。
+ * 守卫的盲区比守卫的缺失更危险：它给出的是「已经守住了」的错觉。
+ */
+function importsOf(file: string): { spec: string; resolved: string | null }[] {
+  const text = stripComments(readFileSync(file, 'utf8'));
+  const specs = [
+    ...Array.from(text.matchAll(/from\s+'([^']+)'/g), (m) => m[1]),
+    ...dynamicSpecsOf(text),
+  ];
+  const out: { spec: string; resolved: string | null }[] = [];
+  for (const spec of specs) {
     if (spec === undefined) continue;
     // ESM 约定里 import 写的是 `.js`，源文件是 `.ts` —— 归一化到磁盘上的真实文件名
     const raw = spec.startsWith('.') ? resolve(dirname(file), spec) : null;
@@ -193,6 +263,63 @@ describe('架构守卫', () => {
   });
 
   /**
+   * 单个定义的行数上限 —— **这一条是给「文件 ≤400 行」补的漏**。
+   *
+   * 为什么必须补：文件行数是**能静态检查的代理指标**，于是分解的力量只会朝文件方向
+   * 使。2026-11-24 到 12-02 的八天里，文件全部拆到了 400 行以下（最大 399、平均 171），
+   * 但 `runCycle` 从 223 行长到 371 行 —— 复杂度没消失，只是从「文件之间」搬到了
+   * 「文件之内」，而文件守卫一直是绿的。**代理指标被守住了，它代理的东西没有。**
+   *
+   * 阈值取 200（而不是 120）：先量了一遍现状，>120 有 27 个、>200 只有 7 个；200 正好
+   * 卡在「一屏读不完」的分界上，且立刻可用 —— 一个需要先重构一遍才能打开的守卫，
+   * 结果是没人打开它。
+   *
+   * 只扫 `function` 与 `class`（不扫箭头函数常量与模板字面量）：那两种形态的结束位置
+   * 在这份代码里是确定的（列 0 的 `}`），而模板常量本来就该长 —— 它们的数据形态是
+   * HTML/CSS，拆开只会让「这一页长什么样」需要跨三个文件拼。
+   */
+  const MAX_DEFINITION_LINES = 200;
+  /** 允许超长的定义。key = `相对 src 的路径:名字`；每条都必须写清为什么不能拆 */
+  const LONG_OK: Record<string, string> = {
+    'rsi/verify/remote.ts:RemoteStager':
+      '远程撤台的事务壳：stage/commit/rollback 三步共享同一个 #plan 状态，拆成多个类会把「撤台」的原子性散到三处',
+    'rsi/propose/propose.ts:LlmProposer':
+      '提案器的单个方法体（构造提示词 → 调用模型 → 解析补丁 → 自检），中间状态是 this 上的配置与校准',
+    'store/pg.ts:PgStore':
+      'ReadStore 的库实现，七个读方法各自 10~30 行，共享连接与参数化查询的约定；拆成类只会多一层转发',
+  };
+
+  it(`单个 function/class 不超过 ${MAX_DEFINITION_LINES} 行（文件守卫管不到函数）`, () => {
+    const found: Record<string, number> = {};
+    for (const file of walk(SRC)) {
+      const lines = readFileSync(file, 'utf8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (line === undefined) continue;
+        const m =
+          /^(?:export )?(?:async )?function (\w+)/.exec(line) ??
+          /^(?:export )?class (\w+)/.exec(line);
+        if (m === null) continue;
+        const name = m[1];
+        if (name === undefined) continue;
+        let j = i + 1;
+        while (j < lines.length && lines[j] !== '}') j++;
+        const size = j - i + 1;
+        if (size > MAX_DEFINITION_LINES) found[`${label(file)}:${name}`] = size;
+      }
+    }
+    const over = Object.keys(found).filter((k) => LONG_OK[k] === undefined);
+    assert.deepEqual(
+      over.map((k) => `${k}（${found[k]} 行）`),
+      [],
+      `这些定义超过 ${MAX_DEFINITION_LINES} 行 —— 文件守卫看不见它们，所以它们会一直长；` +
+        '按职责拆（一次拆一段，每段各自可测），或加进 LONG_OK 并写清为什么不能拆',
+    );
+    const stale = Object.keys(LONG_OK).filter((k) => found[k] === undefined);
+    assert.deepEqual(stale, [], 'LONG_OK 里的这些已经不超长了 —— 删掉，过期的豁免会掩护下一次退化');
+  });
+
+  /**
    * `rsi/` 的子域 —— 一张「谁可以依赖谁」的表。
    *
    * 为什么要有这张表：这个域曾经是 72 个文件平铺在一个目录里，改名、找文件、判断
@@ -338,6 +465,42 @@ describe('架构守卫', () => {
         );
       }
     }
+  });
+
+  /**
+   * 动态 import 的白名单 —— **必须一条一条登记**，不许「有就让它有」。
+   *
+   * 为什么比「放开检测」更安全：动态 import 在本仓只有一个正当理由 —— **可选依赖**。
+   * 静态 import 一个没装的包会让整个进程起不来（连 `--help` 都用不了），所以那两三处
+   * 必须延后到真正需要时。除此之外，`await import()` 的用处只剩下「绕过上面的分层断言」，
+   * 而它绕得干干净净：`resolved` 是运行时才算出来的，静态分析本来就看不见。
+   *
+   * 所以这条断言的口径是：**出现即违规，除非登记过**。多一条少一条都红 ——
+   * 少一条说明这份清单过期了，而过期的清单会让人以为「这里本来就这么写的」。
+   */
+  it('动态 import 必须逐条登记（它是绕过分层断言的唯一通道）', () => {
+    const ALLOWED: Record<string, string> = {
+      // `pg` 是可选的 peer：没装的机器也要能跑 `harness rsi status`
+      'store/connect.ts': 'pg',
+      // 连库动作本身延后：`store/index.ts` 在没装 pg 时不许因为加载 connect 而炸
+      'store/index.ts': './connect.js',
+      // 迁移表只有 `harness db` 用得上，其余命令不该把它读进内存
+      'cli/commands/db.ts': '../../store/schema.js',
+    };
+    const found: Record<string, string> = {};
+    for (const file of walk(SRC)) {
+      for (const spec of dynamicSpecsOf(stripComments(readFileSync(file, 'utf8')))) {
+        found[label(file)] = spec;
+      }
+    }
+    const undeclared = Object.keys(found).filter((f) => ALLOWED[f] !== found[f]);
+    assert.deepEqual(
+      undeclared.map((f) => `${f} → ${found[f]}`),
+      [],
+      '这些动态 import 没登记 —— 如果不是「可选依赖」，请改成静态 import（否则它绕过了全部分层断言）',
+    );
+    const stale = Object.keys(ALLOWED).filter((f) => found[f] !== ALLOWED[f]);
+    assert.deepEqual(stale, [], '清单里的这些已经不在了 —— 删掉，过期的清单会让人以为现状如此');
   });
 
   /**

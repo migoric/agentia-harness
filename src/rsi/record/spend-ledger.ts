@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
-import { atomicWrite } from './journal.js';
+import { atomicWrite } from '../../util/atomic.js';
 
 /**
  * 预算窗口 —— 把 `--watch --max-cost` 的账**落到盘上**，让它在重启后仍然连续。

@@ -71,12 +71,9 @@ export async function applyWinner(input: ApplyWinnerInput): Promise<ApplyWinnerR
     return { kind: 'pending', entry: { id: rec.id, target: rec.target, level: rec.level } };
   }
 
-  const { assets: after } = acceptProposal(
-    opts.config,
-    opts.assets,
-    winner,
-    input.shrinkNote === undefined ? {} : { reasonSuffix: input.shrinkNote },
-  );
+  const { assets: after } = acceptProposal(opts.config, opts.assets, winner, {
+    reasonSuffix: input.shrinkNote,
+  });
   await opts.onAcceptedAssets?.(after);
   return { kind: 'accepted' };
 }

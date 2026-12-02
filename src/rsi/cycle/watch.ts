@@ -104,7 +104,14 @@ export interface WatchOptions {
 export interface WatchReport {
   /** 真正跑完的轮数（被信号打断的那一轮不计） */
   readonly rounds: number;
-  readonly accepted: number;
+  /**
+   * **有推进的轮数**，不是采纳的条数、也不是总轮数。
+   *
+   * 此前这个字段叫 `accepted`，而同一个词在三层指三件事（本报告是「有推进的轮数」，
+   * `CycleReport.accepted` 是「这一轮采纳了哪几条提案」，`RoundTick.accepted` 是
+   * 「这一轮采纳了几条」）。盘上的 JSON 没有注释，读 `stops.jsonl` 的人只能猜。
+   */
+  readonly acceptedRounds: number;
   readonly stopReason: WatchStopReason;
   readonly costUsd: number;
   readonly costKnown: boolean;
@@ -253,7 +260,7 @@ export async function runWatch(opts: WatchOptions): Promise<WatchReport> {
   // 不是收尾动作（写盘失败也不该让一个已经跑完的 worker 变成启动失败）。
   const report: WatchReport = {
     rounds: state.rounds,
-    accepted,
+    acceptedRounds: accepted,
     stopReason,
     costUsd,
     costKnown,

@@ -4,6 +4,63 @@
 
 格式：`## [版本] - 日期`，每条都说清「改了什么」与「为什么」。
 
+## [Unreleased]
+
+> 这一轮的题目是**「守卫的粒度选错了代理指标」**：文件拆干净了，复杂度搬进了函数；
+> 错误有码有 detail，却没人读也没人打。九条问题全部落在这一版（评审报告见
+> `docs/reviews/2026-12-02-architecture-review.md` §七）。
+
+### 新增
+
+- **`HARNESS_DEBUG=1`：出错时展开原因链与栈**（`errors.ts` + `cli.ts`）。`HarnessError.detail`
+  此前是纯写入字段（405 处抛出往里塞原始异常，全仓没有一处读），CLI 顶层只打一行 message
+  —— 一个跑在容器里、跑一夜的工具，出事时人手里只有一行字。现在：
+  - `describeError(e, deep)` 的深读模式逐层展开 `detail` / `cause`（最多 6 层，每层一行
+    `  由: [code] message`），detail 不是 Error 时截成 400 字符，循环引用不抛；
+  - `detail` 同时进标准库的 `Error.cause`，外部工具（pino / Sentry）不必知道本仓的约定；
+  - 没设 `HARNESS_DEBUG` 时行为不变（一行，不带栈）—— 默认输出是给人读的，不是给日志读的。
+  - 顺手修掉 `describeError` 注释「不吞栈」与实现不符的那句。
+
+- **`skipped` 与 `incomplete`：预算停下来这件事进报告了**（`evals/report` + `evals/gate`）。
+  `--max-cost` 在**用例边界**停（不在采样中间停：一条用例跑一半，那半批样本与其它用例的
+  口径就不再一致）。停下时报告落 `skipped: N`，`gate` 见到它就判 `incomplete` —— 这一轮
+  **没有结论**，不是「通过」。`incomplete` 与 `case_set_changed` 刻意分开：后者的下一步是
+  重跑基线，前者的下一步是加预算（或缩小 `--only`），两条的处置正相反。
+
+  `skipped` 只在 `> 0` 时写入：`skipped: 0` 会让「跑完了」与「跑了一部分」在 JSON 里长一样。
+
+### 行为变化（要迁移）
+
+- **`--max-cost` 的口径写出来了**：它是「**开下一个花钱阶段之前**的闸」，不是精确到分的
+  上限。单次验证可能超支，超支幅度上限是**一条用例**。`--help` 与 `docs/rsi.md` 的预算段
+  各写了一遍 —— 在此之前，文档让人以为「上限就是上限」，于是 `--max-cost 0.01` 实花 0.5
+  会被当成 bug 而不是口径。
+
+- **`stops.jsonl` 新增 `acceptedRounds`**（`rsi/record/stops.ts`）。`accepted` 一词在三层
+  指三件事（轮次记录里是提案数组，停手记录里是「有推进的轮数」），而盘上的 JSON 没有注释。
+  现在**两个键都写**：新读者读 `acceptedRounds`，上一版（或外部脚本）读 `accepted` ——
+  只写新键会让老读者把「推进了 3 轮」读成 0。读取侧归一化（`acceptedRounds ?? accepted`），
+  老记录照常读得动。`rsi --watch` 的输出同步改成「有推进 M 轮」。
+
+- **`appendStop` 改用 `appendDurable`**（`O_APPEND` + fsync）。它原来用 `appendFileSync`
+  不 fsync —— 与它自己的存在理由（「容器被 OOM 杀掉之后第二天早上靠这一行」）矛盾。
+
+### 门禁
+
+- **架构守卫：动态 import 必须逐条登记**（`tests/architecture.test.ts`）。原来的 `importsOf`
+  只匹配 `from '...'`，注释自称「动态 import 本仓没有」，实际已有 3 处 —— 一个
+  `await import('../server/web.js')` 就能绕过全部六条分层断言而 CI 是绿的。现在静态与动态
+  一起收，且**双向断言**（多一条、少一条都红）。`stripComments` 先把注释换成等长空格
+  （保行列号），避免把注释里的示例 import 当成真依赖。
+
+- **架构守卫：单个 function/class 不超过 200 行**。文件守卫管不到函数，于是 8 天里文件被
+  拆干净（最大 399）而复杂度搬进了函数。allowlist 只放 3 个 class（各带理由），同样双向
+  断言 —— 过期的豁免会掩护下一次退化。
+
+- **e2e 前置校验 `dist/` 新鲜度**（`scripts/offline-e2e.mjs`）。忘了 `npm run build` 时它
+  静默测旧代码并全绿 —— 比报错更糟，因为给出的是「刚改的没问题」的错觉。现在比 mtime，
+  旧的直接失败并说清「这轮测的是旧代码，而它会全绿」。
+
 ## [0.10.0] - 2026-12-02
 
 > 这一版的题目是**「无人值守能不能说清为什么停、能不能拦住不该发生的事」**。

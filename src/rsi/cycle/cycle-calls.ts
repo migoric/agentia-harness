@@ -68,6 +68,12 @@ export function verifyWith(
   baseline: EvalReport,
   proposal: Proposal,
   only: readonly string[],
+  /**
+   * 预算的逐条中断点。由 `loop.ts` 现造（它手里才有 `Spender`），不走
+   * `CycleOptions`：那个接口描述的是「调用方想让它怎么跑」，而这个函数是
+   * 「跑到一半还该不该继续」—— 它是编排内部的判断，不是用户的选项。
+   */
+  shouldContinue?: () => boolean,
 ): Promise<VerifyOutcome> {
   return verifyProposal({
     config: opts.config,
@@ -80,6 +86,7 @@ export function verifyWith(
     ...(opts.client !== undefined ? { client: opts.client } : {}),
     ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     ...(opts.gateOptions !== undefined ? { gateOptions: opts.gateOptions } : {}),
+    ...(shouldContinue !== undefined ? { shouldContinue } : {}),
     ...pickTuning(opts),
     only,
   });

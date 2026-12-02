@@ -198,7 +198,7 @@ export async function watchCommand(
     });
 
     say(
-      `\nworker 停止：${stopReasonText(report.stopReason)}；共 ${report.rounds} 轮，采纳 ${report.accepted} 轮` +
+      `\nworker 停止：${stopReasonText(report.stopReason)}；共 ${report.rounds} 轮，有推进 ${report.acceptedRounds} 轮` +
         (report.failures > 0 ? `，${report.failures} 轮失败` : '') +
         (report.costKnown
           ? `，累计 ${usd(report.costUsd)}`
@@ -277,7 +277,10 @@ function recordStop(ctx: CliContext, report: WatchReport, onStopCmd: string | un
     at: new Date().toISOString(),
     reason: report.stopReason,
     rounds: report.rounds,
-    accepted: report.accepted,
+    // 两个都写：新读者读 `acceptedRounds`，上一版（或外部脚本）读 `accepted`。
+    // 只写新的那个，老读者会把「推进了 3 轮」读成 0
+    acceptedRounds: report.acceptedRounds,
+    accepted: report.acceptedRounds,
     costUsd: report.costUsd,
     costKnown: report.costKnown,
     failures: report.failures,

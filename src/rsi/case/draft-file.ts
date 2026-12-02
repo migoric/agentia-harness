@@ -4,7 +4,7 @@ import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { loadEvalCases } from '../../evals/case/load.js';
 import type { EvalCase, EvalExpect } from '../../evals/types.js';
-import { atomicWrite } from '../record/journal.js';
+import { atomicWrite } from '../../util/atomic.js';
 import type { DraftBlame, DraftStability, RunReading } from './draft.js';
 
 /**

@@ -180,12 +180,14 @@ async function handlerFor(hit: MatchResult, url: URL, rt: ReadRuntime): Promise<
       const offset = numberParam(q, 'offset');
       const text = q.get('q');
       const since = q.get('since');
+      // `RunQuery` 的字段都是 `?: T | undefined`，直接传：URL 参数缺席就是
+      // `undefined`，而「缺席」与「展开成空对象」在这一层是同一件事
       const page = await rt.store.runs({
-        ...(text === null ? {} : { q: text }),
+        q: text ?? undefined,
         onlyFailed: q.get('onlyFailed') === '1' || q.get('onlyFailed') === 'true',
-        ...(since === null ? {} : { since }),
-        ...(limit === undefined ? {} : { limit }),
-        ...(offset === undefined ? {} : { offset }),
+        since: since ?? undefined,
+        limit,
+        offset,
       });
       return {
         status: 200,
@@ -211,11 +213,13 @@ async function handlerFor(hit: MatchResult, url: URL, rt: ReadRuntime): Promise<
       const limit = numberParam(q, 'limit');
       const offset = numberParam(q, 'offset');
       const page = await rt.store.journal({
-        ...(text === null ? {} : { q: text }),
-        ...(kind === 'asset' || kind === 'code' ? { kind } : {}),
-        ...(status === 'accepted' || status === 'rejected' ? { status } : {}),
-        ...(limit === undefined ? {} : { limit }),
-        ...(offset === undefined ? {} : { offset }),
+        q: text ?? undefined,
+        // 白名单之外的取值一律当「不筛」：数据库后端会拿它拼 where，多一个未知值
+        // 会让整个查询返回空 —— 而页面上看起来像「没有记录」
+        kind: kind === 'asset' || kind === 'code' ? kind : undefined,
+        status: status === 'accepted' || status === 'rejected' ? status : undefined,
+        limit,
+        offset,
       });
       return { status: 200, json: page };
     }

@@ -34,6 +34,11 @@ rsi/loop.ts · types.ts · options.ts · paths.ts     ← 域入口 + 共享词�
   cycle/     一轮的编排与记录（用它下面的所有域）
 ```
 
+`loop.ts` 只做接线（**不含判定**）：开一轮 `cycle/open-cycle.ts`、四道筛
+`cycle/plan-gates.ts`、验候选 `cycle/verify-candidates.ts`、定赢家
+`cycle/decide-winner.ts`。留下的四件事是早退、判据装配、顺序、记录 —— 判据写在各自模块
+的文件头里，改一处之前先读那一处。
+
 规则（`tests/architecture.test.ts` 逐条断言）：
 
 - 子域之间**只许向下依赖**（按上表从上到下的顺序）。读到更晚的阶段不行 —— 共用的词汇放
@@ -202,6 +207,15 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
 - 动 `server/` 时守住 `http.ts`（协议怎么表达）与 `serve.ts`（请求怎么执行）的边界：
   加错误码只改 `http.ts` 的 `STATUS_BY_CODE`，改排队/超时只改 `serve.ts`。两者混回一个
   文件就会再次撞上「单文件 ≤400 行」的守卫。
+- **可选字段有两种写法，各有各的地盘**。`exactOptionalPropertyTypes` 只禁止「给 `?: T`
+  传 `undefined`」，所以：
+  - **函数入参**（`XxxOptions` / `XxxInput` / `XxxQuery`）写 `?: T | undefined`，调用点
+    直接传值（`{ agent: opts.agent }`），不需要 `...(x !== undefined ? { x } : {})` 展开；
+  - **落盘类型**（`CycleReport` / `EvalReport` / `CycleBody` / `StopRecord` 这类会被
+    `JSON.stringify` 写进 `.workspace/` 的结构）**保持 `?: T`**。这里 `exactOptionalPropertyTypes`
+    守的是「**缺席**（不知道 / 老记录）与**显式 undefined**（确认没有）不是一回事」——
+    这正是本仓三态纪律（缺席 / 空 / 有值）的编译期实现。
+    判断标准只有一句：这个对象会落盘吗？会，就用 `?: T`；只是传给下一个函数，就用 `?: T | undefined`。
 
 ## 六、已知的坑
 

@@ -7,8 +7,8 @@ import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config/index.ts';
 import { loadEvalCases } from '../../src/evals/case/load.ts';
+import { seededStore } from '../../src/evals/run/attempt.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
-import { seededStore } from '../../src/evals/run/run-one.ts';
 import { caseSetFingerprint } from '../../src/evals/types.ts';
 
 /**

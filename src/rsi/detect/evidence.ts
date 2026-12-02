@@ -4,8 +4,8 @@ import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import type { EvalReport, EvalSplit } from '../../evals/types.js';
 import { readTraceLines, type TraceLine } from '../../run/trace/trace-read.js';
+import { atomicWrite } from '../../util/atomic.js';
 import { fingerprint } from '../../util/hash.js';
-import { atomicWrite } from '../record/journal.js';
 import type { FailureMode } from '../types.js';
 import { attribute, collectFailures } from './attribute.js';
 

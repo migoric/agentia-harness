@@ -6,9 +6,9 @@ import { findAsset } from '../../assets/types.js';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { loadEvalCases } from '../../evals/case/load.js';
+import { atomicWrite } from '../../util/atomic.js';
 import {
   appendJournal,
-  atomicWrite,
   journalPath,
   liveAccepted,
   readJournal,

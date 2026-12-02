@@ -9,7 +9,8 @@
  *
  * 它不能替代真实模型的验证：提示词写得好不好、工具选得对不对，假端点答不了。
  *
- * 用法：`node scripts/offline-e2e.mjs`（需先 `npm run build`）
+ * 用法：`node scripts/offline-e2e.mjs`（需先 `npm run build` —— 脚本自己会核对
+ * `dist/` 是否比 `src/` 新，旧的直接报错，免得静默测旧代码还全绿）
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,6 +21,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -117,6 +119,39 @@ function check(name, ok, detail) {
   results.push({ name, ok, detail });
   process.stdout.write(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      ${detail}`}\n`);
 }
+
+/**
+ * `dist/` 必须比 `src/` 新 —— 否则这一轮测的是**旧代码**。
+ *
+ * 为什么这不是「顺手加个校验」：忘了 build 的失败方式不是报错，而是**全绿**。它给出
+ * 的是「刚改的没问题」的错觉，而这个脚本的价值全部建立在「它跑的是现在这份源码」上。
+ * 与 `--max-cost` 在未定价模型上静默失效（后来用 `blind` 停机治好）同一类问题：
+ * **不确定就红**。CI 里天然满足（`check` 含 build 且在同一步之后跑），本地是高频陷阱。
+ */
+function assertFresh() {
+  const walk = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const full = join(dir, e.name);
+      return e.isDirectory() ? walk(full) : [full];
+    });
+  const src = new URL('../src', import.meta.url).pathname;
+  const newest = Math.max(...walk(src).map((f) => statSync(f).mtimeMs));
+  let built;
+  try {
+    built = statSync(CLI).mtimeMs;
+  } catch {
+    throw new Error(`找不到 ${CLI} —— 先 npm run build`);
+  }
+  if (newest > built) {
+    throw new Error(
+      `dist/ 比 src/ 旧（src 最新改动 ${new Date(newest).toISOString()}，` +
+        `dist/cli.js ${new Date(built).toISOString()}）—— 先 npm run build，` +
+        '否则这轮测的是旧代码，而它会全绿',
+    );
+  }
+}
+
+assertFresh();
 
 function project() {
   const root = mkdtempSync(join(tmpdir(), 'harness-offline-'));

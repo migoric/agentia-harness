@@ -138,7 +138,6 @@ export {
 export { CYCLE_SCHEMA, type CycleRecord, readCycles, writeCycle } from './rsi/record/cycles.js';
 export {
   appendJournal,
-  atomicWrite,
   type JournalRepair,
   liveAccepted,
   readJournal,
@@ -212,3 +211,6 @@ export {
 } from './run/runner.js';
 export { mergeTraces, mergeUsage } from './run/trace/trace-merge.js';
 export { type CapabilityHits, capabilityHits } from './run/trace/trace-read.js';
+// 落盘原语从 journal 迁到 util（2026-12-02）：通用文件操作不该挂在「账本」这个
+// 领域模块上。名称与语义没变，导出位置跟着源文件走
+export { appendDurable, atomicWrite } from './util/atomic.js';

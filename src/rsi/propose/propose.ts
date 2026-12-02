@@ -328,18 +328,16 @@ export class LlmProposer implements Proposer {
       current,
       lessons,
       shrink: ctx.shrink,
-      ...(audience !== undefined ? { audience } : {}),
+      audience,
       ...(successes !== undefined && successes.length > 0 ? { successes } : {}),
       // 工具边界是**事实**，不是建议：先前它只被一句「不许假设有新工具」约束着，
       // 于是模型会写出这个工程里根本不存在的工具名（2026-11-30 真机）
       toolkit: toolkitOf(ctx.assets, asset),
       settings: settingFacts(asset, knobLevel, menuOf(ctx.assets)),
       knobLevel,
-      // 病根只在「这份正文就是病根所在」时由提示词自己决定渲不渲染（见 renderBlame）
-      ...(() => {
-        const ref = blamesOf(mode.samples, ctx.assets)[0];
-        return ref === undefined ? {} : { blame: ref };
-      })(),
+      // 病根只在「这份正文就是病根所在」时由提示词自己决定渲不渲染（见 renderBlame）；
+      // 定位不到时是 `undefined` —— `PromptFacts.blame` 收这个值，不需要展开
+      blame: blamesOf(mode.samples, ctx.assets)[0],
     });
     const messages: MessageParam[] =
       prev === undefined

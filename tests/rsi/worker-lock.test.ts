@@ -5,12 +5,12 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../../src/config/index.ts';
-import { atomicWrite } from '../../src/rsi/record/journal.ts';
 import {
   acquireWorkerLock,
   readWorkerLock,
   workerLockPath,
 } from '../../src/rsi/record/worker-lock.ts';
+import { atomicWrite } from '../../src/util/atomic.ts';
 
 /**
  * 锁的**互斥**语义。

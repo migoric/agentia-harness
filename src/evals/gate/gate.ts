@@ -1,9 +1,7 @@
-import { sameModelSet } from '../../run/probe/model-read.js';
 import { usd } from '../../util/usd.js';
 import type { EvalReport } from '../types.js';
+import { compareFacts } from './compare.js';
 import type { GateOptions, GateResult } from './gate-types.js';
-import { modelNoteOf, modelSetOf } from './model-note.js';
-import { sampleView } from './sample-view.js';
 import { MIN_SIGNIFICANCE_SAMPLES, significance } from './significance.js';
 import { regressionVerdict } from './verdict.js';
 
@@ -51,117 +49,34 @@ function sampleNoteOf(dropped: readonly string[]): string | undefined {
 
 function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions = {}): GateResult {
   const maxTokenGrowth = opts.maxTokenGrowth ?? 0.1;
-  const base = new Map(baseline.cases.map((c) => [c.name, c]));
-  const cand = new Map(candidate.cases.map((c) => [c.name, c]));
+  // 摊平两份报告（分母、交集、采样视图、成本口径）在 `compare.ts` —— 那 110 行
+  // 一行判定都没有，混在这里会让「判据是什么」要翻到第 110 行才看见
+  const f = compareFacts(baseline, candidate);
+  const { common, setIssue, rateUnit, scopeNote, candCost, baseCost, baseRate, candRate } = f;
+  const { regressedCases, fixedCases } = common;
+  const { passRateDelta, tokenDelta, costDelta, base, cand, shared } = f;
 
-  const regressedCases = [...base.values()]
-    .filter((b) => b.passed && cand.get(b.name)?.passed === false)
-    .map((b) => b.name)
-    .sort();
-  const fixedCases = [...base.values()]
-    .filter((b) => !b.passed && cand.get(b.name)?.passed === true)
-    .map((b) => b.name)
-    .sort();
+  // 被预算截断的报告不是完整样本。判在 `case_set_changed` **之前**，因为下一步相反：
+  // 那一条要「重跑基线」，这一条要「加预算」—— 混成一个结论，人会去重跑一份同样
+  // 会被截断的基线，然后困惑为什么还是这个结果
+  const truncated = [baseline, candidate]
+    .map((r, i) =>
+      r.skipped === undefined ? '' : `${i === 0 ? '基线' : '候选'}少跑 ${r.skipped} 条`,
+    )
+    .filter((s) => s !== '')
+    .join('、');
+  if (truncated !== '') {
+    return {
+      ...common,
+      ok: false,
+      code: 'incomplete',
+      reason:
+        `${truncated}（预算耗尽）—— 这份报告的通过率分母不是你要的那个，「变好还是变差」` +
+        '无从谈起。加预算（或缩小 --only）重跑之后再比；不要重跑基线，那会得到同一份被截断的报告',
+    };
+  }
 
-  // 用例集差异：这三种情况都让「通过率」不再是同一个比值（分母变了）
-  const onlyInBaseline = [...base.keys()].filter((n) => !cand.has(n)).sort();
-  const onlyInCandidate = [...cand.keys()].filter((n) => !base.has(n)).sort();
-  const namesEqual = onlyInBaseline.length === 0 && onlyInCandidate.length === 0;
-  const fpB = baseline.caseFingerprint;
-  const fpC = candidate.caseFingerprint;
-  const sameCaseSet: boolean | undefined = !namesEqual
-    ? false
-    : fpB !== undefined && fpC !== undefined
-      ? // 名字相同但指纹不同 = 断言/任务被改过，判定标准已经不是同一个
-        fpB === fpC
-      : undefined; // 老报告没有指纹：只能确认名字相同，断言是否一致「不知道」
-
-  // 集合不同时只统计交集 —— 否则「新加的用例候选没做」会被算成通过率下降
-  const shared = namesEqual ? null : [...base.keys()].filter((n) => cand.has(n)).sort();
-  const compared = shared ?? [...base.keys()].sort();
-
-  // 口径：两边都有逐条采样数时一律样本级（与报告的 `passRate` 同源），否则退回用例级。
-  // 布尔翻了的用例已由 `regressedCases` / `fixedCases` 记着，不重复算「下滑」
-  const sv = sampleView(baseline, candidate, compared, [...regressedCases, ...fixedCases]);
-  const passRateDelta =
-    sv !== undefined
-      ? sv.delta
-      : shared === null
-        ? candidate.passRate - baseline.passRate
-        : caseRateDelta(base, cand, compared);
-
-  // token/成本也要在**同一批用例**上比：集合变了还比总和，等于拿「多了几条用例的开销」
-  // 当成「这条用例变贵了」。成本还要求两边每个被比对的用例都有读数。
-  const baseTokens = compared.reduce((sum, n) => sum + (base.get(n)?.tokens ?? 0), 0);
-  const candTokens = compared.reduce((sum, n) => sum + (cand.get(n)?.tokens ?? 0), 0);
-  const tokenDelta = ratioDelta(baseTokens, candTokens);
-  const costUsable =
-    compared.length > 0 &&
-    compared.every((n) => base.get(n)?.costUsd !== undefined) &&
-    compared.every((n) => cand.get(n)?.costUsd !== undefined);
-  const costDelta = costUsable
-    ? ratioDelta(
-        compared.reduce((sum, n) => sum + (base.get(n)?.costUsd ?? 0), 0),
-        compared.reduce((sum, n) => sum + (cand.get(n)?.costUsd ?? 0), 0),
-      )
-    : undefined;
-  const costBasis: 'cost' | 'tokens' = costDelta === undefined ? 'tokens' : 'cost';
-  const sameAssets = baseline.assetFingerprint === candidate.assetFingerprint;
-  // 判据单位是**集合**：配了 fallback 链之后一次 run 内部就可能换模型，单值判据会
-  // 得出「两边都是 A ⇒ 可比」的假结论（候选降级过、基线没降级）。老报告没有集合时才
-  // 退回 `model` 单值 —— 那条路仍然可用，只是看不见降级
-  const setB = modelSetOf(baseline);
-  const setC = modelSetOf(candidate);
-  const sameModel = setB !== undefined && setC !== undefined ? sameModelSet(setB, setC) : undefined;
-  const modelNote = modelNoteOf(baseline, candidate, sameModel);
-  // 回归落在哪些业务域 —— 只做归因，不做判据（见 GateResult.tagImpact）
-  const tagImpact = tagImpactOf(regressedCases, base);
-
-  const common = {
-    regressedCases,
-    fixedCases,
-    passRateDelta,
-    tokenDelta,
-    costDelta,
-    costBasis,
-    sameAssets,
-    sameCaseSet,
-    onlyInBaseline,
-    onlyInCandidate,
-    sameModel,
-    modelNote,
-    sampleRegressions: sv?.dropped ?? [],
-    tagImpact,
-    sameAgent: baseline.agent === candidate.agent,
-  } as const;
-
-  const setDiff = caseSetDiff(onlyInBaseline, onlyInCandidate);
-  // 名字全同却判定「集合变了」只可能是指纹不同（任务或断言被改过）—— 此时说
-  // 「仅基线有 0 条，仅候选有 0 条」等于什么都没说
-  const setIssue =
-    onlyInBaseline.length === 0 && onlyInCandidate.length === 0
-      ? '用例名相同，但任务或断言被改过'
-      : setDiff;
-  // 结论里的分子分母要跟着「实际比了哪些用例」走，否则读起来像整份评测集都过了。
-  // 样本级视图可用时用采样次数：那是报告 `passRate` 的那个口径，两边必须一致
-  const baseRate =
-    sv !== undefined
-      ? `${sv.base.passed}/${sv.base.total}`
-      : shared === null
-        ? `${baseline.passed}/${baseline.total}`
-        : sharedPassed(base, compared);
-  const candRate =
-    sv !== undefined
-      ? `${sv.cand.passed}/${sv.cand.total}`
-      : shared === null
-        ? `${candidate.passed}/${candidate.total}`
-        : sharedPassed(cand, compared);
-  const scopeNote = shared === null ? '' : '，只算同名用例';
-  const rateUnit = sv !== undefined ? '（按采样次数）' : '';
-  const baseCost = compared.reduce((sum, n) => sum + (base.get(n)?.costUsd ?? 0), 0);
-  const candCost = compared.reduce((sum, n) => sum + (cand.get(n)?.costUsd ?? 0), 0);
-
-  if (sameCaseSet === false && opts.allowCaseSetChange !== true) {
+  if (common.sameCaseSet === false && opts.allowCaseSetChange !== true) {
     return {
       ...common,
       ok: false,
@@ -171,7 +86,8 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
         '「变好还是变差」无从谈起。重跑基线，或显式只比交集',
     };
   }
-  if (compared.length === 0) {
+  // 实际比对的用例一条都没有 —— 此时连分母都不存在
+  if (f.compared.length === 0) {
     return {
       ...common,
       ok: false,
@@ -260,69 +176,11 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     parts.push(`token ${tokenDelta > 0 ? '+' : ''}${(tokenDelta * 100).toFixed(1)}%`);
   }
   // 比了交集就必须说出来，否则「通过」会被读成「整份评测集都过了」
-  if (shared !== null) parts.push(`只比对 ${shared.length} 条同名用例（${setDiff}）`);
+  if (shared !== null) parts.push(`只比对 ${shared.length} 条同名用例（${f.setDiff}）`);
   return {
     ...common,
     ok: true,
     code: 'pass',
     reason: parts.length > 0 ? parts.join('，') : '无变化',
   };
-}
-
-/** 用例级通过率差 —— 只在拿不到采样数（老报告 / 单次采样）时用 */
-function caseRateDelta(
-  base: ReadonlyMap<string, { readonly passed: boolean }>,
-  cand: ReadonlyMap<string, { readonly passed: boolean }>,
-  names: readonly string[],
-): number {
-  if (names.length === 0) return 0;
-  const b = names.filter((n) => base.get(n)?.passed === true).length;
-  const c = names.filter((n) => cand.get(n)?.passed === true).length;
-  return c / names.length - b / names.length;
-}
-
-/** 增幅；基线为 0 时只能区分「还是 0」与「不是 0」 */
-function ratioDelta(baseValue: number, candValue: number): number {
-  if (baseValue === 0) return candValue === 0 ? 0 : 1;
-  return candValue / baseValue - 1;
-}
-
-/**
- * 变失败的用例落在哪些域。
- *
- * 用**基线的**标签而不是候选的：报告的可比性判据已经保证用例集一致（除非显式放行），
- * 而即便放行，「原来属于物流、现在改标成售后」也不是一次业务域上的退步 —— 用基线
- * 的标签才回答得了「这次回归打在哪个域上」。
- */
-function tagImpactOf(
-  regressed: readonly string[],
-  base: ReadonlyMap<string, { readonly tags?: readonly string[] | undefined }>,
-): string | undefined {
-  if (regressed.length === 0) return undefined;
-  const counts = new Map<string, number>();
-  for (const name of regressed) {
-    for (const tag of base.get(name)?.tags ?? []) {
-      counts.set(tag, (counts.get(tag) ?? 0) + 1);
-    }
-  }
-  if (counts.size === 0) return undefined;
-  const parts = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([tag, n]) => `${tag}(${n})`);
-  return `受影响业务域：${parts.join('、')}`;
-}
-
-function caseSetDiff(baselineOnly: readonly string[], candidateOnly: readonly string[]): string {
-  const parts: string[] = [];
-  if (baselineOnly.length > 0) parts.push(`仅基线有：${baselineOnly.join(', ')}`);
-  if (candidateOnly.length > 0) parts.push(`仅候选有：${candidateOnly.join(', ')}`);
-  return parts.join('；');
-}
-
-function sharedPassed(
-  cases: ReadonlyMap<string, { readonly passed: boolean }>,
-  names: readonly string[],
-): string {
-  const passed = names.filter((n) => cases.get(n)?.passed === true).length;
-  return `${passed}/${names.length}`;
 }

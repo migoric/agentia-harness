@@ -57,7 +57,7 @@ describe('rsi --watch', () => {
       },
     });
     assert.equal(report.rounds, 3);
-    assert.equal(report.accepted, 3);
+    assert.equal(report.acceptedRounds, 3);
     assert.equal(report.stopReason, 'max_rounds');
     assert.deepEqual(
       windows.map((w) => w.round),
@@ -86,7 +86,7 @@ describe('rsi --watch', () => {
     });
     assert.deepEqual(seen, [1, 2]);
     assert.equal(report.stopReason, 'no_progress');
-    assert.equal(report.accepted, 1);
+    assert.equal(report.acceptedRounds, 1);
   });
 
   it('这一轮自己声明该停（预算）时立刻停', async () => {
@@ -276,7 +276,7 @@ describe('rsi --watch · 停手要留痕（无人值守的唯一线索）', () =
     const got = stops[0] as typeof report;
     assert.equal(got.stopReason, 'max_rounds');
     assert.equal(got.rounds, report.rounds);
-    assert.equal(got.accepted, report.accepted);
+    assert.equal(got.acceptedRounds, report.acceptedRounds);
     assert.equal(got.costKnown, true);
   });
 

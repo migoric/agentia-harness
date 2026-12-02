@@ -2,8 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { atomicWrite } from '../../util/atomic.js';
 import { type Fail, objectAt, onlyKeys, readJsonObject, requiredText } from '../../util/shape.js';
-import { atomicWrite } from '../record/journal.js';
 import { validateManifest } from '../record/manifest.js';
 import { FAILURE_KINDS, type Proposal } from '../types.js';
 

@@ -525,6 +525,53 @@ describe('gate —— 回归门', () => {
     assert.match(g.reason, /重跑基线/);
   });
 
+  it('报告被预算截断 ⇒ 判 incomplete，不是为了「用例集变了」', () => {
+    // 场景：`--max-cost` 在候选验证的第 3 条用例之前把闸关上了，剩下的没跑。
+    // 此时候选的 cases 是基线的子集 —— 如果不先判 skipped，`onlyInBaseline` 非空
+    // 会走进 case_set_changed，而那条的提示是「重跑基线」：人照做，得到的是
+    // 同一份会被同样截断的基线
+    const b = report(
+      [
+        { n: 'a', passed: true },
+        { n: 'b', passed: true },
+        { n: 'c', passed: true },
+      ],
+      100,
+    );
+    const c = report(
+      [
+        { n: 'a', passed: true },
+        { n: 'b', passed: true },
+      ],
+      60,
+      'A',
+      { skipped: 1 },
+    );
+    const g = gate(b, c);
+    assert.equal(g.ok, false);
+    assert.equal(g.code, 'incomplete');
+    assert.match(g.reason, /候选少跑 1 条/);
+    assert.match(g.reason, /预算/);
+    // 下一步必须是「加预算」；理由里那句「不要重跑基线」是反向提醒，不能缺
+    assert.match(g.reason, /加预算/);
+    assert.match(g.reason, /不要重跑基线/);
+  });
+
+  it('基线被截断同样判 incomplete（不然「候选补上了没跑的用例」会被读成变好）', () => {
+    const b = report([{ n: 'a', passed: true }], 40, 'A', { skipped: 2 });
+    const c = report(
+      [
+        { n: 'a', passed: true },
+        { n: 'b', passed: true },
+        { n: 'c', passed: true },
+      ],
+      100,
+    );
+    const g = gate(b, c);
+    assert.equal(g.code, 'incomplete');
+    assert.match(g.reason, /基线少跑 2 条/);
+  });
+
   it('显式允许只比交集 ⇒ 不拒绝，结论里写明只算了同名用例', () => {
     const b = report(
       [

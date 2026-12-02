@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { HarnessConfig, WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { atomicWrite } from '../../util/atomic.js';
 import { objectAt, readJsonObject, requiredText } from '../../util/shape.js';
 import { cyclesDir } from '../paths.js';
 import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from '../types.js';
-import { atomicWrite } from './journal.js';
 
 /**
  * `cycles/*.json` 的**唯一读入口**。

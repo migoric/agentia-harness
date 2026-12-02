@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../../src/config/index.ts';
 import { appendStop, lastStop, readStops, stopsPath } from '../../src/rsi/record/stops.ts';
@@ -24,6 +24,7 @@ const rec = (over: Partial<Parameters<typeof appendStop>[1]> = {}) => ({
   at: '2026-12-02T03:10:00.000Z',
   reason: 'budget',
   rounds: 3,
+  acceptedRounds: 2,
   accepted: 2,
   costUsd: 0.42,
   costKnown: true,
@@ -81,6 +82,29 @@ describe('stops.jsonl', () => {
     appendStop(config, rec({ costKnown: false, costUsd: 0.01 }));
     assert.equal(lastStop(config)?.costKnown, false);
     assert.equal(lastStop(config)?.costUsd, 0.01);
+  });
+
+  it('老记录只有 accepted 也读得动：归一化到 acceptedRounds（不改写盘上的历史）', () => {
+    // 2026-12-02 之前写的行没有 `acceptedRounds`。读侧必须能对上，否则「昨天的
+    // 停手记录」会在升级当天全部变成 corrupt
+    const config = loadConfig(project());
+    const old = {
+      schema: 1,
+      at: '2026-12-01T22:00:00.000Z',
+      reason: 'max_rounds',
+      rounds: 4,
+      accepted: 3,
+      costUsd: 0.5,
+      costKnown: true,
+      failures: 0,
+    };
+    mkdirSync(dirname(stopsPath(config)), { recursive: true });
+    writeFileSync(stopsPath(config), `${JSON.stringify(old)}\n`, 'utf8');
+    const last = lastStop(config);
+    assert.equal(last?.acceptedRounds, 3);
+    // 兼容字段也补齐：调用方只认 acceptedRounds，读回来的记录要能直接给出去
+    assert.equal(last?.accepted, 3);
+    assert.equal(readStops(config).corrupt, 0);
   });
 
   it('没有文件时读出空集合，不抛错（第一次跑 watch 之前的常态）', () => {

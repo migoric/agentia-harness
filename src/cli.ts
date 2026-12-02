@@ -81,6 +81,8 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --max-modes <n>       最多给几个失败模式提方案（缺省 3）
     --max-verify <n>      最多验证几个提案（缺省 3；不含上面那次换目标的备用尝试）
     --max-cost <usd>      整次运行的成本上限（--rounds 下跨轮共享；覆盖配置 maxCostUsd）
+                          口径是「开下一个花钱阶段之前」的闸：单次验证最多超一条用例，
+                          被截断的报告会标 skipped 并判 incomplete（见 docs/rsi.md）
     --max-tokens <n>      整次运行的 token 上限（模型没定价时美元闸读不出数，靠它兜底）
     --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：
                           l1 改 description、l2 再放开 tools（只许减）、l3 再放开 model
@@ -135,6 +137,9 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
   --root <目录>           工程根（缺省 cwd）
   --agent <名字>          指定 agents/ 里的哪个（有多个时必需）
   --json                  机器可读输出
+
+环境变量：
+  HARNESS_DEBUG=1         出错时展开原因链（detail / cause）与栈。缺省只打一行
 `;
 
 /** 全局 flag —— 每个命令都收；其余按命令白名单给（拼错就退出码 2） */
@@ -334,7 +339,9 @@ main().then(
     process.exitCode = code;
   },
   (e: unknown) => {
-    warn(`错误: ${describeError(e)}`);
+    // `HARNESS_DEBUG=1` 展开原因链与栈。缺省只给一行：405 处抛出点里绝大多数是
+    // 预期内的失败，天天打栈会把日志淹掉；但出事时必须有一条能拿到现场的路径
+    warn(`错误: ${describeError(e, process.env.HARNESS_DEBUG === '1')}`);
     process.exitCode = isUsageError(e) ? 2 : 1;
   },
 );

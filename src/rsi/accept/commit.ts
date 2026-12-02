@@ -5,8 +5,9 @@ import { buildLock, writeLock } from '../../assets/lockfile.js';
 import { type AssetSet, findAsset } from '../../assets/types.js';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { atomicWrite } from '../../util/atomic.js';
 import { parseFrontmatter } from '../../util/frontmatter.js';
-import { appendJournal, atomicWrite, readJournal } from '../record/journal.js';
+import { appendJournal, readJournal } from '../record/journal.js';
 import type { ChangeManifest, JournalEntry, Proposal } from '../types.js';
 import { patchedHead, renderFile } from '../verify/verify.js';
 

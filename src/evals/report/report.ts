@@ -141,6 +141,9 @@ export function summarize(
     // 「键存在但值为 undefined」与「键缺席」是两件事，而老报告里这两者要能区分
     ...(env.caseFingerprint !== undefined ? { caseFingerprint: env.caseFingerprint } : {}),
     ...(env.routeObservable !== undefined ? { routeObservable: env.routeObservable } : {}),
+    // 只在真的跳过了才写：`skipped: 0` 会让「跑完了」与「跑了一部分」在 JSON 里
+    // 长得一样，而 gate 读的正是这个字段
+    ...(env.skipped !== undefined && env.skipped > 0 ? { skipped: env.skipped } : {}),
     ...(env.harnessVersion !== undefined ? { harnessVersion: env.harnessVersion } : {}),
     ...(env.finishedAt !== undefined ? { finishedAt: env.finishedAt } : {}),
     ...(env.model !== undefined ? { model: env.model } : {}),

@@ -58,6 +58,8 @@ harness rsi             跑一轮闭环
   --rounds <n>          连续跑 n 轮（每轮最多采纳一个；预算跨轮共享）
   --dry-run             只验证不落盘（记录仍写盘，供人审；不能与 --rounds 同用）
   --max-cost <usd>      整次运行的总预算（含提案、基线、候选；--rounds 下跨轮共享）
+                        是「开下一个花钱阶段之前」的闸，不是精确上限：单次验证最多
+                        多跑一条用例。被截断的报告标 skipped，gate 判 incomplete
   --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
   --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：l1 description、
                         l2 再放开 tools（可减，加只能加已存在的）、l3 再放开 model。每级都有前置条件，

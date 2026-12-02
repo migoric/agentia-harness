@@ -64,6 +64,14 @@ export interface GateResult {
   readonly code:
     | 'pass'
     | 'case_set_changed'
+    /**
+     * 有一边的报告是**被预算截断的**（`skipped > 0`）：只跑了一部分用例。
+     *
+     * 与 `case_set_changed` 分开，因为下一步相反：那一条要「重跑基线」，这一条要
+     * 「加预算（或缩小 `--only`）」。混成一个 code，人会照着 `case_set_changed` 的
+     * 提示去重跑一份同样会被截断的基线，然后困惑为什么还是这个结论。
+     */
+    | 'incomplete'
     | 'case_regression'
     /**
      * 变失败的用例**全部**是历史上忽过忽挂的（见 `GateOptions.flaky`）。

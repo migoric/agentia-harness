@@ -18,7 +18,7 @@ import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { atomicWrite } from './journal.js';
+import { atomicWrite } from '../../util/atomic.js';
 
 /**
  * 工作区写锁 —— **所有会推进 RSI 状态的进程共用一把**。

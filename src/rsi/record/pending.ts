@@ -24,7 +24,7 @@ import {
 import { join } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
-import { atomicWrite } from './journal.js';
+import { atomicWrite } from '../../util/atomic.js';
 
 export interface PendingStage {
   readonly schema: 1;

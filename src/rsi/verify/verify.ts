@@ -61,6 +61,15 @@ export interface VerifyOptions extends SuiteTuning {
    * 两边口径不一致时，gate 比较的就不是一个东西（见 `evals/split.ts`）。
    */
   readonly only?: readonly string[] | undefined;
+  /**
+   * 预算的逐条中断点：每要启动下一条用例之前问一次（`rsi --max-cost` 传
+   * `() => !spending.exceeded()`）。
+   *
+   * 只在**用例边界**问，不在采样中间问：一条用例跑一半停下，那半批样本与其它用例
+   * 的口径不再一致，报告反而更不能读。跳过的条数进报告的 `skipped`，`gate` 见到
+   * 它就判 `incomplete` —— 这一轮「没有结论」，而不是「通过」。
+   */
+  readonly shouldContinue?: (() => boolean) | undefined;
 }
 
 /** `isWorthAccepting` 的调用参数 —— 只有「这一轮的目标是什么」一个维度 */
@@ -263,6 +272,7 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
       // 与基线**同一套**调优：否则门比较的不是同一个东西
       ...pickTuning(opts),
       ...(opts.only !== undefined ? { only: opts.only } : {}),
+      ...(opts.shouldContinue !== undefined ? { shouldContinue: opts.shouldContinue } : {}),
     }),
   );
   return {
@@ -274,7 +284,7 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
       // 抖动名单由 verify 自己读，而不是从 CLI 一路透传：这条路径有四个调用方
       // （`rsi` / `rounds` / `rsi accept` / 回归检查），漏传一处的症状是「有时认抖动、
       // 有时不认」—— 而那是一种最难查的不一致（同一份提案两处结论不同）
-      ...(opts.gateOptions?.flaky !== undefined ? {} : { flaky: flakyCases(opts.config) }),
+      flaky: opts.gateOptions?.flaky ?? flakyCases(opts.config),
     }),
   };
 }

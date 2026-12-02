@@ -7,7 +7,7 @@ import { HarnessError } from '../../errors.js';
 import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../../evals/case/load.js';
 import type { SuiteTuning } from '../../evals/run/run.js';
 import type { EvalCase } from '../../evals/types.js';
-import { atomicWrite } from '../record/journal.js';
+import { atomicWrite } from '../../util/atomic.js';
 import type { FailureKind, JournalEntry } from '../types.js';
 import { coveredBy } from './draft-cover.js';
 import { draftsDir, renderDraft, writeSidecar } from './draft-file.js';

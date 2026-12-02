@@ -226,7 +226,9 @@ export class Runner {
       assets,
       agent: agentName,
       persistTraces,
-      ...(world === undefined ? {} : { world }),
+      // `BuildAppOptions.world` 是 `?: StubWorld | undefined`，直接传：展开写法
+      // 在这里没有任何作用（`undefined` 键在 JSON 里本就消失），只是多一行
+      world,
     });
     this.agent = this.built.agent;
     this.model = this.built.model;

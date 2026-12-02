@@ -73,6 +73,15 @@ export interface ReportEnv {
    * 不参与任何通过率判据。
    */
   readonly routeObservable?: boolean | undefined;
+  /**
+   * 因为预算耗尽而**没跑**的用例数（`rsi --max-cost` 的中断点）。
+   *
+   * 为什么它必须是报告里的一个数，而不是日志里的一句话：一份只跑了一半的报告，
+   * 通过率与 `total` 都还是「看起来很正常」的数字。只有这个字段能告诉读报告的人
+   * 「这份报告的样本量不是你要的那个」—— 而 `gate` 读它直接判 `incomplete`，
+   * 不把它拿去和完整基线比。
+   */
+  readonly skipped?: number | undefined;
 }
 
 /**
@@ -256,6 +265,14 @@ export interface EvalReport {
    * 拿它当判据就是在读一个常数。
    */
   readonly routeObservable?: boolean | undefined;
+  /**
+   * 因为预算耗尽而**没跑**的用例数。缺席 = 全部跑完（或这份报告早于这个字段）。
+   *
+   * 有值时这份报告不是一个完整样本：`total` 只是「跑了的那些」，通过率的分母也小。
+   * `gate` 见到它就判 `incomplete`（不拿去和完整基线比），理由与 `case_set_changed`
+   * 刻意不同 —— 那一条的下一步是「重跑基线」，这一条的下一步是「加预算」。
+   */
+  readonly skipped?: number | undefined;
   /** 本轮被用到的资产（按用例数降序）—— 提案选目标的数据来源 */
   readonly skillHits: readonly AssetHit[];
   /**

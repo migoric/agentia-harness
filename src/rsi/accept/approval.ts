@@ -22,9 +22,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { join } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { atomicWrite } from '../../util/atomic.js';
 import type { KnobLevel } from '../propose/knobs.js';
 import { levelOf } from '../propose/knobs.js';
-import { atomicWrite } from '../record/journal.js';
 import type { AssetPatch, Proposal } from '../types.js';
 
 export const APPROVAL_SCHEMA = 1;
