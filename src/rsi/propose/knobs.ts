@@ -93,6 +93,28 @@ export function parseKnobLevel(raw: string | undefined): KnobLevel {
   );
 }
 
+/**
+ * `--require-approval` 的取值：达到这一级就**不自动落盘**，写一条待批。
+ *
+ * 与 `parseKnobLevel` 的差别是缺省值：那边缺省 = 0（不放开），这边缺省 = **3**
+ * （换模型要人批）。两个缺省都不是随便定的 —— 一个保守到「不做」，
+ * 一个保守到「要人点头」。
+ */
+/** 缺省人审阈值：**L3**（换模型）。理由见 `loop.ts` 与 docs/rsi.md「人审闸」一节 */
+export const DEFAULT_APPROVAL_LEVEL: KnobLevel = 3;
+
+export function parseApprovalLevel(raw: string | undefined): KnobLevel {
+  if (raw === undefined) return DEFAULT_APPROVAL_LEVEL;
+  const v = raw.trim().toLowerCase().replace(/^l/, '');
+  if (v === '1') return 1;
+  if (v === '2') return 2;
+  if (v === '3') return 3;
+  throw new HarnessError(
+    'config.invalid',
+    `--require-approval 只接受 l1 / l2 / l3（收到 "${raw}"）`,
+  );
+}
+
 /** 这个键属于哪一级；不是旋钮 ⇒ undefined */
 export function levelOf(key: string): 1 | 2 | 3 | undefined {
   return KNOBS.find((k) => k.key === key)?.level;

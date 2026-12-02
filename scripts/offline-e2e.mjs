@@ -12,6 +12,7 @@
  * 用法：`node scripts/offline-e2e.mjs`（需先 `npm run build`）
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -455,6 +456,137 @@ const root = await project();
   );
   fake.stop();
   rmSync(cycle, { recursive: true, force: true });
+}
+
+// ── 停手要留痕：容器里跑一夜之后，stops.jsonl 是唯一能回答「为什么停」的东西 ──
+{
+  const w = await project();
+  // 没有失败样本时 worker 会以 no_failures 收工 —— 那也是停手，同样该留痕。
+  // 这里不刻意造失败：这条断言只关心「停手这条事实有没有落盘」。
+  const fake = await startFake();
+  const hookFile = join(w, 'onstop.json');
+  const r = await cli(['rsi', '--watch', '--max-rounds', '1', '--on-stop', `cat > ${hookFile}`], {
+    root: w,
+    base: fake.url,
+  });
+  const stopsFile = join(w, '.workspace', 'rsi', 'stops.jsonl');
+  const lines = existsSync(stopsFile)
+    ? readFileSync(stopsFile, 'utf8').trim().split('\n').filter(Boolean)
+    : [];
+  const rec = lines.length > 0 ? JSON.parse(lines[0]) : {};
+  check(
+    'rsi --watch 停手写一条 stops.jsonl（理由/轮数/花费都在）',
+    r.code === 0 &&
+      lines.length === 1 &&
+      rec.reason === 'no_failures' &&
+      rec.rounds === 1 &&
+      typeof rec.costUsd === 'number',
+    `code=${r.code}\nstops=${lines.join(' | ')}\n${r.out}`,
+  );
+  check(
+    '--on-stop 收到同一份 JSON（webhook 只是它的一层壳）',
+    existsSync(hookFile) && JSON.parse(readFileSync(hookFile, 'utf8')).rounds === 1,
+    `hook 文件：${existsSync(hookFile) ? readFileSync(hookFile, 'utf8') : '(不存在)'}`,
+  );
+  const doc = await cli(['rsi', 'doctor'], { root: w });
+  check(
+    'rsi doctor 打出「上次停手」（第二天早上第一个要看的东西）',
+    /上次停手/.test(doc.out) && /没有失败样本/.test(doc.out),
+    doc.out,
+  );
+  fake.stop();
+  rmSync(w, { recursive: true, force: true });
+}
+
+// ── rsi.protect：人维护的资产，RSI 连验证都不该花 ──
+{
+  const pr = await project();
+  // 造一条只能靠改技能正文修好的失败（与上面的完整闭环同一个形状）
+  writeFileSync(
+    join(pr, 'evals', 'strict.md'),
+    [
+      '---',
+      'name: strict',
+      'expect_contains: 校准标记',
+      '---',
+      '',
+      '把这段话压成三条要点。',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  const cfg = JSON.parse(readFileSync(join(pr, 'harness.config.json'), 'utf8'));
+  cfg.rsi = { protect: ['skill:example'] };
+  writeFileSync(join(pr, 'harness.config.json'), `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+
+  const skillFile = join(pr, 'skills', 'example', 'SKILL.md');
+  const before = readFileSync(skillFile, 'utf8');
+  const fake = await startFake();
+  const r = await cli(['rsi'], { root: pr, base: fake.url });
+  check(
+    'rsi.protect 命中：提案被拒、资产未动、理由里点名 protect',
+    readFileSync(skillFile, 'utf8') === before && /rsi\.protect/.test(r.out),
+    `code=${r.code}\n${r.out}`,
+  );
+  fake.stop();
+  rmSync(pr, { recursive: true, force: true });
+}
+
+// ── rsi accept --pending：人批之后才落盘（这条路径**不需要模型凭据**） ──
+{
+  const ap = await project();
+  const file = join(ap, 'skills', 'example', 'SKILL.md');
+  const full = readFileSync(file, 'utf8');
+  // 补丁里的 before/after 是**正文**（不含 frontmatter）—— 与真实提案同口径，
+  // 写成整份文件会让 commitAccept 的逐字比对多出一段头，误判成「有人手改过」
+  const before = full.slice(full.indexOf('\n---\n') + 5).trim();
+  const dir = join(ap, '.workspace', 'rsi', 'approvals');
+  mkdirSync(dir, { recursive: true });
+  const record = (id, beforeHash) => ({
+    schema: 1,
+    id,
+    at: new Date().toISOString(),
+    target: 'skill:example',
+    level: 3,
+    reason: 'e2e：过了门，等人批',
+    file,
+    beforeHash,
+    proposal: {
+      id,
+      modeId: 'm',
+      kind: 'omission',
+      rationale: 'e2e',
+      patch: { target: 'skill:example', before, after: `${before}\n\n追加一行。` },
+      layer: 'L1',
+    },
+  });
+  // 指纹口径是**整份文件**（acceptPending 读的是磁盘原文），与补丁口径不同，别混
+  const hash = createHash('sha256').update(full, 'utf8').digest('hex').slice(0, 16);
+
+  // ① 指纹不对 ⇒ 拒绝（人批准的是「昨天那一版」）
+  writeFileSync(join(dir, 'p-stale.json'), JSON.stringify(record('p-stale', 'deadbeefdeadbeef')));
+  const stale = await cli(['rsi', 'accept', '--pending', 'p-stale'], { root: ap, clean: true });
+  check(
+    '待批应用前核对指纹：资产被改过就拒绝，且一个字都不写',
+    stale.code === 1 && readFileSync(file, 'utf8') === full && /指纹|被改过/.test(stale.out),
+    `code=${stale.code}\n${stale.out}`,
+  );
+
+  // ② 指纹对 ⇒ 落盘，并从队列里消失（没有模型 key 也能跑：这是纯文件操作）
+  writeFileSync(join(dir, 'p-ok.json'), JSON.stringify(record('p-ok', hash)));
+  const applied = await cli(['rsi', 'accept', '--pending', 'p-ok'], { root: ap, clean: true });
+  const journal = existsSync(join(ap, '.workspace', 'rsi', 'journal.jsonl'))
+    ? readFileSync(join(ap, '.workspace', 'rsi', 'journal.jsonl'), 'utf8')
+    : '';
+  check(
+    'rsi accept --pending 落盘：正文改了、队列清了、journal 留痕',
+    applied.code === 0 &&
+      readFileSync(file, 'utf8').includes('追加一行') &&
+      !existsSync(join(dir, 'p-ok.json')) &&
+      journal.includes('p-ok'),
+    `code=${applied.code}\n${applied.out}\njournal=${journal}`,
+  );
+  rmSync(ap, { recursive: true, force: true });
 }
 
 /**

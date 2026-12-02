@@ -3,9 +3,11 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { HarnessError } from '../errors.js';
 import { type Fail, objectAt, onlyKeys, readJsonObject } from '../util/shape.js';
 import { type BalanceSettings, readBalanceConfig } from './balance.js';
+import { envNameOf, positiveNumber, readNumber, readString } from './fields.js';
 import { type ModelPrice, readPricing } from './pricing.js';
 import type { RemoteConfig } from './remote.js';
 import { readRemote } from './remote.js';
+import { readRsiConfig } from './rsi.js';
 
 export type { BalanceSettings } from './balance.js';
 export type { ModelPrice } from './pricing.js';
@@ -133,6 +135,13 @@ export interface HarnessConfig extends WorkspacePaths, ModelSettings {
   readonly storeUrlEnv: string | undefined;
   /** 库里的工作区标识（缺省由 appName/目录名推导）：多项目共用一个 PG 时靠它隔离 */
   readonly storeWorkspace: string | undefined;
+  /**
+   * 由人维护、RSI **不许自动改写**的资产（`rsi.protect`）。
+   *
+   * 空数组 = 不保护（缺省）。命中时提案在验证之前就被拒，理由进轮次记录 ——
+   * 否则事后只看到「这轮少了一条提案」，分不清「模型没提」与「提了被拦」。
+   */
+  readonly rsiProtect: readonly string[];
 }
 
 export const CONFIG_FILENAME = 'harness.config.json';
@@ -163,6 +172,7 @@ interface RawConfig {
   server?: unknown;
   remote?: unknown;
   store?: unknown;
+  rsi?: unknown;
 }
 
 /** 顶层键白名单：拼错一个键（如 `modle`）静默吃缺省是最难查的一类错 */
@@ -183,6 +193,7 @@ const CONFIG_KEYS: readonly string[] = [
   'server',
   'remote',
   'store',
+  'rsi',
 ];
 
 export function loadConfig(root: string): HarnessConfig {
@@ -216,6 +227,7 @@ export function loadConfig(root: string): HarnessConfig {
     ...readServer(raw.server),
     ...readStore(raw.store),
     ...readRemote(raw.remote, absRoot),
+    ...readRsiConfig(raw.rsi),
   };
 }
 
@@ -246,24 +258,6 @@ function readEndpoint(v: unknown): { baseURL: string | undefined; apiKeyEnv: str
   const envName = readString(o.apiKeyEnv, 'endpoint.apiKeyEnv');
   if (envName === undefined) return { baseURL: url, apiKeyEnv: DEFAULTS.apiKeyEnv };
   return { baseURL: url, apiKeyEnv: envNameOf(envName, 'endpoint.apiKeyEnv') };
-}
-
-/**
- * 「值应该是环境变量名」这一条只有一个实现。
- *
- * 两个地方要它（模型端点的 key、HTTP 服务的 key），而**把 key 本身填进配置文件**
- * 是同一个错，配错后的症状也一样（配置会被提交，密钥进 git）。分开写会漂移成
- * 「一边拦一边放」，所以共用这一处。
- */
-function envNameOf(value: string, where: string): string {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
-    throw new HarnessError(
-      'config.invalid',
-      `配置字段 "${where}" 应填**环境变量名**（如 DEEPSEEK_API_KEY），` +
-        `key 本身放 .env（收到 "${value}"）`,
-    );
-  }
-  return value;
 }
 
 const SERVER_DEFAULTS = { maxQueue: 8 } as const;
@@ -368,32 +362,4 @@ function abs(p: string): string {
 function readDir(v: unknown, key: string, fallback: string): string {
   const s = readString(v, key);
   return s === undefined || s === '' ? fallback : s;
-}
-
-function readString(v: unknown, key: string): string | undefined {
-  if (v === undefined) return undefined;
-  if (typeof v !== 'string') {
-    throw new HarnessError('config.invalid', `配置字段 "${key}" 应为字符串`);
-  }
-  return v;
-}
-
-function readNumber(v: unknown, key: string): number | undefined {
-  if (v === undefined) return undefined;
-  if (typeof v !== 'number' || !Number.isFinite(v)) {
-    throw new HarnessError('config.invalid', `配置字段 "${key}" 应为有限数字`);
-  }
-  return v;
-}
-
-/**
- * 预算 / 步数必须是正数：`0` 和负数在 agentia 里是「不设上限」而不是「一步都不能走」，
- * 写错的后果是护栏静默消失 —— 那比没有护栏更糟，因为报告里看不出来。
- */
-function positiveNumber(v: unknown, key: string): number | undefined {
-  const n = readNumber(v, key);
-  if (n !== undefined && n <= 0) {
-    throw new HarnessError('config.invalid', `配置字段 "${key}" 必须为正数（收到 ${n}）`);
-  }
-  return n;
 }

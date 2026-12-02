@@ -4,12 +4,15 @@ import type { CycleOptions } from './options.js';
 export type { CycleOptions } from './options.js';
 
 import { splitReport } from '../evals/report/split.js';
-import { acceptProposal } from './accept/accept.js';
 import { Spender } from './budget/spender.js';
+import { applyWinner, type PendingEntry } from './cycle/apply-winner.js';
 import { alternateFrom, proposeFrom, verifyWith } from './cycle/cycle-calls.js';
 import { makeSink } from './cycle/cycle-sink.js';
+import { applyHoldout } from './cycle/holdout-apply.js';
+import { cycleBody } from './cycle/report-build.js';
 import { attribute, collectFailures } from './detect/attribute.js';
 import { audienceFrom } from './propose/audience.js';
+import { partitionProtected, protectedReason } from './propose/protect.js';
 import { DEFAULT_SHRINK_POLICY, partitionForShrink, shrinkState } from './propose/shrink.js';
 import { successesOf } from './propose/successes.js';
 import { filterTargets } from './propose/target-filter.js';
@@ -17,7 +20,6 @@ import { makeCycleId } from './record/cycles.js';
 import { lessonsOf } from './record/ledger.js';
 import type { CycleReport, Proposal, VerifyOutcome } from './types.js';
 import { type AblateQueue, ablateQueue, DEFAULT_ABLATE_GAIN } from './verify/ablate.js';
-import { runHoldoutStage } from './verify/holdout-stage.js';
 import { whyNotWorthAccepting } from './verify/verify.js';
 
 /** 「没有任何用例变好」的原话 —— 简化轮在这句上换成简化轮的说法 */
@@ -188,13 +190,21 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   const verified: VerifyOutcome[] = [];
   const accepted: Proposal[] = [];
   const rejected: { proposal: Proposal; reason: string }[] = [];
+  /** 通过门但等人工批准的结构改动（`--require-approval`），落盘在 approvals/ */
+  const pendings: PendingEntry[] = [];
   let winner: VerifyOutcome | undefined;
   let budgetStopped = false;
 
   // 简化轮：先筛再验（规则在 `shrink.ts`，这里是"用了它"而不是"又写一遍"）。
   // 顺序有成本含义：变胖的提案一条都不跑评测，而简化轮恰好是最缺钱的那一轮。
   // 目标过滤（远程只能改有文件映射的目标）的判据在 `target-filter.ts`，这里只收结果。
-  const filtered = filterTargets(proposals, opts.allowedTargets);
+  //
+  // 授权边界排在**第一条**：被 `rsi.protect` 保护的目标本来就不许改，
+  // 连「能不能验」都不必问（`protect.ts`）。理由要进记录 —— 否则事后只看到
+  // 「这轮少了一条提案」，分不清「模型没提」与「提了被拦」。
+  const guarded = partitionProtected(opts.config, opts.assets, proposals);
+  rejected.push(...guarded.blocked);
+  const filtered = filterTargets(guarded.allowed, opts.allowedTargets);
   rejected.push(...filtered.rejected);
   const { allowed: candidates, blocked } = partitionForShrink(
     filtered.stageable,
@@ -221,6 +231,13 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
    * 通常少一道闸。
    */
   const consider = async (proposal: Proposal): Promise<void> => {
+    // 备用目标与消融提案都从这条路走：保护判定必须在**每个**入口生效 ——
+    // 只在最初那份提案列表上筛，等于给「换一个目标再试一次」留了后门
+    const protectWhy = protectedReason(opts.config, opts.assets, proposal.patch.target);
+    if (protectWhy !== undefined) {
+      rejected.push({ proposal, reason: protectWhy });
+      return;
+    }
     if (spending.exceeded()) {
       budgetStopped = true;
       rejected.push({
@@ -312,85 +329,69 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     }
   }
 
-  // 留出集只在赢家身上跑一次（规则与三条失败分支都在 `holdout-stage.ts`）。
-  // 这里只做接线与合并：赢家要被替换成带 `holdout` 读数的那份，`verified` 里同一
-  // 条提案也要跟着更新 —— 否则报告里「验证通过」与「留出集没通过」会同时出现。
+  // 留出集只在赢家身上跑一次（判据与三条失败分支在 `holdout-stage.ts`，接线与
+  // 「换个读数之后还值得采纳吗」在 `holdout-apply.ts`）
   let holdoutBatch: CycleReport['holdoutBatch'];
   if (winner !== undefined && holdoutBaseline !== undefined) {
-    const staged = await runHoldoutStage({
+    const staged = await applyHoldout({
       opts,
       cycleId,
       winner,
       baseline: holdoutBaseline,
-      budgetExceeded: spending.exceeded(),
-      describeBudget: () => spending.describe(),
-      charge: (usd, known, tokens) => spending.charge(usd, known, tokens),
+      verified,
+      spending,
+      whyReject,
     });
     if (staged.budgetStopped) budgetStopped = true;
     if (staged.rejection !== undefined) rejected.push(staged.rejection);
     holdoutBatch = staged.batch;
     winner = staged.winner;
-    if (winner !== undefined) {
-      const i = verified.findIndex((v) => v.proposal.id === winner?.proposal.id);
-      if (i >= 0) verified[i] = winner;
-    }
-  }
-  // 走到这一步只可能新失败在留出集上（train 侧的判据进赢家前已经过了）；
-  // `whyNotWorthAccepting` 的理由已带「留出集未通过」前缀，直接用、不再叠一层
-  if (winner !== undefined) {
-    const why = whyReject(winner, winner.proposal);
-    if (why !== undefined) {
-      rejected.push({ proposal: winner.proposal, reason: why });
-      winner = undefined;
-    }
-  }
-  if (winner !== undefined) {
-    if (!dryRun) {
-      const { assets: after } = acceptProposal(
-        opts.config,
-        opts.assets,
-        winner,
-        shrink.required
-          ? {
-              reasonSuffix: `简化轮（${shrink.reason ?? '配额到期'}）—— 采纳标准是"更小"，不是"变好"`,
-            }
-          : {},
-      );
-      await opts.onAcceptedAssets?.(after);
-    }
-    accepted.push(winner.proposal);
   }
 
-  return finish(() => ({
-    modes,
-    proposals,
-    verified,
-    accepted,
-    rejected,
-    baseline: fullBaseline,
-    dryRun,
-    costUsd: spending.spentUsd,
-    costKnown: spending.costKnown,
-    // 跑完才发现超限也算「预算用完」：`--rounds` 若不据此收工，下一轮会先跑一遍
-    // 基线才意识到已经没钱了 —— 那一遍基线是纯粹的浪费，而且会让记录里多出一条
-    // 「预算已用完」的轮次，看起来像闸失灵
-    budget: spending.snapshot(budgetStopped || spending.exceeded()),
-    historyConsulted: lessons.length,
-    successesConsulted: successes.length,
-    shrink: shrinkFacts,
-    ...(holdoutBatch === undefined ? {} : { holdoutBatch }),
-    ...(alternate === undefined ? {} : { alternate }),
-    // 三态：缺席 = 没开消融；开了就落盘（哪怕零条），分清「没试」与「试了、技能确实有用」
-    ...(ablateOn
-      ? {
-          ablate: {
-            proposed: ablating.verify.length,
-            skipped: ablating.skipped,
-            minGain: ablateMinGain,
-          },
-        }
-      : {}),
-  }));
+  if (winner !== undefined) {
+    // 三种结局各自的理由见 `apply-winner.ts`：这段只把结果折进记录的三个数组，
+    // 不再在这里重述一遍「什么时候该等人批」
+    const applied = await applyWinner({
+      opts,
+      winner,
+      dryRun,
+      ...(shrink.required
+        ? {
+            shrinkNote: `简化轮（${shrink.reason ?? '配额到期'}）—— 采纳标准是"更小"，不是"变好"`,
+          }
+        : {}),
+    });
+    if (applied.kind === 'accepted') accepted.push(winner.proposal);
+    else if (applied.kind === 'pending') pendings.push(applied.entry);
+    else rejected.push({ proposal: winner.proposal, reason: applied.reason });
+  }
+
+  return finish(() =>
+    cycleBody({
+      modes,
+      proposals,
+      verified,
+      accepted,
+      rejected,
+      baseline: fullBaseline,
+      dryRun,
+      costUsd: spending.spentUsd,
+      costKnown: spending.costKnown,
+      // 跑完才发现超限也算「预算用完」：`--rounds` 若不据此收工，下一轮会先跑一遍
+      // 基线才意识到已经没钱了 —— 那一遍基线是纯粹的浪费
+      budget: spending.snapshot(budgetStopped || spending.exceeded()),
+      historyConsulted: lessons.length,
+      successesConsulted: successes.length,
+      shrink: shrinkFacts,
+      ...(holdoutBatch === undefined ? {} : { holdoutBatch }),
+      ...(alternate === undefined ? {} : { alternate }),
+      ...(pendings.length === 0 ? {} : { pending: pendings }),
+      // 三态：缺席 = 没开消融；开了就落盘（哪怕零条），分清「没试」与「试了、技能确实有用」
+      ablate: ablateOn
+        ? { proposed: ablating.verify.length, skipped: ablating.skipped, minGain: ablateMinGain }
+        : undefined,
+    }),
+  );
 }
 
 // 轮次记录的读写都在 `cycles.ts`（那一侧是「记录长什么样」的唯一定义处，

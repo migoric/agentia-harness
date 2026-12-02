@@ -7,12 +7,14 @@
  * 一条不变量必须跟着搬过来：**手写提案也过完整的两遍评测 + 回归门**。来源可以变，门不能变。
  */
 
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
 import { describeError, HarnessError } from '../../../errors.js';
 import { splitReport } from '../../../evals/report/split.js';
 import { runSuite } from '../../../evals/run/run.js';
-import { acceptProposal, revertLast } from '../../../rsi/accept/accept.js';
+import { acceptManually, acceptProposal, revertLast } from '../../../rsi/accept/accept.js';
+import { fileHash, readApproval, removeApproval } from '../../../rsi/accept/approval.js';
 import { readProposal, writeProposal } from '../../../rsi/accept/manual.js';
 import { Budget } from '../../../rsi/budget/budget.js';
 import { makeCycleId } from '../../../rsi/loop.js';
@@ -31,6 +33,45 @@ import type { RemoteStage } from '../../remote/remote-stage.js';
 import { json, say, warn } from '../../render/output.js';
 import { tuningOf } from '../run.js';
 import { announceRecovery } from './recover.js';
+
+/**
+ * 应用一条**待批**提案（`rsi accept --pending <id>`）。
+ *
+ * 与 `accept --from` 的差别只有一处，但很关键：**不重跑评测**。这条路的前提是
+ * 「这条提案当初已经过门，人只是没让它落盘」（`--require-approval`）——
+ * 再验一遍既贵又会引入新的采样噪声，让「人批过的东西」与「当初验证的东西」变成两份。
+ *
+ * 所以只守一条：**资产在这期间没被改过**。`beforeHash` 是批准那一刻的指纹，
+ * `commitAccept` 里还有一道逐字比对；两道都过才写。不一致就拒绝 ——
+ * 宁可让人重跑一轮，也不要按一份旧候选覆盖一份新正文。
+ *
+ * 这条路径**不需要模型凭据**：应用一份已定的补丁是纯文件操作，而「人半夜拿手机
+ * 登一台没配 key 的机器放行」正是审批闸要支持的场景。
+ */
+export function acceptPending(ctx: CliContext, id: string): number {
+  announceRecovery(ctx.config);
+  const rec = readApproval(ctx.config, id);
+  const assets = assetsOf(ctx);
+  const current = readFileSync(rec.file, 'utf8');
+  if (fileHash(current) !== rec.beforeHash) {
+    warn(
+      `资产在批准之后被改过：${rec.file}\n` +
+        `  批准时指纹 ${rec.beforeHash}，现在是 ${fileHash(current)} —— 不按旧候选覆盖。\n` +
+        '  重新跑一轮 RSI（这个改动也许已经不再需要），或确认内容后手工应用。',
+    );
+    return 1;
+  }
+  const { entry } = acceptManually(
+    ctx.config,
+    assets,
+    rec.proposal,
+    `人工批准（L${rec.level}；当初：${rec.reason}）`,
+  );
+  removeApproval(ctx.config, id);
+  say(`已应用 ${entry.proposalId} → ${entry.target}（L${rec.level} 结构改动）`);
+  say('回滚：rsi revert（与自动采纳走同一条账本）');
+  return 0;
+}
 
 function fromFlag(ctx: CliContext, sub: string): string {
   const p = strFlag(ctx.flags, 'from');

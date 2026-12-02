@@ -85,6 +85,9 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：
                           l1 改 description、l2 再放开 tools（只许减）、l3 再放开 model
                           每级都有前置条件（没有可观测证据就拒），细节见 docs/rsi.md
+    --require-approval <l1|l2|l3>
+                          达到这一级的结构改动**不自动落盘**，写一条待批（缺省 l3 = 换模型要人批）
+                          放行：rsi accept --pending <id>（不需要模型凭据）
     --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
     --ablate              消融对照：对被调用过的技能各提一条「整份退役」提案（机械提案，不走模型）
     --max-ablate <n>      本轮最多验证几条消融提案（缺省 1，不占 --max-verify）
@@ -93,6 +96,8 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --every <s>           轮与轮之间的间隔秒数（缺省 900）
     --max-rounds <n>      最多跑几轮
     --until <时间>        到这个时刻就停（ISO 或 2026-11-29T08:00）
+    --on-stop <命令>      停手时把 {at,reason,rounds,costUsd,...} 一行 JSON 喂给它（webhook 的壳）
+                          不论有没有它，停手都会落一条 .workspace/rsi/stops.jsonl
     --timeout/--concurrency/--retries/--repeat   见 eval 节
   db                      读数库（Postgres）：状态 / 迁移 / 回填 / 裁剪
     db status             连库看一眼：schema 版本、读数条数、占用、预算窗口
@@ -113,6 +118,7 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
   rsi case promote <名字> 把 verified 的草稿提升成留出集（分配下一批 phase）
   rsi propose --from <json>  登记手写 L1 提案（不调模型）
   rsi accept --from <json>   手写提案也要过完整验证门才能采纳
+  rsi accept --pending <id>  放行一条待批的结构改动（不重跑评测；资产被改过就拒）
   patch <diff>             验证一个代码补丁（在 git worktree 沙箱里跑验证命令）
     --eval                用评测集当验证门（跑沙箱里这棵树的 harness eval，摘要进 journal）
     --yes                 验证通过后落盘（代码补丁必须人工确认）
@@ -175,6 +181,10 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'ablate-min-gain',
     // 结构旋钮：缺省 0（只改正文与数值策略），见 rsi/knobs.ts
     'knobs',
+    // 人审闸：达到这一级的结构改动不自动落盘（缺省 l3）
+    'require-approval',
+    // `rsi accept --pending <id>`：放行一条待批（不重跑评测、不需要模型凭据）
+    'pending',
     'revert',
     'from',
     'timeout',
@@ -186,6 +196,8 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'every',
     'max-rounds',
     'until',
+    // 停手通知：把同一份 JSON 喂给外部命令（webhook 的一层壳）；落盘不依赖它
+    'on-stop',
     // 远程验证：候选会写到服务读的那个文件里（`remote` 段给映射，`allowStaging` 签字）
     'remote',
     // 远程副作用断言：声明「服务会在 A2A metadata 里带回世界快照」

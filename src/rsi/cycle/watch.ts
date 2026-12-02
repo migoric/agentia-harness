@@ -31,8 +31,8 @@ export interface RoundTick {
   readonly accepted: number;
   readonly costUsd: number;
   readonly costKnown: boolean;
-  /** 这一轮自己声明该停（预算用尽 / 没有失败样本 / 简化轮卡住） */
-  readonly stop?: 'budget' | 'no_failures' | 'shrink_stalled' | undefined;
+  /** 这一轮自己声明该停（预算用尽 / 没有失败样本 / 简化轮卡住 / 等人批） */
+  readonly stop?: 'budget' | 'no_failures' | 'shrink_stalled' | 'awaiting_approval' | undefined;
 }
 
 export type WatchStopReason =
@@ -43,6 +43,8 @@ export type WatchStopReason =
   | 'shrink_stalled'
   | 'budget'
   | 'signal'
+  /** 过了门、但按 `--require-approval` 等人批 —— 不是失败，是「在等人」 */
+  | 'awaiting_approval'
   /** 连续失败到上限 —— 不是「这一轮没变好」，是「每一轮都跑不起来」 */
   | 'error';
 
@@ -73,6 +75,14 @@ export interface WatchOptions {
    */
   readonly onRoundError?: ((err: unknown, round: number) => void) | undefined;
   /**
+   * 停手时回调一次（只调一次，且在返回之前）。
+   *
+   * 存在的理由是产品属性而不是日志：容器里跑一夜之后，「为什么停、停在几轮、花了多少」
+   * 必须留在盘上，而不是只在 stdout 里。落盘与外部通知（`--on-stop`）都由调用方在
+   * 这个回调里做 —— 调度层不碰文件系统，也不实现任何通知渠道。
+   */
+  readonly onStop?: ((report: WatchReport) => void) | undefined;
+  /**
    * 连续失败几次后放弃（默认 3）。
    *
    * 常驻进程**不能因为一次网络抖动就退出**：那是无人值守场景最常见的死法，而
@@ -100,6 +110,13 @@ export interface WatchReport {
   readonly costKnown: boolean;
   /** 抛错的轮次数（不计入 `rounds` —— 那一轮没有完成） */
   readonly failures: number;
+  /**
+   * 最后一次失败的原文。
+   *
+   * 只记条数的话，`stopReason: 'error'` 在盘上与「模型端点 401」和「用例路径写错」
+   * 长得完全一样 —— 而那两条的处置方式正相反（换 key vs 改配置）。
+   */
+  readonly lastError?: string | undefined;
 }
 
 const DEFAULT_EVERY_SEC = 900;
@@ -152,6 +169,7 @@ export async function runWatch(opts: WatchOptions): Promise<WatchReport> {
   let attempts = 0;
   let waitMs = everySec * 1000;
   let stopReason: WatchStopReason = 'max_rounds';
+  let lastError: string | undefined;
 
   try {
     for (;;) {
@@ -211,6 +229,7 @@ export async function runWatch(opts: WatchOptions): Promise<WatchReport> {
         }
         failures += 1;
         consecutive += 1;
+        lastError = err instanceof Error ? err.message : String(err);
         state.current = undefined;
         // 心跳要跟上：否则一轮 10 分钟的失败会让人以为整个 worker 卡死了
         lock.heartbeat(state.rounds);
@@ -229,7 +248,51 @@ export async function runWatch(opts: WatchOptions): Promise<WatchReport> {
     if (ownsLock) lock.release();
   }
 
-  return { rounds: state.rounds, accepted, stopReason, costUsd, costKnown, failures };
+  // `onStop` 放在 `finally` 之后、`return` 之前：锁已经还了、心跳已停，
+  // 但「为什么停」这一刻的事实还在手里。回调抛错不该吞掉报告 —— 它只是通知，
+  // 不是收尾动作（写盘失败也不该让一个已经跑完的 worker 变成启动失败）。
+  const report: WatchReport = {
+    rounds: state.rounds,
+    accepted,
+    stopReason,
+    costUsd,
+    costKnown,
+    failures,
+    ...(lastError !== undefined ? { lastError } : {}),
+  };
+  try {
+    opts.onStop?.(report);
+  } catch {
+    // 通知渠道是外部世界：它坏了不能反过来改变「这次运行怎么结束」
+  }
+  return report;
+}
+
+/**
+ * 停手理由的人话。放在这里而不是 CLI：`doctor` 也要读它（同一个理由在
+ * 「停止那一行」与「上次停手」里必须是同一句话）。
+ */
+export function stopReasonText(reason: WatchStopReason): string {
+  switch (reason) {
+    case 'max_rounds':
+      return '跑满上限轮数';
+    case 'until':
+      return '到点';
+    case 'no_progress':
+      return '这一轮没有可采纳的改动';
+    case 'no_failures':
+      return '没有失败样本';
+    case 'shrink_stalled':
+      return '简化轮没交出可用的删除';
+    case 'budget':
+      return '预算用完';
+    case 'signal':
+      return '收到停止信号';
+    case 'awaiting_approval':
+      return '有结构改动等人批';
+    case 'error':
+      return '连续失败到上限';
+  }
 }
 
 /** 开新一轮之前的几道闸；返 non-null 就是该停的理由 */

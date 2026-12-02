@@ -33,7 +33,12 @@ import { atomicWrite } from './journal.js';
  * 而不是「那一轮没这么做」。bump 的意义在于**写入侧自证**，让将来的人能凭版本号
  * 判断一份记录"知道哪些事"。
  */
-export const CYCLE_SCHEMA = 3;
+/**
+ * 4 = 2026-12-02：新增 `pending`（过了门但按 `--require-approval` 等人批的提案）。
+ * 只增字段，读侧不必迁移：缺席 = 那一轮没有待批项（旧记录本来也不可能有）。
+ * bump 的意义仍是**写入侧自证** —— 凭版本号能判断「这份记录知道哪些事」。
+ */
+export const CYCLE_SCHEMA = 4;
 
 /**
  * 简化轮记录 —— 这一轮只接受净简化提案时的排期状态。

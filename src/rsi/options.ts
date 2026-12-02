@@ -32,6 +32,14 @@ export interface CycleOptions extends SuiteTuning {
    * 三条路径都要拿到同一个数，否则同一份资产在不同入口上有不同的可改范围。
    */
   readonly knobLevel?: KnobLevel | undefined;
+  /**
+   * 达到哪一级结构改动要**人批**（`--require-approval`，缺省 L3）。
+   *
+   * 与 `knobLevel` 是两个方向：那个说「允许改到哪一级」，这个说「哪一级不许自动落盘」。
+   * 过门但达到阈值的提案会写进 `.workspace/rsi/approvals/`，等
+   * `rsi accept --pending <id>`；资产保持原样。
+   */
+  readonly requireApprovalLevel?: KnobLevel | undefined;
   /** 只验证不落盘（人审模式） */
   readonly dryRun?: boolean | undefined;
   /** 最多验证几个提案（超过的不跑评测，省成本） */

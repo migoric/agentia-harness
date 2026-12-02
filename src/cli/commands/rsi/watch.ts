@@ -1,11 +1,19 @@
+import { spawnSync } from 'node:child_process';
 import { HarnessError } from '../../../errors.js';
+import { acceptLevelOf } from '../../../rsi/accept/approval.js';
 import { assertBudgetEnforceable } from '../../../rsi/budget/budget-guard.js';
 import { runRounds } from '../../../rsi/cycle/rounds.js';
-import { type RoundTick, runWatch, type WatchStopReason } from '../../../rsi/cycle/watch.js';
-import { parseKnobLevel } from '../../../rsi/propose/knobs.js';
+import {
+  type RoundTick,
+  runWatch,
+  stopReasonText,
+  type WatchReport,
+} from '../../../rsi/cycle/watch.js';
+import { parseApprovalLevel, parseKnobLevel } from '../../../rsi/propose/knobs.js';
 import { LlmProposer } from '../../../rsi/propose/propose.js';
 import { holdRsiLock } from '../../../rsi/record/lock-guard.js';
 import { addSpend, DEFAULT_WINDOW_MS, readSpendWindow } from '../../../rsi/record/spend-ledger.js';
+import { appendStop, type StopRecord } from '../../../rsi/record/stops.js';
 import type { CycleReport } from '../../../rsi/types.js';
 import { usd } from '../../../util/usd.js';
 import { boolFlag, numFlag, strFlag } from '../../args.js';
@@ -48,7 +56,10 @@ export async function watchCommand(
   const maxModes = numFlag(ctx.flags, 'max-modes');
   // 与一次性轮次同一个数：常驻形态不该有「换了个入口就能多改一种东西」
   const knobLevel = parseKnobLevel(strFlag(ctx.flags, 'knobs'));
+  const requireApproval = parseApprovalLevel(strFlag(ctx.flags, 'require-approval'));
   const isRemote = strFlag(ctx.flags, 'remote') !== undefined;
+  /** 停手时把同样一条记录喂给外部命令（webhook / 告警脚本都是它的一层壳） */
+  const onStopCmd = strFlag(ctx.flags, 'on-stop');
 
   /**
    * 常驻形态下「整次运行」跨**进程**：从窗口账里接着算。
@@ -114,6 +125,9 @@ export async function watchCommand(
       ...(every !== undefined ? { everySec: every } : {}),
       ...(maxRounds !== undefined ? { maxRounds } : {}),
       ...(until !== undefined ? { until } : {}),
+      // 停手留痕：先落盘（无人值守时它是唯一能查到的东西），再外呼。
+      // 两步都吞异常 —— 一个已经停下的 worker 不该因为告警通道坏了而变成启动失败
+      onStop: (r) => recordStop(ctx, r, onStopCmd),
       // 失败要说原因：只看到「退避重试」而不知道为什么，人会立刻去翻日志
       onRoundError: (err, round) => {
         warn(`第 ${round} 轮失败：${err instanceof Error ? err.message : String(err)}`);
@@ -150,6 +164,7 @@ export async function watchCommand(
           ...(priorCost > 0 ? { priorSpentUsd: priorCost } : {}),
           ...(priorTokens > 0 ? { priorTokens } : {}),
           ...(knobLevel > 0 ? { knobLevel } : {}),
+          requireApprovalLevel: requireApproval,
           ...tuningOf(ctx, assetsOf(ctx)),
         });
         const first = result.rounds[0];
@@ -174,14 +189,16 @@ export async function watchCommand(
           accepted: first.accepted.length,
           costUsd: first.costUsd,
           costKnown: first.costKnown,
-          ...(mapStop(result.stopReason) !== undefined ? { stop: mapStop(result.stopReason) } : {}),
+          ...(stopOf(first, result.stopReason) !== undefined
+            ? { stop: stopOf(first, result.stopReason) }
+            : {}),
         };
         return tick;
       },
     });
 
     say(
-      `\nworker 停止：${label(report.stopReason)}；共 ${report.rounds} 轮，采纳 ${report.accepted} 轮` +
+      `\nworker 停止：${stopReasonText(report.stopReason)}；共 ${report.rounds} 轮，采纳 ${report.accepted} 轮` +
         (report.failures > 0 ? `，${report.failures} 轮失败` : '') +
         (report.costKnown
           ? `，累计 ${usd(report.costUsd)}`
@@ -203,12 +220,22 @@ function render(r: CycleReport, round: number): void {
       `采纳 ${r.accepted.length} 条，成本 ${cost}`,
   );
   for (const a of r.accepted) say(`  采纳 ${a.id} → ${a.patch.target}`);
+  for (const p of r.pending ?? []) {
+    say(`  待批 ${p.id} → ${p.target}（L${p.level}）—— 放行：rsi accept --pending ${p.id}`);
+  }
 }
 
 /** `runRounds` 的停止理由 → worker 的停止理由。`rounds`/`no_progress` 由调用方自行判定 */
-function mapStop(
+function stopOf(
+  first: CycleReport,
   reason: 'rounds' | 'budget' | 'no_progress' | 'no_failures' | 'shrink_stalled',
 ): RoundTick['stop'] {
+  // 「有提案等人批」与「这轮没东西可改」必须分开：`runRounds` 只看得见
+  // `accepted.length === 0`，两者在它眼里一模一样，而下一步动作完全相反
+  // （叫人放行 vs 别再跑了）
+  if ((first.pending?.length ?? 0) > 0 && first.accepted.length === 0) {
+    return 'awaiting_approval';
+  }
   switch (reason) {
     case 'budget':
       return 'budget';
@@ -234,23 +261,47 @@ function untilMs(raw: string | undefined): number | undefined {
   return t;
 }
 
-function label(reason: WatchStopReason): string {
-  switch (reason) {
-    case 'max_rounds':
-      return '跑满上限轮数';
-    case 'until':
-      return '到点';
-    case 'no_progress':
-      return '这一轮没有可采纳的改动';
-    case 'no_failures':
-      return '没有失败样本';
-    case 'shrink_stalled':
-      return '简化轮没交出可用的删除';
-    case 'budget':
-      return '预算用完';
-    case 'signal':
-      return '收到停止信号';
-    case 'error':
-      return '连续失败到上限';
+/**
+ * 停手留痕：落一条 `stops.jsonl`，可选地喂给外部命令。
+ *
+ * 顺序是**先落盘、再外呼**：外呼可能超时或被防火墙吞掉，而「停在哪、为什么停、
+ * 花了多少」这条事实不能依赖外部世界的可用性。两条都吞异常并 `warn` —— 它们
+ * 只影响「事后能不能查」，不该反过来改变这次运行的结果。
+ *
+ * 外部命令收到的是**同一份 JSON**（一行，写 stdin），所以 webhook、告警脚本、
+ * `jq` 管道都是它的一层壳，harness 里不实现任何具体渠道。
+ */
+function recordStop(ctx: CliContext, report: WatchReport, onStopCmd: string | undefined): void {
+  const rec: StopRecord = {
+    schema: 1,
+    at: new Date().toISOString(),
+    reason: report.stopReason,
+    rounds: report.rounds,
+    accepted: report.accepted,
+    costUsd: report.costUsd,
+    costKnown: report.costKnown,
+    failures: report.failures,
+    ...(report.lastError !== undefined ? { lastError: report.lastError } : {}),
+  };
+  try {
+    say(`停手记录：${appendStop(ctx.config, rec)}`);
+  } catch (e) {
+    warn(`停手记录没能落盘：${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (onStopCmd === undefined) return;
+  // 同步执行 + 超时：常驻进程退出前必须让外呼落地，否则 `docker stop` 之类
+  // 会在子进程还没发出去时就把整棵树收掉。30s 是「够慢的 webhook 也能收尾」的量级；
+  // 超时只警告，不影响退出码 —— 通知失败不是运行失败。
+  const r = spawnSync(onStopCmd, {
+    shell: true,
+    input: `${JSON.stringify(rec)}\n`,
+    stdio: ['pipe', 'inherit', 'inherit'],
+    timeout: 30_000,
+    encoding: 'utf8',
+  });
+  if (r.error !== undefined) {
+    warn(`--on-stop 没能执行（${onStopCmd}）：${r.error.message}`);
+  } else if (r.status !== 0) {
+    warn(`--on-stop 退出码 ${r.status ?? 'null'}（${onStopCmd}）—— 通知失败不算运行失败`);
   }
 }

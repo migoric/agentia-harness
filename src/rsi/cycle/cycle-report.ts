@@ -145,6 +145,16 @@ export interface CycleReport {
         readonly costRejects?: number | undefined;
       }
     | undefined;
+  /**
+   * 通过门、但按 `--require-approval` 等人批的结构改动（2026-12-02 起）。
+   *
+   * 三态：缺席 = 没有待批（绝大多数轮次）；有值 = 这一轮的赢家被扣在审批队列里。
+   * 它与 `accepted` **互斥**：一条提案要么已落盘，要么在等人批，不能两边都算 ——
+   * 否则「这轮采纳了 1 条」与「资产其实没变」会同时出现在同一份记录里。
+   */
+  readonly pending?:
+    | readonly { readonly id: string; readonly target: string; readonly level: number }[]
+    | undefined;
   /** 本轮记录的落盘路径（dryRun 也写：人审需要证据） */
   readonly path: string;
   /**

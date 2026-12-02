@@ -3,12 +3,16 @@ import { join } from 'node:path';
 import type { WorkspacePaths } from '../../../config/index.js';
 import { describeError } from '../../../errors.js';
 import { loadEvalCases } from '../../../evals/case/load.js';
+import { listApprovals } from '../../../rsi/accept/approval.js';
 import { classifyAcceptRecovery } from '../../../rsi/accept/commit.js';
+import { stopReasonText } from '../../../rsi/cycle/watch.js';
 import { cyclesDir } from '../../../rsi/paths.js';
 import { readJournal } from '../../../rsi/record/journal.js';
 import { readPending } from '../../../rsi/record/pending.js';
 import { readSpendWindow } from '../../../rsi/record/spend-ledger.js';
+import { readStops } from '../../../rsi/record/stops.js';
 import { describeWorker } from '../../../rsi/record/worker-lock.js';
+import { usd } from '../../../util/usd.js';
 import { boolFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
 import { json, say, warn } from '../../render/output.js';
@@ -38,6 +42,8 @@ export function doctor(ctx: CliContext): number {
     lockLine(ctx.config),
     intentLine(ctx.config),
     pendingLine(ctx.config),
+    approvalsLine(ctx.config),
+    stopLine(ctx.config),
     journalLine(ctx.config),
     cyclesLine(ctx.config),
     holdoutLine(ctx.config),
@@ -138,6 +144,65 @@ function pendingLine(p: WorkspacePaths): DoctorLine {
   } catch (e) {
     return { item: '远程', detail: `${describeError(e)} —— 需要人工确认`, problem: true };
   }
+}
+
+/**
+ * 待批的结构改动 —— 不报出来，`--require-approval` 就会变成「跑了一夜，什么都没发生」。
+ *
+ * 待批本身**不是故障**（`problem: false`）：它是等人，不是坏了。只有读不出来的记录
+ * 才算问题 —— 那种记录会一直占着位子，而人不知道里面是什么。
+ */
+function approvalsLine(p: WorkspacePaths): DoctorLine {
+  let read: ReturnType<typeof listApprovals>;
+  try {
+    read = listApprovals(p);
+  } catch (e) {
+    return { item: '审批', detail: `${describeError(e)} —— 看一眼 approvals 目录`, problem: true };
+  }
+  const { records, corrupt } = read;
+  if (records.length === 0 && corrupt === 0) {
+    return { item: '审批', detail: '没有待批的结构改动', problem: false };
+  }
+  const items = records.map((r) => `${r.id} → ${r.target}（L${r.level}）`).join('，');
+  const bad = corrupt > 0 ? `；另有 ${corrupt} 条读不出来` : '';
+  return {
+    item: '审批',
+    detail:
+      (records.length === 0 ? '没有可读的待批项' : `${records.length} 条待批：${items}`) +
+      `${bad} —— 放行：rsi accept --pending <id>`,
+    problem: corrupt > 0,
+  };
+}
+
+/**
+ * 「上次为什么停」—— 无人值守时，这一行就是第二天要看的第一个东西。
+ *
+ * 读的是 `stops.jsonl` 的最后一条（写入顺序，不是 `at` 排序：时钟回拨时
+ * 写入顺序才是事实）。坏行只计数不拦：日志坏了不该让整个体检起不来。
+ */
+function stopLine(p: WorkspacePaths): DoctorLine {
+  let read: ReturnType<typeof readStops>;
+  try {
+    read = readStops(p);
+  } catch (e) {
+    return { item: '停手', detail: `${describeError(e)} —— 看一眼这个文件`, problem: true };
+  }
+  const last = read.records[read.records.length - 1];
+  const corrupt = read.corrupt > 0 ? `；另有 ${read.corrupt} 行读不出来（半截写入或手改过）` : '';
+  if (last === undefined) {
+    return { item: '停手', detail: `还没有停手记录${corrupt}`, problem: read.corrupt > 0 };
+  }
+  const cost = last.costKnown ? usd(last.costUsd) : `${usd(last.costUsd)}（下限，成本未定价）`;
+  const failed = last.failures > 0 ? `，${last.failures} 轮失败` : '';
+  const why = last.lastError === undefined ? '' : `；最后错误：${last.lastError}`;
+  return {
+    item: '停手',
+    detail:
+      `上次停手：${stopReasonText(last.reason as Parameters<typeof stopReasonText>[0])} ` +
+      `@ ${last.at}（${last.rounds} 轮，${cost}${failed}）${why}${corrupt}`,
+    // 「连续失败到上限」是真故障，其他理由都是正常收工
+    problem: last.reason === 'error' || read.corrupt > 0,
+  };
 }
 
 function journalLine(p: WorkspacePaths): DoctorLine {

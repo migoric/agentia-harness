@@ -9,6 +9,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { HarnessError } from '../errors.js';
 import { type Fail, objectAt, onlyKeys } from '../util/shape.js';
+import { envNameOf, readString } from './fields.js';
 
 const fail: Fail = (message) => {
   throw new HarnessError('config.invalid', message);
@@ -132,23 +133,4 @@ export function readRemote(v: unknown, root: string): { remote?: RemoteConfig } 
       promptsPath: readPath(o.promptsPath, 'remote.promptsPath', '/admin/prompts'),
     },
   };
-}
-
-function readString(v: unknown, key: string): string | undefined {
-  if (v === undefined) return undefined;
-  if (typeof v !== 'string') {
-    throw new HarnessError('config.invalid', `配置字段 "${key}" 应为字符串`);
-  }
-  return v;
-}
-
-function envNameOf(value: string, where: string): string {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
-    throw new HarnessError(
-      'config.invalid',
-      `配置字段 "${where}" 应填**环境变量名**（如 DEEPSEEK_API_KEY），` +
-        `key 本身放 .env（收到 "${value}"）`,
-    );
-  }
-  return value;
 }

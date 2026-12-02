@@ -80,6 +80,8 @@ export interface RunRoundsOptions {
   readonly allowedTargets?: ((target: string) => boolean) | undefined;
   /** 见 `CycleOptions.knobLevel`（`--knobs`；跨轮不能变） */
   readonly knobLevel?: KnobLevel | undefined;
+  /** 见 `CycleOptions.requireApprovalLevel`（`--require-approval`，缺省 L3） */
+  readonly requireApprovalLevel?: KnobLevel | undefined;
   /**
    * 采纳之后把新资产交回调用方（远程模式用它把新提示词推到服务）。
    *
@@ -166,6 +168,9 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
       ...(opts.allowedTargets !== undefined ? { allowedTargets: opts.allowedTargets } : {}),
       ...(opts.knobLevel !== undefined ? { knobLevel: opts.knobLevel } : {}),
+      ...(opts.requireApprovalLevel !== undefined
+        ? { requireApprovalLevel: opts.requireApprovalLevel }
+        : {}),
     });
     reports.push(report);
     priorSpent += report.costUsd;

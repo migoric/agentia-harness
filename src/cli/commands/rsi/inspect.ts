@@ -2,6 +2,7 @@ import type { ModelClient } from '@migor/agentia';
 import { describeError } from '../../../errors.js';
 import { loadEvalCases } from '../../../evals/case/load.js';
 import { revertLast } from '../../../rsi/accept/accept.js';
+import { listApprovals } from '../../../rsi/accept/approval.js';
 import { readJournal, repairJournal } from '../../../rsi/record/journal.js';
 import { readLedger, revertNote } from '../../../rsi/record/ledger.js';
 import { withRsiLock } from '../../../rsi/record/lock-guard.js';
@@ -243,9 +244,21 @@ export function ledger(ctx: CliContext): number {
 /** `rsi status` —— journal 原样（含回滚记录与当初写下的清单） */
 export function status(ctx: CliContext): number {
   const entries = readJournal(ctx.config);
+  const pendingApprovals = listApprovals(ctx.config).records;
   if (boolFlag(ctx.flags, 'json')) {
-    json(entries);
+    json({ entries, pending: pendingApprovals });
     return 0;
+  }
+  // 待批排在历史之前：README 里那句「status 告诉你现在该做什么」——
+  // 历史是过去，待批是**现在有一件事等人做**
+  if (pendingApprovals.length > 0) {
+    say(`待批 ${pendingApprovals.length} 条（结构改动等人放行）：`);
+    for (const a of pendingApprovals) {
+      say(`  ${a.at.slice(0, 19).replace('T', ' ')}  ${a.id}  ${a.target}（L${a.level}）`);
+      say(`            放行：rsi accept --pending ${a.id}`);
+      if (a.reason !== '') say(`            当初的门结论：${a.reason}`);
+    }
+    say('');
   }
   if (entries.length === 0) {
     say('还没有任何采纳记录');

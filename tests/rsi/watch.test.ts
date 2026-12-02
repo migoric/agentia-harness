@@ -4,7 +4,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../../src/config/index.ts';
-import { type RoundTick, runWatch } from '../../src/rsi/cycle/watch.ts';
+import { type RoundTick, runWatch, type WatchReport } from '../../src/rsi/cycle/watch.ts';
 import { readWorkerLock, workerLockPath } from '../../src/rsi/record/worker-lock.ts';
 
 /**
@@ -257,5 +257,62 @@ describe('rsi --watch · 真实定时器', () => {
     assert.equal(report.rounds, 1);
     assert.equal(report.stopReason, 'signal');
     assert.ok(Date.now() - started < 5_000, '收到信号后不该把 30 秒等完');
+  });
+});
+
+describe('rsi --watch · 停手要留痕（无人值守的唯一线索）', () => {
+  it('onStop 收到完整报告：停止理由、轮数、花费、失败原文都在', async () => {
+    const root = project();
+    const stops: unknown[] = [];
+    const report = await runWatch({
+      config: loadConfig(root),
+      maxRounds: 2,
+      everySec: 1,
+      sleep: noSleep,
+      onStop: (r) => stops.push(r),
+      runRound: async () => ok(),
+    });
+    assert.equal(stops.length, 1, 'onStop 只该在收尾时调一次');
+    const got = stops[0] as typeof report;
+    assert.equal(got.stopReason, 'max_rounds');
+    assert.equal(got.rounds, report.rounds);
+    assert.equal(got.accepted, report.accepted);
+    assert.equal(got.costKnown, true);
+  });
+
+  it('连续失败停手时带着最后一轮的原文（否则「error」看不出是 401 还是配置错）', async () => {
+    const root = project();
+    let stopped: WatchReport | undefined;
+    const report = await runWatch({
+      config: loadConfig(root),
+      maxConsecutiveFailures: 2,
+      everySec: 0.01,
+      sleep: noSleep,
+      onStop: (r) => {
+        stopped = r;
+      },
+      runRound: async () => {
+        throw new Error('缺少模型凭据：DEEPSEEK_API_KEY');
+      },
+    });
+    assert.equal(report.stopReason, 'error');
+    assert.equal(stopped?.stopReason, 'error');
+    assert.match(stopped?.lastError ?? '', /DEEPSEEK_API_KEY/);
+  });
+
+  it('onStop 自己抛错不影响报告（通知渠道坏了不是运行失败）', async () => {
+    const root = project();
+    const report = await runWatch({
+      config: loadConfig(root),
+      maxRounds: 1,
+      everySec: 1,
+      sleep: noSleep,
+      onStop: () => {
+        throw new Error('webhook 挂了');
+      },
+      runRound: async () => ok(),
+    });
+    assert.equal(report.rounds, 1);
+    assert.equal(report.stopReason, 'max_rounds');
   });
 });

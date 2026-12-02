@@ -62,12 +62,16 @@ harness rsi             跑一轮闭环
   --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：l1 description、
                         l2 再放开 tools（可减，加只能加已存在的）、l3 再放开 model。每级都有前置条件，
                         不满足就在跑评测之前拒掉（见 rsi.md）
+  --require-approval <l1|l2|l3>
+                        达到这一级的结构改动**不自动落盘**，写一条待批（缺省 l3 = 换模型要人批）。
+                        放行：rsi accept --pending <id>（不需要模型凭据；资产被改过就拒）
   --timeout/--concurrency/--retries   见 evals.md 的三个旋钮
   --judge [模型名]      开判官。基线 / 候选 / 留出集 / regress 用的是同一份，所以
                         一次给就处处生效 —— 只给一半会让两边差出「判官的口味」
   --remote-world        远程轮次也带回世界快照（带 expect_effects 的用例要用）
-harness rsi doctor      开跑前体检：锁 / 采纳中间态 / 远程候选 / journal / 轮次 / 留出集 / 预算
-                        （有阻塞项退出码 1；不花一分钱、不需要模型凭据）
+harness rsi doctor      开跑前体检：锁 / 采纳中间态 / 待批队列 / **上次停手** / 远程候选 /
+                        journal / 轮次 / 留出集 / 预算
+                        （有阻塞项 exit 1；不花一分钱、不需要模型凭据）
 harness rsi status      采纳历史
 harness rsi ledger      决策账本：预测 vs 实际结果（--json 输出）
 harness rsi journal     采纳日志（--json 输出）；中途崩过留下的半截末行会指出
@@ -76,6 +80,9 @@ harness rsi --watch     常驻推进轮次（单实例锁 + 心跳 + 节流；�
   --every <s>           轮与轮之间的间隔秒数（缺省 900）
   --max-rounds <n>      最多跑几轮
   --until <时间>        到这个时刻就停（ISO 或 2026-11-29T08:00）
+  --on-stop <命令>      停手时把 {at,reason,rounds,costUsd,...} 一行 JSON 喂给它的 stdin
+                        （webhook / 告警脚本的壳）。不论有没有它，停手都会落一条
+                        .workspace/rsi/stops.jsonl —— 先落盘、再外呼
   单轮失败不退出：退避重试，连续 3 次才停（`stopReason: error`，退出码 1）
   预算跨进程连续：累计落在 `.workspace/rsi/spend.json`（24h 滚动窗口）
 harness rsi regress     采纳之后那些用例还通过吗（有回归退出码 1）
@@ -94,6 +101,8 @@ harness rsi case list                           看草稿与它们的红绿结�
 harness rsi case promote <名字>                  把 verified 的草稿提升成留出集（分配下一批 phase）
 harness rsi propose --from <json>  登记手写 L1 提案（不调模型）
 harness rsi accept --from <json>   手写提案也过完整验证门才采纳
+harness rsi accept --pending <id>  放行一条**待批**的结构改动（不重跑评测、不需要模型凭据；
+                                   beforeHash 与磁盘不符就拒，退出码 1）
 ```
 
 `rsi --remote <url>` 把轮次打到**服务**上：候选会写进服务读的提示词文件并重载，跑完再还原。
