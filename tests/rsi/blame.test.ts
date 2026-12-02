@@ -142,6 +142,47 @@ describe('blamesOf：谁在正文里说着与用例相反的话', () => {
     assert.deepEqual(out, []);
   });
 
+  it('两行各自独立给出 A 与 B 的处置 ⇒ 两条路都覆盖了，不是它说反了', () => {
+    // `examples/rsi-shadow` 的形状：「窗口内 → approved」/「超出窗口 → rejected」。
+    // 失败是「approved，期望 rejected」，字面量会命中第一条正确条款 —— 而它覆盖了
+    // 两种情形，真正的病根在别处（主提示词里「沿用第一次判断」与它正面冲突）。
+    const assets = project(
+      [
+        '# 无理由退货',
+        '',
+        '- 窗口内：调 `approve_return`，状态记为 `approved`。',
+        '- 超出窗口：一律调 `reject_return`，状态记为 `rejected`。',
+      ].join('\n'),
+    );
+    const out = blamesOf(
+      [
+        sample('sh04', [EFFECT('returns.R-1.status', 'approved', 'rejected')], {
+          skills: ['supplier_policy'],
+        }),
+      ],
+      assets,
+    );
+    assert.deepEqual(out, []);
+  });
+
+  it('两行但第二行也提了 A（「A 缺货才用 B」）⇒ 条件受限，仍算说反了', () => {
+    // 上一条的反面：第二行同时含 A 与 B 就不是独立覆盖 —— 它只在「缺货」时成立，
+    // 覆盖不到「赶不上时效」。`rsi-warehouse` 的真病根正是这个形状。
+    const assets = project(
+      ['# 供应商政策', '', '- 首选 **新元商贸**。', '- 新元缺货才用 **晨光乳业**。'].join('\n'),
+    );
+    const out = blamesOf(
+      [
+        sample('wh01', [EFFECT('orders.S-118.supplier', '新元商贸', '晨光乳业')], {
+          skills: ['supplier_policy'],
+        }),
+      ],
+      assets,
+    );
+    assert.equal(out[0]?.target, 'skill:supplier_policy');
+    assert.equal(out[0]?.quote, '首选 **新元商贸**。');
+  });
+
   it('两边都是数字 ⇒ 数值型病根：指向唯一走过的那份技能（口径是它定的）', () => {
     const assets = project(['# 政策', '', '- 每箱 24 件，不足一箱按一箱。'].join('\n'));
     const out = blamesOf(

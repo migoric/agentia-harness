@@ -15,13 +15,20 @@ import type { FailureKind, FailureMode, FailureSample, TargetHint } from '../typ
  * 数据来源，丢了它提案就只能猜第一个 agent。
  */
 export function collectFailures(report: EvalReport): FailureSample[] {
-  // 两种样本：断言失败的；断言过了但 trace 里有挣扎信号的（见 evals/struggle.ts）。
-  // 后者的 failures 是一句机械描述，classify 据此判成 struggle。
+  // 三种样本：断言失败的；**部分采样失败**的（`passed` 是「多数通过」，不是「没坏过」）；
+  // 断言过了但 trace 里有挣扎信号的（见 evals/struggle.ts）。
+  //
+  // 第二种是 2026-12-02 第六个陌生工程（`examples/rsi-shadow`）压出来的：`sh04` 五次
+  // 采样里有一次把「客户更正为 20 天」按成 5 天、落了 approved，用例级却因 4/5 判 `passed`，
+  // 于是整条用例不进失败模式 —— RSI 连看都看不到它，连跑两轮都报「没有失败样本」。
+  // 抖动的成因往往正是那句「有时生效、有时不生效」的指令，它比稳定失败更该修。
   return report.cases
-    .filter((c) => !c.passed || (struggleScore(c.struggle) ?? 0) > 0)
+    .filter((c) => !c.passed || c.failures.length > 0 || (struggleScore(c.struggle) ?? 0) > 0)
     .map((c) => ({
       case: c.name,
-      failures: c.passed ? [`过程挣扎：${describeStruggle(c.struggle!)}`] : c.failures,
+      // 有断言失败文本就照用（含「（1/5 次）」后缀，归因会剥掉）；只有一处没挂的纯挣扎
+      // 样本才换成机械描述。不能按 `passed` 分叉 —— 那会把部分失败换成「过程挣扎」。
+      failures: c.failures.length > 0 ? c.failures : [`过程挣扎：${describeStruggle(c.struggle!)}`],
       stopReason: c.stopReason,
       tokens: c.tokens,
       iterations: c.iterations,

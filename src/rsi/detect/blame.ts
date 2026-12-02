@@ -36,6 +36,13 @@ import type { FailureSample } from '../types.js';
  * 「X 缺货才用 Y」合起来只覆盖了缺货，覆盖不到「X 赶不上时效」这种情况，第一行仍然
  * 说反了。`rsi-warehouse` 正是这个形状。
  *
+ * 这条「分两行不算」有一个反例，2026-12-02 第六个陌生工程（`examples/rsi-shadow`）
+ * 压出来了：若两行**各自独立**地给出了 A 与 B 的处置（「窗口内 → approved」/
+ * 「超出窗口 → rejected」），那这份资产已经把两条路都覆盖了 —— 此时 A 出现在正文里
+ * 是因为 A 本来就是合法结论，不是因为哪句说反了。判这种假阳性，提案会在正确条款上
+ * 加补丁（「以客户最新陈述为准」），用例绿了，而真正的病根（主提示词里「沿用第一次
+ * 判断」同它正面冲突）一字未动，两份真相并存。见 `coversBothSides`。
+ *
  * 字面量这条路**不认数字**：金额、阈值、箱规这类数字冲突要的是「哪个数写错了」而不是
  * 「哪句写了」，按字面量找只会让「正文里恰好出现 24」变成一条假证据。
  *
@@ -144,6 +151,14 @@ function blameOne(sample: FailureSample, assets: AssetSet): Omit<BlameRef, 'case
     // 而这次 X 并没有缺货、只是赶不上时效 —— 条件不覆盖这种情况，第一行仍然说反了。
     // `rsi-warehouse` 正是这个形状（「首选新元」/「新元缺货才用晨光」分两条）。
     if (quote.includes(exp.expected)) continue;
+    // 但**两句各自独立**地给出了 A 与 B 的处置时，这份资产已经把两条路都覆盖了：
+    // 「窗口内 → approved」与「超出窗口 → rejected」正是如此。此时 A 出现在正文里
+    // 是因为 A 本来就是合法结论，不是因为哪句说反了。2026-12-02 第六个陌生工程
+    // （`examples/rsi-shadow`）实测到这条假阳性：失败是「approved，期望 rejected」，
+    // 它命中了 return_policy 里那条正确的「窗口内 → approved」，提案于是在正确条款
+    // 上加了「以客户最新陈述为准」——用例绿了，而病根（主提示词里「沿用第一次判断」
+    // 与它正面冲突）一字未动，两份真相并存。
+    if (coversBothSides(body, exp.actual, exp.expected)) continue;
     return { target, quote, actual: exp.actual, expected: exp.expected };
   }
   return undefined;
@@ -197,6 +212,35 @@ function quoteLine(body: string, actual: string): string | undefined {
     if (line !== '') return line;
   }
   return undefined;
+}
+
+/**
+ * 两行各有**独立**的结论 ⇒ 这份资产覆盖了两种情形，不是它说反了。
+ *
+ * 这是 `blameOne` 里那条「同一行写了 A 和 B 不算」的镜像：写法完整有两种形状 ——
+ * 一句里写清条件分支，或多句分别给出 A 与 B 的处置。前者已在循环里排掉，后者在这里。
+ *
+ * 「独立」的判据是 **B 那一行不再提 A**。`「A 缺货才用 B」`正是反例：它把 A 当条件，
+ * 说的还是同一件事的第二半，覆盖不到「A 赶不上时效」（`rsi-warehouse` 的真病根）。
+ * 所以只比字面量不够 —— 「新元缺货才用晨光」里没有全称「新元商贸」，按全串比对会
+ * 把它当成独立的一句。中文取两字片段、英文取整词，才抓得住这种简称。
+ */
+function coversBothSides(body: string, actual: string, expected: string): boolean {
+  const lines = body.split('\n');
+  if (!lines.some((l) => l.includes(actual) && !l.includes(expected))) return false;
+  return lines.some((l) => l.includes(expected) && !l.includes(actual) && !mentions(l, actual));
+}
+
+/** `src` 是否提到 `word`：中文按两字片段（应对简称），ASCII 按整词 */
+function mentions(src: string, word: string): boolean {
+  if (/^[\x20-\x7e]+$/.test(word)) {
+    return new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(src);
+  }
+  if (src.includes(word)) return true;
+  for (let i = 0; i + 2 <= word.length; i += 1) {
+    if (src.includes(word.slice(i, i + 2))) return true;
+  }
+  return false;
 }
 
 function rank(target: string): number {

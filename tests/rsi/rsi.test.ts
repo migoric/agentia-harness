@@ -176,6 +176,33 @@ describe('归因', () => {
     assert.equal(a.signature, b.signature);
   });
 
+  it('部分采样失败也进失败模式 —— 「多数通过」不等于「没坏过」', () => {
+    // `examples/rsi-shadow` 的 sh04：五次里一次落错账，用例级判 passed。
+    // 采集若按 `passed` 滤，这条抖动从头到尾看不见，RSI 会一直报「没有失败样本」。
+    const report = {
+      cases: [
+        {
+          name: 'sh04',
+          task: 't',
+          passed: true,
+          failures: ['外部状态 "returns.R-1.status" 是 "approved"，期望 "rejected"（1/5 次）'],
+          tokens: 10,
+          iterations: 3,
+          durationMs: 0,
+          stopReason: 'end_turn',
+          excerpt: '',
+          skills: ['return_policy'],
+          subagents: [],
+        },
+      ],
+    } as unknown as Parameters<typeof collectFailures>[0];
+    const samples = collectFailures(report);
+    assert.equal(samples.length, 1);
+    // 失败文本要原样带上，不能因为 passed 换成「过程挣扎」
+    assert.match(samples[0]?.failures[0] ?? '', /期望 "rejected"/);
+    assert.equal(samples[0]?.case, 'sh04');
+  });
+
   it('collectFailures 透传四维读数到 FailureSample', () => {
     const report = {
       cases: [
