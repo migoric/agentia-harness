@@ -8,7 +8,7 @@ import { significance } from '../../evals/gate/significance.js';
 import { flakyCases } from '../../evals/report/history.js';
 import { noisyRouteNote, routeDropNote } from '../../evals/report/route-slices.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../../evals/run/run.js';
-import type { EvalReport } from '../../evals/types.js';
+import type { CaseResult, EvalReport, SkipReason } from '../../evals/types.js';
 import type { CaseRunner } from '../../run/case-runner.js';
 import { unpricedHint } from '../../run/probe/endpoint.js';
 import { menuOf } from '../propose/knob-add.js';
@@ -69,6 +69,17 @@ export interface VerifyOptions extends SuiteTuning {
    * 它就判 `incomplete` —— 这一轮「没有结论」，而不是「通过」。
    */
   readonly shouldContinue?: (() => boolean) | undefined;
+  /**
+   * 「判定已定」的早停：目标用例先跑，一旦**这一轮不可能有任何用例由挂变过**就收工。
+   *
+   * 缺省**关**。`rsi regress` 与 `rsi accept --from` 也走这个函数，它们要的是
+   * 「现在到底怎么样」的完整读数 —— 少跑几条会让回归监测把「没跑」读成「没坏」。
+   * 只有自动 RSI 的候选验证会显式打开（那里的结论只有「采纳 / 不采纳」两种）。
+   *
+   * 它省的不是噪声：`examples/rsi-warehouse` 的 train 集里 4 条用例只有 1 条会失败，
+   * 一条必定被拒的提案此前要跑满 4 条才知道结论，现在跑完第 1 条就能收工。
+   */
+  readonly earlyStop?: boolean | undefined;
 }
 
 /** `isWorthAccepting` 的调用参数 —— 只有「这一轮的目标是什么」一个维度 */
@@ -208,7 +219,28 @@ export function whyNotWorthAccepting(
   if (opts.shrink === true && isShrinkPatch(outcome.proposal.patch, opts.minReduction)) {
     return undefined;
   }
-  return withNoise('没有任何用例变好（仅"没变差"，不值得改动资产）', note);
+  // 早停之后「没有任何用例变好」是对的但不完整：真正的原因是**剩下的用例在基线里
+  // 本来就全过**，跑完也只能持平。不写出来，读账本的人会以为这条提案「跑了全部、
+  // 一条都没变」，于是把「没跑」当成「没坏」的证据 —— 而它连「方向不对」这个结论
+  // 都还没有样本支撑
+  const early = earlyStopNote(outcome.candidate);
+  return withNoise(early ?? '没有任何用例变好（仅"没变差"，不值得改动资产）', note);
+}
+
+/**
+ * 早停的候选报告 → 一句可复核的话。不是早停就返回 `undefined`（理由保持原样）。
+ *
+ * 与 `gate` 的 `decidedNoteOf` 同一件事的两种读者：门说「只比了跑过的那几条」，
+ * 这里说「缺的那几条本来也不可能变好」。两处都必须说，否则一边看着像精度不足、
+ * 另一边看着像白跑。
+ */
+function earlyStopNote(candidate: EvalReport): string | undefined {
+  if (candidate.skipped === undefined || candidate.skipReason !== 'decided') return undefined;
+  return (
+    `没有任何用例变好，而且**提前收工**（少跑 ${candidate.skipped} 条：` +
+    '剩下的用例在基线里本来就全过，跑完也只能持平）—— 这条提案没有被证明「方向不对」，' +
+    '只是没有被证明有用'
+  );
 }
 
 /** 把「有分歧的下降」挂到拒绝理由后面：不是拒绝原因，而是这次读数为何不可判 */
@@ -238,6 +270,39 @@ function routeNoise(
   return `${side(b, '基线')}、${side(a, '候选')}`;
 }
 
+/**
+ * 「这一轮已经不可能有任何用例由挂变过了吗」—— 早停的判据。
+ *
+ * 三条同时成立才算定论（任何一条不成立都继续跑）：
+ *
+ * 1. **还没出现「由挂变过」**。出现一条就说明提案真有收益，剩下的必须跑完才知道
+ *    有没有回归 —— 那正是门要看的第二件事。
+ * 2. **剩下的用例在基线里本来就全过**。它们最多持平，不可能贡献 `fixedCases`
+ *    （分子不涨、分母不变，通过率也不可能涨）。
+ * 3. 调用方已排除「收益不走通过率」的轮次（消融 / 简化 / 挣扎）—— 那一条在
+ *    `verifyProposal` 里判，因为只有它看得见补丁与 kinds。
+ *
+ * 返回的那句话会进 `skipReason`（`decided`），由门转述成「判定已定，提前收工」——
+ * 读报告的人因此不会把它当成预算不够。
+ */
+function deadEnd(
+  seen: readonly CaseResult[],
+  baseline: EvalReport,
+  only: readonly string[] | undefined,
+): string | undefined {
+  const before = new Map(baseline.cases.map((c) => [c.name, c]));
+  // 基线里没有这条（理论上不会发生）时按「不知道」处理：宁可多跑，不拿缺席当判据
+  if (seen.some((r) => r.passed && before.get(r.name)?.passed === false)) return undefined;
+  const ran = new Set(seen.map((r) => r.name));
+  const rest = (only ?? baseline.cases.map((c) => c.name)).filter((n) => !ran.has(n));
+  if (rest.length === 0) return undefined;
+  if (!rest.every((n) => before.get(n)?.passed === true)) return undefined;
+  return (
+    `跑过的 ${ran.size} 条里没有一条由挂变过，而剩下的 ${rest.length} 条在基线里本来就全过` +
+    ' —— 这一轮不可能有任何用例由挂变过'
+  );
+}
+
 export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome> {
   const patched = applyPatch(opts.assets, opts.proposal.patch);
   // 结构旋钮的前置条件在这里判，而不是等跑完：条件不满足时，那一轮的报告
@@ -260,6 +325,22 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
   if (blocked !== undefined) throw new HarnessError('rsi.gate_blocked', blocked);
   // 远程：候选必须先写进服务读的那个文件才可能被看见。`withStage` 保证撤台执行，
   // 包括「跑评测抛错」与「预算中止」这两条非常规路径
+  // 目标用例先行：基线里没过的那些，最可能变好、也最能早日定论。顺序本身不改结论
+  // （只是把最相关的那条排到前面），所以无条件开 —— 没有失败用例时它就是个空数组
+  const failing = opts.baseline.cases.filter((c) => !c.passed).map((c) => c.name);
+  // 收益不走在「有用例由挂变过」这条路上的轮次不能早停：消融看成本、简化轮看变小、
+  // 挣扎类看挣扎分 —— 它们可能在一条用例都不翻转的情况下成立
+  const specialRound =
+    isAblatePatch(opts.proposal.patch) ||
+    opts.proposal.kind === 'struggle' ||
+    isShrinkPatch(opts.proposal.patch);
+  const earlyStop = opts.earlyStop === true && !specialRound;
+  // 预算与「判定已定」是两个独立的中断源，谁先发生谁就是原因 —— 所以这里只维护
+  // 「判定有没有定下」，两个源在 `shouldContinue` 里合成一个布尔，`skipReason`
+  // 取惰性值（传固定值会把「判定已定」写成「预算耗尽」）
+  const budgetAllows = opts.shouldContinue ?? (() => true);
+  let decided: string | undefined;
+  const seen: CaseResult[] = [];
   const candidate = await withStage(opts.stage, { proposal: opts.proposal, patched }, () =>
     runSuite({
       config: opts.config,
@@ -271,7 +352,17 @@ export async function verifyProposal(opts: VerifyOptions): Promise<VerifyOutcome
       // 与基线**同一套**调优：否则门比较的不是同一个东西
       ...pickTuning(opts),
       ...(opts.only !== undefined ? { only: opts.only } : {}),
-      ...(opts.shouldContinue !== undefined ? { shouldContinue: opts.shouldContinue } : {}),
+      ...(failing.length > 0 ? { order: failing } : {}),
+      shouldContinue: () => decided === undefined && budgetAllows(),
+      ...(earlyStop
+        ? {
+            onCase: (r: CaseResult) => {
+              seen.push(r);
+              if (decided === undefined) decided = deadEnd(seen, opts.baseline, opts.only);
+            },
+            skipReason: (): SkipReason => (decided === undefined ? 'budget' : 'decided'),
+          }
+        : {}),
     }),
   );
   return {

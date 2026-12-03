@@ -88,6 +88,9 @@ export function verifyWith(
     ...(opts.gateOptions !== undefined ? { gateOptions: opts.gateOptions } : {}),
     ...(shouldContinue !== undefined ? { shouldContinue } : {}),
     ...pickTuning(opts),
+    // 候选验证的目标只有「采纳 / 不采纳」，所以这里可以早停：一条注定被拒的提案
+    // 不必跑满整个 train 集才知道结论。**其它调用方不传**（`regress` 要完整读数）
+    earlyStop: true,
     only,
   });
 }

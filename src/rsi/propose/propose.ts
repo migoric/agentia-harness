@@ -2,13 +2,11 @@ import {
   AgentApp,
   type MessageParam,
   type ModelClient,
-  resolveDefaultModel,
+  mapWithConcurrency,
   SystemPrompt,
 } from '@migor/agentia';
-import { type Asset, type AssetSet, findAsset } from '../../assets/types.js';
+import type { Asset, AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
-import { HarnessError } from '../../errors.js';
-import { effectiveModel } from '../../run/assembly/app.js';
 import { ensureEndpointEnv } from '../../run/probe/endpoint.js';
 import { costOf } from '../../run/trace/cost.js';
 import { blamesOf } from '../detect/blame.js';
@@ -25,11 +23,11 @@ import {
   renderPrompt,
   tightenPrompt,
 } from './propose-prompt.js';
+import { pickTarget, proposerModel } from './propose-target.js';
 import { assertSaneProposal, stripFence } from './sane-proposal.js';
 import { settingFacts } from './setting-facts.js';
 import { parseProposalBody, type Settings } from './settings.js';
 import { SUCCESSES_PER_TARGET, type SuccessEntry } from './successes.js';
-import { targetCandidates } from './targets.js';
 import { toolkitOf } from './toolkit.js';
 
 /**
@@ -153,6 +151,18 @@ export class LlmProposer implements Proposer {
     private readonly opts: {
       model?: string;
       maxModes?: number;
+      /**
+       * 同时最多问几个模式（缺省 3）。
+       *
+       * 每个模式一次模型调用，彼此**完全独立**：目标、失败证据、audience 都按模式
+       * 各算一份，没有一处共享状态 —— 串行跑只是把三次互不依赖的网络往返排成一队。
+       * 真机读数（`rsi-shadow`，三个模式）：串行 41s → 并行 15s。
+       *
+       * 缺省 3 而不是「不限」：一轮的模式数上限本来就是 3（`maxModes`），再高的
+       * 并发没有收益，只把瞬时 RPM 顶上去 —— 而 RPM 打满的代价是**降级重试**，
+       * 那比串行还慢。设 1 可以逐位复现旧行为（对比读数时要用）。
+       */
+      parallel?: number;
       /** 单条模式提不出方案时的回执（CLI 用它打印，而不是静默吞掉） */
       onSkip?: (modeId: string, reason: string) => void;
     } = {},
@@ -165,128 +175,91 @@ export class LlmProposer implements Proposer {
   async propose(ctx: ProposeContext): Promise<ProposeResult> {
     const limit = this.opts.maxModes ?? ctx.maxModes ?? 3;
     const modes = ctx.modes.slice(0, limit);
-    const out: Proposal[] = [];
     this.spentUsd = 0;
     this.known = true;
-    const model = this.effectiveModel(ctx);
+    const model = proposerModel(this.config, ctx.assets, ctx.agent, this.opts.model);
     const lessons = ctx.history ?? [];
     const successes = ctx.successes ?? [];
     const knobLevel = ctx.knobLevel ?? 0;
-    let seq = 0;
-    for (const mode of modes) {
-      // 已经取消就别再开下一次模型调用：每个模式一次调用，而「说停还在花钱」
-      // 正是这条链最容易漏掉的一处（signal 只在 app.run 里生效，它不能被当成 break）
-      if (ctx.signal?.aborted === true) break;
-      // 单个模式提不出方案（模型输出 NONE 或输出不像正文）**不该让整轮崩掉**：
-      // 后面还有别的失败模式等着被修，而一次崩溃会把已经花掉的评测成本一起浪费。
-      try {
-        const target = this.pickTarget(ctx, mode);
-        const ask = {
-          mode,
-          current: target.body,
-          ctx,
-          model,
-          lessons,
-          audience: ctx.audience?.(target.key),
-          // 只给**这个资产**上成立过的改动：别处的成功改法与这份正文的写法无关
-          successes: successes
-            .filter((s) => s.target === target.key)
-            .slice(0, SUCCESSES_PER_TARGET),
-        };
-        let parsed = await this.ask(ask, target.asset, knobLevel);
-        if (parsed === null) continue; // 模型明确说改不出
-        // 超长不该一次机会都不给。真机实测（2026-11-28）：提示词里已明确写了上限，
-        // 模型仍有 2/5 次写到上限的 1.2–1.8 倍 —— 直接丢弃等于白花一次调用，
-        // 而它往往只差「把三段合并成一段」。给一次带着具体数字的压缩机会，
-        // 机器判据不动（上限还是那个上限），只是让失败可恢复。压缩只针对正文，
-        // settings 在第一次就定下来了。
-        if (parsed.body.trim().length > maxAfterChars(target.body)) {
-          const tighter = await this.ask({ ...ask, prev: parsed.body }, target.asset, knobLevel);
-          if (tighter !== null) parsed = { ...parsed, body: tighter.body };
-        }
-        assertSaneProposal(
-          mode,
-          target.body,
-          parsed.body,
-          target.key,
-          // 病根与目标选择同源：两处各算一次会分叉，而分叉的那一次通常更松
-          blamesOf(mode.samples, ctx.assets)[0],
-        );
+    // 同一个时刻给本轮所有提案当 id 前缀：`Date.now()` 在并行下会被几次调用取到同一个
+    // 值，靠它区分提案就不可靠了 —— 序号必须来自**位置**，不能来自完成顺序
+    const startedAt = Date.now();
+    const width = Math.min(this.opts.parallel ?? 3, modes.length);
+    const staged = await mapWithConcurrency<FailureMode, Proposal | null>(
+      modes,
+      width,
+      async (mode, index): Promise<Proposal | null> => {
+        // 取消在**每个**任务开头各查一次：并行下第一次查发生在派发时，第二个、第三个
+        // 可能已经起飞；只有每个任务自己查，才能保证「按了停之后最多只剩已在飞的那几次」
+        if (ctx.signal?.aborted === true) return null;
+        // 单个模式提不出方案（模型输出 NONE 或输出不像正文）**不该让整轮崩掉**：
+        // 后面还有别的失败模式等着被修，而一次崩溃会把已经花掉的评测成本一起浪费。
+        try {
+          const target = pickTarget(ctx, mode);
+          const ask = {
+            mode,
+            current: target.body,
+            ctx,
+            model,
+            lessons,
+            audience: ctx.audience?.(target.key),
+            // 只给**这个资产**上成立过的改动：别处的成功改法与这份正文的写法无关
+            successes: successes
+              .filter((s) => s.target === target.key)
+              .slice(0, SUCCESSES_PER_TARGET),
+          };
+          let parsed = await this.ask(ask, target.asset, knobLevel);
+          if (parsed === null) return null; // 模型明确说改不出
+          // 超长不该一次机会都不给。真机实测（2026-11-28）：提示词里已明确写了上限，
+          // 模型仍有 2/5 次写到上限的 1.2–1.8 倍 —— 直接丢弃等于白花一次调用，
+          // 而它往往只差「把三段合并成一段」。给一次带着具体数字的压缩机会，
+          // 机器判据不动（上限还是那个上限），只是让失败可恢复。压缩只针对正文，
+          // settings 在第一次就定下来了。
+          if (parsed.body.trim().length > maxAfterChars(target.body)) {
+            const tighter = await this.ask({ ...ask, prev: parsed.body }, target.asset, knobLevel);
+            if (tighter !== null) parsed = { ...parsed, body: tighter.body };
+          }
+          assertSaneProposal(
+            mode,
+            target.body,
+            parsed.body,
+            target.key,
+            // 病根与目标选择同源：两处各算一次会分叉，而分叉的那一次通常更松
+            blamesOf(mode.samples, ctx.assets)[0],
+          );
 
-        out.push({
-          id: `p-${Date.now()}-${seq++}`,
-          modeId: mode.id,
-          kind: mode.kind,
-          rationale: `${mode.signature}（${mode.count} 例：${mode.cases.join(', ')}）；目标 ${target.key}（${target.why}）`,
-          // 清单在调模型之后、跑验证之前生成 —— 假设不能由验证结果倒推
-          manifest: manifestFor(mode, target.key, ctx.manifestFacts),
-          patch: {
-            target: target.key,
-            before: target.body,
-            after: parsed.body,
-            ...(Object.keys(parsed.settings).length > 0 ? { settings: parsed.settings } : {}),
-          },
-          // 声明随提案一起走：跑完之后要核对「说会变的菜单真的变了」
-          ...(parsed.expectMenuChange === true ? { expectMenuChange: true } : {}),
-          layer: 'L1',
-        });
-      } catch (e) {
-        this.opts.onSkip?.(mode.id, e instanceof Error ? e.message : String(e));
-      }
-    }
+          return {
+            id: `p-${startedAt}-${index}`,
+            modeId: mode.id,
+            kind: mode.kind,
+            rationale: `${mode.signature}（${mode.count} 例：${mode.cases.join(', ')}）；目标 ${target.key}（${target.why}）`,
+            // 清单在调模型之后、跑验证之前生成 —— 假设不能由验证结果倒推
+            manifest: manifestFor(mode, target.key, ctx.manifestFacts),
+            patch: {
+              target: target.key,
+              before: target.body,
+              after: parsed.body,
+              ...(Object.keys(parsed.settings).length > 0 ? { settings: parsed.settings } : {}),
+            },
+            // 声明随提案一起走：跑完之后要核对「说会变的菜单真的变了」
+            ...(parsed.expectMenuChange === true ? { expectMenuChange: true } : {}),
+            layer: 'L1',
+          };
+        } catch (e) {
+          // 回执会在**完成顺序**上打印（并行下与模式顺序无关）。这是刻意的：它是
+          // 一条诊断，不是一个报告字段 —— 顺序不可依赖，但「哪一条失败、为什么」齐全
+          this.opts.onSkip?.(mode.id, e instanceof Error ? e.message : String(e));
+          return null;
+        }
+      },
+    );
     return {
-      proposals: out,
+      // `mapWithConcurrency` 按**位置**写回结果，所以这里的顺序与 `modes` 一致 ——
+      // 候选验证是按这个顺序挑第一个的（`verify-candidates` 串行 `consider`），
+      // 让它取决于「哪个模式先返回」等于让网络抖动决定优先验谁
+      proposals: staged.filter((x): x is Proposal => x !== null),
       cost: { usd: this.known ? this.spentUsd : undefined, known: this.known },
     };
-  }
-
-  /**
-   * 选改谁 —— **按数据选**，并且可以被排除列表推着往下走。
-   *
-   * 候选表由 `targets.ts` 给出（技能/子 agent 在前，主 agent 在最后）。这里只做
-   * 「取第一个没被排除的」这一步，顺序语义全部留在那一处 —— 两处各排一次序，迟早
-   * 会有一处先改而另一处不改。
-   */
-  private pickTarget(
-    ctx: ProposeContext,
-    mode: FailureMode,
-  ): { key: string; body: string; why: string; asset: Asset } {
-    const avoid = new Set(ctx.avoidTargets ?? []);
-    const candidates = targetCandidates({
-      mode,
-      assets: ctx.assets,
-      ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
-    });
-    const hit = candidates.find((c) => !avoid.has(c.key));
-    if (hit !== undefined) {
-      const asset = findAsset(ctx.assets, hit.key);
-      if (asset === undefined) throw new HarnessError('asset.missing', `找不到资产 ${hit.key}`);
-      return { key: hit.key, body: hit.body, why: hit.why, asset };
-    }
-    if (candidates.length === 0) {
-      throw new HarnessError('asset.missing', '没有任何 agent 资产可改');
-    }
-    // 有候选但全在排除列表里：这是调用方的编排问题，不该静默产出一个重复提案
-    throw new HarnessError(
-      'rsi.no_signal',
-      `可改的目标都已试过（${[...avoid].join(', ')}），这个模式没有别的可改`,
-    );
-  }
-
-  /**
-   * 提案器与主 agent 用同一个模型口径。此前它只认构造参数的 `model`，
-   * CLI 从来不传 ⇒ 非 Anthropic 工程里提案器偷偷用 `claude-opus-5`，
-   * 既打错端点模型名，又按 Opus 单价记账（与技能子循环踩过的是同一个坑）。
-   */
-  private effectiveModel(ctx: ProposeContext): string {
-    if (this.opts.model !== undefined) return this.opts.model;
-    const agent =
-      ctx.agent !== undefined
-        ? ctx.assets.agents.find((a) => a.name === ctx.agent)
-        : ctx.assets.agents[0];
-    return agent === undefined
-      ? (this.config.model ?? resolveDefaultModel())
-      : effectiveModel(this.config, agent);
   }
 
   /**

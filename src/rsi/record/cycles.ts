@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { HarnessConfig, WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
@@ -119,20 +119,67 @@ export interface CycleRecord {
   readonly modes?: readonly FailureMode[] | undefined;
 }
 
+/**
+ * 解析结果的进程内缓存：路径 → 指纹 + 记录。
+ *
+ * 为什么需要它：这一层是**全量读**，每次调用都把目录下所有 JSON 重新 parse 一遍。
+ * `rsi --watch` 与看板回填是长进程，每轮都要读一次完整历史 —— 于是耗时随轮次数
+ * 线性增长（800 份记录 × 每份几十 KB），而 99% 的文件一个字都没变。轮次记录是
+ * **不可变**的（`atomicWrite` 写新文件名，从不改写），所以「文件没变」就等于
+ * 「解析结果没变」，这正是缓存最安全的那种形状。
+ *
+ * 键取 `mtimeMs + size`，两者都不变才复用：
+ * - 只比 mtime 会让「同 mtime 的两次写」误判（某些文件系统 mtime 精度是秒级）；
+ * - 只比 size 更糟 —— 一轮记录改个数字，字节数常常一样。
+ *
+ * 返回值仍然是**每次新建的数组**（元素共享）：调用方会 `sort` / `filter` 这个数组，
+ * 而 `CycleRecord` 是 readonly，共享元素不会让谁改到别人的历史。
+ */
+const parsed = new Map<string, { mtimeMs: number; size: number; record: CycleRecord }>();
+
+/** 写侧主动失效：本进程刚写的记录必须立刻读得到，不依赖文件系统的 mtime 分辨率 */
+export function forgetCycle(path: string): void {
+  parsed.delete(path);
+}
+
 /** 读全部轮次记录（按文件名排序 = 时间序）。目录不存在返回空数组。 */
 export function readCycles(config: WorkspacePaths): CycleRecord[] {
   const dir = cyclesDir(config);
   if (!existsSync(dir)) return [];
-  return (
-    readdirSync(dir)
-      // 以 `.` 开头的一律不是轮次记录：`.DS_Store`、macOS 跨卷/解压时生成的
-      // AppleDouble `._*.json`（它是**二进制元数据**却带着 `.json` 后缀）。
-      // 这条不是洁癖——容器部署会把工作区打成 tar 上岛，`._*` 跟着进去后，
-      // 「坏记录拒绝跳过」的策略会让回填整体失败、容器无限重启。实测 2026-11-29。
-      .filter((f) => !f.startsWith('.') && f.endsWith('.json'))
-      .sort()
-      .map((file) => readCycle(join(dir, file)))
-  );
+  const files = readdirSync(dir)
+    // 以 `.` 开头的一律不是轮次记录：`.DS_Store`、macOS 跨卷/解压时生成的
+    // AppleDouble `._*.json`（它是**二进制元数据**却带着 `.json` 后缀）。
+    // 这条不是洁癖——容器部署会把工作区打成 tar 上岛，`._*` 跟着进去后，
+    // 「坏记录拒绝跳过」的策略会让回填整体失败、容器无限重启。实测 2026-11-29。
+    .filter((f) => !f.startsWith('.') && f.endsWith('.json'))
+    .sort();
+  const out: CycleRecord[] = [];
+  const alive = new Set<string>();
+  for (const file of files) {
+    const path = join(dir, file);
+    alive.add(path);
+    let stat: ReturnType<typeof statSync>;
+    try {
+      stat = statSync(path);
+    } catch {
+      // `readdir` 与 `stat` 之间文件被删（目录滚动清理）不是坏记录，是竞态 ——
+      // 跳过它，别把「这条已经没了」报成「这条读不出来」
+      parsed.delete(path);
+      continue;
+    }
+    const hit = parsed.get(path);
+    if (hit !== undefined && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+      out.push(hit.record);
+      continue;
+    }
+    const record = readCycle(path);
+    parsed.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, record });
+    out.push(record);
+  }
+  // 清掉已经不在目录里的条目：不清理只是泄漏，但长进程里目录会被滚动清理，
+  // 而「一轮一文件」意味着泄漏量等于历史总量
+  for (const key of parsed.keys()) if (!alive.has(key)) parsed.delete(key);
+  return out;
 }
 
 function readCycle(path: string): CycleRecord {
@@ -240,6 +287,8 @@ function persistCycle(config: HarnessConfig, report: Omit<CycleReport, 'path'>):
   // 与 journal 同款：写到一半崩了不能留下半个 cycle JSON —— 那是 RSI 唯一的审计依据。
   // `schema` 一起写：读取侧（cycles.ts）靠它做迁移，没有它只能按「版本化之前」猜
   atomicWrite(path, `${JSON.stringify({ ...report, schema: CYCLE_SCHEMA }, null, 2)}\n`);
+  // 刚写的这一份必须立刻读得到：不依赖 mtime 分辨率，也不依赖「缓存键刚好变了」
+  forgetCycle(path);
   return path;
 }
 

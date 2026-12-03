@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -252,5 +252,60 @@ describe('cycles 读取：简化轮记录（形状必须与写入侧一致）', 
     assert.equal(records.length, 2);
     assert.equal(records[0]?.shrink, undefined);
     assert.equal(records[1]?.shrink, undefined);
+  });
+});
+
+describe('cycles 读取：增量缓存（长进程不重复解析）', () => {
+  it('文件没变 ⇒ 第二次读复用同一份解析结果', () => {
+    const config = project();
+    put(config, 'a.json', base({ tokens: 100 }));
+    const first = readCycles(config);
+    const second = readCycles(config);
+    // 同一引用即「没有重新 parse」。数组本身是新的（调用方会 sort / filter 它），
+    // 元素共享是因为 `CycleRecord` 是 readonly —— 没人能改到别人的历史
+    assert.equal(second[0], first[0]);
+    assert.notEqual(second, first);
+  });
+
+  it('文件变了 ⇒ 重新解析（缓存键是 mtime + size，不是路径）', () => {
+    const config = project();
+    put(config, 'a.json', base({ tokens: 100 }));
+    const before = readCycles(config);
+    put(config, 'a.json', base({ tokens: 999_999 }));
+    const after = readCycles(config);
+    assert.equal(after[0]?.tokens, 999_999);
+    assert.notEqual(after[0], before[0], '内容变了还返回旧对象，就是缓存没失效');
+  });
+
+  it('新文件与已删除的文件都反映在下一次读里', () => {
+    const config = project();
+    put(config, 'a.json', base({}));
+    assert.equal(readCycles(config).length, 1);
+    put(config, 'b.json', base({}));
+    assert.equal(readCycles(config).length, 2, '新文件必须被读到');
+    rmSync(join(cyclesDir(config), 'a.json'));
+    const after = readCycles(config);
+    assert.equal(after.length, 1, '删掉的文件不该还留在缓存里');
+    assert.equal(after[0]?.cycleId, '2026-01-01T00-00-00-000Z');
+  });
+
+  it('本进程刚写的记录立刻读得到', () => {
+    const config = project();
+    writeCycle(config, {
+      modes: [],
+      proposals: [],
+      verified: [],
+      accepted: [],
+      rejected: [],
+      baseline: undefined,
+      budget: undefined,
+      dryRun: false,
+      costUsd: 0,
+      costKnown: true,
+    });
+    const first = readCycles(config);
+    assert.equal(first.length, 1);
+    // 再读一次：这条是 `atomicWrite` 刚落的，缓存里必须有它（写侧主动失效保证）
+    assert.equal(readCycles(config)[0], first[0]);
   });
 });

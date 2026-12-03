@@ -751,7 +751,13 @@ describe('LlmProposer —— 按数据选目标、坏提案不拖垮整轮', () 
     const config = loadConfig(root);
     const assets = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });
     const skips: string[] = [];
-    const proposer = new LlmProposer(config, { onSkip: (id, why) => skips.push(`${id}|${why}`) });
+    // 串行（`parallel: 1`）：这条测的是「一条坏提案被跳过后其它照常产出」，
+    // 而 `scriptedClient` 是按**调用序**发答案的 —— 并行下两个模式同时起飞，
+    // 第二份答案会喂给第一个模式的压缩轮，序列语义本身就不成立了
+    const proposer = new LlmProposer(config, {
+      parallel: 1,
+      onSkip: (id, why) => skips.push(`${id}|${why}`),
+    });
     const noisy: FailureMode = { ...modeWith('agent:main'), id: 'm-noisy' };
     const good: FailureMode = { ...modeWith('skill:review'), id: 'm-good' };
 
@@ -824,7 +830,9 @@ describe('LlmProposer —— 按数据选目标、坏提案不拖垮整轮', () 
     const second: FailureMode = { ...modeWith('agent:main'), id: 'm-2' };
     let calls = 0;
 
-    await new LlmProposer(config).propose({
+    // 串行：只有前一个还没结束时后面的尚未派出，取消才拦得住。并行下的语义是
+    // 「最多只剩已派出那几次」，由下一条测试钉住
+    await new LlmProposer(config, { parallel: 1 }).propose({
       modes: [first, second],
       assets,
       config,
@@ -839,6 +847,96 @@ describe('LlmProposer —— 按数据选目标、坏提案不拖垮整轮', () 
     });
 
     assert.equal(calls, 1, `取消后不该继续提第二个模式，实际调用 ${calls} 次`);
+  });
+
+  it('多个模式并行发起，结果按模式顺序返回（不是完成顺序）', async () => {
+    const root = skillProject();
+    const config = loadConfig(root);
+    const assets = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });
+    // 三个模式各一次调用，且每次都在 `finalMessage` 里等一小会儿 —— 三次调用若排成
+    // 一队，`live` 的峰值永远是 1；只有真的并行才会看到 3
+    let live = 0;
+    let peak = 0;
+    const client = {
+      messages: {
+        stream(params: { messages: readonly { content: unknown }[] }) {
+          const tail = params.messages[params.messages.length - 1];
+          const prompt = typeof tail?.content === 'string' ? tail.content : '';
+          live += 1;
+          peak = Math.max(peak, live);
+          return {
+            on(_event: string, _cb: (text: string) => void) {},
+            async finalMessage() {
+              // 让先派出去的先返回，后派出去的后返回 —— 于是「同一个顺序」既能证明
+              // 并行（峰值 3），也能证明结果没有按完成顺序落位
+              await new Promise((resolve) =>
+                setTimeout(resolve, prompt.includes('你审稿') ? 30 : 5),
+              );
+              live -= 1;
+              const body = prompt.includes('你审稿')
+                ? '你审稿。先给结论，再给依据。'
+                : '你是执行者。先看用例再动手。';
+              return { content: [{ type: 'text', text: body }] };
+            },
+          };
+        },
+      },
+    };
+    const modes: FailureMode[] = ['skill:review', 'agent:main', 'skill:review'].map((t, i) => ({
+      ...modeWith(t),
+      id: `m-${i + 1}`,
+    }));
+
+    const { proposals } = await new LlmProposer(config, { parallel: 3 }).propose({
+      modes,
+      assets,
+      config,
+      client: client as never,
+    });
+
+    assert.equal(peak, 3, `三个模式应当同时在飞，实际峰值并发 ${peak}`);
+    assert.deepEqual(
+      proposals.map((p) => p.modeId),
+      ['m-1', 'm-2', 'm-3'],
+      '提案顺序必须跟模式顺序一致 —— 候选验证按这个顺序挑第一个，网络抖动不该决定先验谁',
+    );
+  });
+
+  it('并行下取消：已派出的跑完，没派出的不再发', async () => {
+    const root = skillProject();
+    const config = loadConfig(root);
+    const assets = discoverAssets({ skills: config.skillsDir, agents: config.agentsDir });
+    const abort = new AbortController();
+    let calls = 0;
+    // 并发 1 时第三个模式还在排队；第一个调用的**中途**取消它
+    const client = {
+      messages: {
+        stream() {
+          return {
+            on(_event: string, _cb: (text: string) => void) {},
+            async finalMessage() {
+              calls += 1;
+              if (calls === 1) abort.abort();
+              return { content: [{ type: 'text', text: '你审稿。先给结论，再给依据。' }] };
+            },
+          };
+        },
+      },
+    };
+    const modes: FailureMode[] = [1, 2, 3].map((i) => ({
+      ...modeWith('skill:review'),
+      id: `m-${i}`,
+    }));
+
+    await new LlmProposer(config, { parallel: 1 }).propose({
+      modes,
+      assets,
+      config,
+      signal: abort.signal,
+      client: client as never,
+    });
+
+    assert.equal(calls, 1, `取消后不该再派新调用，实际 ${calls} 次`);
   });
 
   it('策略字段当前值各取各的来源，不把 maxCostUsd 当成上下文预算', () => {

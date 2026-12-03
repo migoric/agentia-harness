@@ -141,8 +141,24 @@ export interface RunSuiteOptions extends SuiteTuning {
    * 提前收工的原因，写进报告的 `skipReason`（缺省 `budget` = 老行为）。
    *
    * 只有真的跳过了才落盘，所以调用方可以无条件传 —— 没早停时它不会出现在报告里。
+   *
+   * 允许给函数是因为**同一个 `runSuite` 里可能先后有两种早停**：预算在跑到第 3 条时
+   * 用完，而判定可能在第 2 条就定下了。调用方在**发起时**还不知道是哪种，只能给一个
+   * 「到时候再看」的读法 —— 传一个固定值，报告里就会把「判定已定」写成「预算耗尽」，
+   * 而这两种的下一步正相反（一个要加预算，一个补跑也没用）。
    */
-  readonly skipReason?: SkipReason | undefined;
+  readonly skipReason?: SkipReason | (() => SkipReason) | undefined;
+  /**
+   * 这些用例**先跑**（按数组顺序），其余保持原有顺序。
+   *
+   * 理由只有一个：**尽早拿到能定结论的那一条**。验候选时最想知道的是「修好了没有」，
+   * 答案藏在基线里失败的那些用例上；把它们排在后面，等于先花钱跑完一堆本来就通过的
+   * 用例才知道提案没用（RSI 的 train 集里全绿用例占多数时，这一项就是整轮的一半）。
+   *
+   * 只改**执行顺序**，不改用例集合：`caseFingerprint` 仍按原序算，所以两份报告
+   * 不会因为「这次先跑了哪条」被判成不同的用例集。
+   */
+  readonly order?: readonly string[] | undefined;
 }
 
 /**
@@ -241,7 +257,11 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
       ? {}
       : { judge: { client: judgeReady.client, model: opts.judge?.model ?? 'unknown' } }),
   };
-  const results = await mapWithConcurrency(cases, limit, async (c) => {
+  // 执行顺序与用例集合是两件事：`plan` 只决定谁先跑，指纹 / 判官预检 / 副作用可达性
+  // 全部仍按 `cases` 判 —— 换一个顺序不该让用例集指纹跟着变（那是两轮报告可比性的
+  // 一半），也不该让预检换个结论
+  const plan = opts.order === undefined ? cases : prioritize(cases, opts.order);
+  const results = await mapWithConcurrency(plan, limit, async (c) => {
     // 预算的中断点选在**用例边界**，不选在采样中间：一条用例跑一半停下，那半批样本
     // 与另外几十条的口径不再一致，报告反而更不能读。跳过的条数进 `skipped`，
     // gate 见到它就判 `incomplete` —— 宁可这轮没结论，也不给一个分母悄悄变小的通过率
@@ -256,7 +276,7 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
   const skipped = results.length - done.length;
   return summarize(done, opts.assets.fingerprint, `${runner.agent.name}@${runner.agent.version}`, {
     ...(skipped > 0 ? { skipped } : {}),
-    ...(skipped > 0 ? { skipReason: opts.skipReason ?? 'budget' } : {}),
+    ...(skipped > 0 ? { skipReason: skipReasonOf(opts.skipReason) } : {}),
     // 可比性靠这几个事实判断，缺一条就会把「换了模型 / 改了断言 / 升级了 harness」
     // 读成 agent 的进退步（见 gate.ts 的 case_set_changed 与 model 提示）
     // 远程 runner 报什么模型就写什么；它没报就是 unknown ——
@@ -284,6 +304,28 @@ export async function runSuite(opts: RunSuiteOptions): Promise<EvalReport> {
           },
         }),
   });
+}
+
+/**
+ * 把 `order` 里点名的用例排到前面（按 `order` 的顺序），其余保持原序。
+ *
+ * 用稳定排序而不是「先跑一批、再跑另一批」：后者要么丢掉剩余用例的相对顺序，
+ * 要么得在两批里各判一次判官/桩的可达性。稳定排序让「没被点名的用例」的先后
+ * 一字不变 —— 报告的顺序因此只被 `order` 影响，不会被实现细节影响。
+ *
+ * `order` 里不存在于本次运行的用例名被忽略（不报错）：`--only` 收窄、夹具改名
+ * 都会让「目标用例」暂时不在集合里，而那不该让一次验证崩掉。
+ */
+function prioritize(cases: readonly EvalCase[], order: readonly string[]): readonly EvalCase[] {
+  const rank = new Map(order.map((name, i) => [name, i]));
+  const at = (name: string): number => rank.get(name) ?? Number.MAX_SAFE_INTEGER;
+  return [...cases].sort((a, b) => at(a.name) - at(b.name));
+}
+
+/** 惰性 `skipReason` 的求值口 —— 只有真的跳过了才会被调用 */
+function skipReasonOf(v: SkipReason | (() => SkipReason) | undefined): SkipReason {
+  if (typeof v === 'function') return v();
+  return v ?? 'budget';
 }
 
 export { assertEffectsReachable, assertEffectsVerifiable } from './assert-effects.js';
