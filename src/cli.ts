@@ -94,6 +94,7 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --ablate              消融对照：对被调用过的技能各提一条「整份退役」提案（机械提案，不走模型）
     --max-ablate <n>      本轮最多验证几条消融提案（缺省 1，不占 --max-verify）
     --ablate-min-gain <x> 消融采纳的降幅下限（成本或 token，缺省 0.1）
+    --no-promote          不把留出集抓到的用例转成 train（缺省会转：只增加约束，不改断言）
     --watch               常驻推进：一轮一改、串行、有节流与停手条件（D9：写权限只在进程里）
     --every <s>           轮与轮之间的间隔秒数（缺省 900）
     --max-rounds <n>      最多跑几轮
@@ -184,6 +185,7 @@ const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'ablate',
     'max-ablate',
     'ablate-min-gain',
+    'no-promote',
     // 结构旋钮：缺省 0（只改正文与数值策略），见 rsi/knobs.ts
     'knobs',
     // 人审闸：达到这一级的结构改动不自动落盘（缺省 l3）

@@ -144,6 +144,11 @@ export function summarize(
     // 只在真的跳过了才写：`skipped: 0` 会让「跑完了」与「跑了一部分」在 JSON 里
     // 长得一样，而 gate 读的正是这个字段
     ...(env.skipped !== undefined && env.skipped > 0 ? { skipped: env.skipped } : {}),
+    // 原因跟着计数一起写，否则「判定已定」会被读成「预算耗尽」——
+    // 两者给的是相反的建议（加预算 vs 换用例）
+    ...(env.skipped !== undefined && env.skipped > 0 && env.skipReason !== undefined
+      ? { skipReason: env.skipReason }
+      : {}),
     ...(env.harnessVersion !== undefined ? { harnessVersion: env.harnessVersion } : {}),
     ...(env.finishedAt !== undefined ? { finishedAt: env.finishedAt } : {}),
     ...(env.model !== undefined ? { model: env.model } : {}),

@@ -363,5 +363,6 @@ export type {
   EvalReport,
   ReportEnv,
   RouteSlice,
+  SkipReason,
   SliceResult,
 } from './report/report-types.js';

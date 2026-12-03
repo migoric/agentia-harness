@@ -82,7 +82,7 @@ export interface GateResult {
     | 'case_regression_flaky'
     | 'pass_rate_dropped'
     /**
-     * 通过率降了，但在重复采样下**没到显著**（单侧 z 检验未过临界值），或采样量
+     * 通过率降了，但在重复采样下**没到显著**（单侧 Fisher 精确检验 p ≥ 0.05），或采样量
      * 本身低于判显著的下限（见 `MIN_SIGNIFICANCE_SAMPLES`）。
      *
      * 单独一个 code 而不是并进 `pass`：`pass` 的意思是「没看出问题」，这个的意思是

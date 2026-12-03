@@ -188,6 +188,18 @@ export interface LessonEntry {
   readonly prediction: string | undefined;
   /** 当时被否掉的原因（门结论 / 留出集结论） */
   readonly reason: string | undefined;
+  /**
+   * 那次改动本身（`- 旧 / + 新`，`…` 表示跳过未变的行）。空串 = 正文没变（只拧了旋钮）。
+   *
+   * 为什么必须给：只写「改 skill:x，被门拒」，模型只知道方向不对，**不知道上次具体
+   * 写了什么**，于是下一轮换个措辞再写一遍同一句话。真机上的形状是：留出集连续两次
+   * 拒掉同一族提案，两次的正文只差几个连接词 —— 每一次都烧掉一整批留出集。
+   *
+   * 为什么给片段而不是整份 after：整份正文会诱导它做「在旧稿上微调」，而那是最容易
+   * 过拟合的改法。片段说的是「改了哪里、改成了什么」，与「这份正文现在长什么样」无关 ——
+   * 与 successes 那段同一个口径（`changeHunks`）。
+   */
+  readonly diff?: string | undefined;
   /** `not_realized` = 验过没兑现；`reverted` = 采纳后又被回滚 */
   readonly outcome: 'not_realized' | 'reverted';
 }
@@ -251,6 +263,13 @@ export interface HoldoutResult {
   readonly baseline: EvalReport;
   readonly candidate: EvalReport;
   readonly gate: GateResult;
+  /**
+   * 早停：这条用例的结论已经定了，剩下的留出用例没跑。
+   *
+   * 缺席 = 整批跑完了（包括并发下「后几条已经派出去」那种情况 —— 那时结论也定了，
+   * 但报告里不该声称提前收工，因为钱已经花了）。
+   */
+  readonly stoppedEarly?: string | undefined;
 }
 
 export interface VerifyOutcome {

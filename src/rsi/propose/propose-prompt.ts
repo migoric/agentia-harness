@@ -346,8 +346,12 @@ ${shrink.reason}
  * 模型看不到上一轮，它以为自己在第一次尝试。这段话的作用是让它知道自己在一段
  * 有记忆的历史里工作。
  *
- * 刻意不给它「上次的完整正文」：那会把上下文撑大，也会诱导它做「在旧稿上微调」
- * 这类最容易过拟合的改动。只给目标、预测、被否的原因。
+ * 给**改动片段**（`- 旧 / + 新`），不给整份 `after`：整份正文会诱导它做「在旧稿上
+ * 微调」，那是最容易过拟合的改法；而片段回答的是那个被反复问错的问题 ——
+ * 「上次具体写了什么，才被判成没兑现」。只写「改 skill:x 被拒」时，模型换个措辞
+ * 再写一遍同一句话，真机上表现为同一族提案被留出集连拒两次。
+ *
+ * 片段为空（只拧了旋钮）时不渲染那一块：空代码块比不给更让人困惑。
  */
 function renderLessons(lessons: readonly LessonEntry[]): string {
   if (lessons.length === 0) return '';
@@ -355,7 +359,8 @@ function renderLessons(lessons: readonly LessonEntry[]): string {
     const why = l.outcome === 'reverted' ? '采纳后又被回滚' : '验证后没兑现预测';
     const prediction = l.prediction === undefined ? '（当时没写预测）' : l.prediction;
     const reason = l.reason === undefined ? '无门结论记录' : l.reason;
-    return `- 改 ${l.target}，预测「${prediction}」→ ${why}：${reason}`;
+    const head = `- 改 ${l.target}，预测「${prediction}」→ ${why}：${reason}`;
+    return l.diff === undefined ? head : `${head}\n  当时写的是：\n\`\`\`\n${l.diff}\n\`\`\``;
   });
   return `## 已经试过、但没成立的方向
 ${lines.join('\n')}

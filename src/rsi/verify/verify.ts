@@ -177,15 +177,15 @@ export function whyNotWorthAccepting(
      * 修复后的绿跑 0/6，原断言照样挂。
      *
      * 与下降侧对称：那边「不显著就不否决」，这边「不显著就不算收益」。判据是同一个
-     * 双比例 z 检验，只是方向相反。
+     * 精确检验，只是方向相反 —— 而且**必须**是同一种检验：拿近似值判收益、拿精确值
+     * 判退步，会在 0/3 → 2/3 这种格子上出现「上涨显著、下降不显著」的自相矛盾读数。
      */
     const sig = significance(outcome.baseline, outcome.candidate);
-    const proven = sig !== undefined && !sig.underpowered && sig.z >= 1.645;
-    if (!proven) {
+    if (sig === undefined || !sig.improved) {
       const detail =
         sig === undefined
           ? '两边采样数不一致或缺失'
-          : `${sig.baseRate} → ${sig.candRate}，z=${sig.z.toFixed(2)}（需 ≥ 1.645）`;
+          : `${sig.baseRate} → ${sig.candRate}，单侧精确检验 p=${sig.p.toFixed(3)}（需 ≤0.05）`;
       return withNoise(
         `通过率涨了 ${(outcome.gate.passRateDelta * 100).toFixed(1)}pt，但没有任何用例由挂变过，` +
           `而且这个涨幅撑不起结论（${detail}）—— 加大 --repeat 再判，别把一次抽样波动写进账本`,

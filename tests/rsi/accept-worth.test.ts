@@ -66,6 +66,16 @@ describe('采纳收益：通过率涨了不算数，要有用例真的翻过来'
     assert.match(why ?? '', /加大 --repeat/);
   });
 
+  it('0/3 → 2/3 不算「修好」：过半只是采样过半，不是行为变了', () => {
+    // 与 `collapsed`（候选里 0/N）互为镜像：那边把「一次都没过」当行为改变，
+    // 这边就不能把「过半」当修好。真实 p=0.5 时观测到 ≥2/3 的概率正好是 50%
+    const base = report([result('a', 3, 3), result('b', 0, 3)]);
+    const cand = report([result('a', 3, 3), result('b', 2, 3)]);
+    const o = outcome('p2b', base, cand);
+    assert.deepEqual(o.gate.fixedCases, [], 'b 只过了 2/3，不是全过');
+    assert.match(whyNotWorthAccepting(o) ?? '', /撑不起结论/);
+  });
+
   it('有用例由挂变过 ⇒ 采纳（那是真信号，不用看显著性）', () => {
     const fixedBase = report([result('a', 3, 3), result('b', 0, 3)]);
     const fixedCand = report([result('a', 3, 3), result('b', 3, 3)]);

@@ -16,6 +16,7 @@ import {
 } from '../record/journal.js';
 import { revertNoteOf } from '../record/revert-note.js';
 import type { JournalEntry, Proposal, VerifyOutcome } from '../types.js';
+import { readHoldoutUses } from '../verify/holdout-batch.js';
 import { renderFile } from '../verify/verify.js';
 import { commitAccept } from './commit.js';
 
@@ -78,6 +79,20 @@ export function acceptProposal(
   }
   // 反过来也要挡：工程配了 holdout，却拿来一份没验过留出集的 outcome ——
   // 这不是「可选字段缺席」，是有人绕过了 runCycle / rsi accept --from。
+  //
+  // 判**两次**，因为「工程现在有没有留出用例」在这一轮之后可能已经变了：被留出集
+  // 抓到的用例会被转成 train（`verify/promote.ts`）。只看当前用例集的话，
+  // 「抓到了、转走了」这一步恰好把这个洞打开 —— 而那条提案正是被留出集否掉的。
+  // 消耗账是持久的事实，就算用例文件被改过，它也还记得这条提案没通过。
+  if (outcome.holdout === undefined) {
+    const used = readHoldoutUses(config).find((u) => u.proposalId === outcome.proposal.id);
+    if (used !== undefined && !used.passed) {
+      throw new HarnessError(
+        'rsi.gate_blocked',
+        `这份验证结果没有留出集记录，但账上这条提案的留出集验证没通过（${used.reason}）—— 拒绝采纳`,
+      );
+    }
+  }
   if (
     outcome.holdout === undefined &&
     loadEvalCases(config.evalsDir).some((c) => c.split === 'holdout')

@@ -42,6 +42,14 @@ export interface CycleOptions extends SuiteTuning {
   readonly requireApprovalLevel?: KnobLevel | undefined;
   /** 只验证不落盘（人审模式） */
   readonly dryRun?: boolean | undefined;
+  /**
+   * 关掉「留出集抓到的用例回流成 train」（`--no-promote`）。
+   *
+   * 为什么要留这个开关：回流会**改写 `evals/`**，而评测集是判定侧 —— 一个会自己
+   * 改判定集的闭环值得让人有机会说「不」。缺省开着，因为它只增加约束（把一条
+   * 留出用例挪进 train，之后每一条提案都得满足它），不会放宽任何断言。
+   */
+  readonly noPromoteHoldout?: boolean | undefined;
   /** 最多验证几个提案（超过的不跑评测，省成本） */
   readonly maxVerify?: number | undefined;
   /**

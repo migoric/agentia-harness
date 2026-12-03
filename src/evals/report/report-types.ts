@@ -9,6 +9,21 @@
  */
 
 import type { CaseResult } from '../types.js';
+
+/**
+ * 一份报告为什么**没跑完**。
+ *
+ * 两种原因对结论的影响完全相反，所以在报告里必须分开：
+ * - `budget`：钱花完了。这份报告不是完整样本，`gate` 判 `incomplete`，
+ *   下一步是「加预算重跑」；
+ * - `decided`：判定已经定了（留出集首条用例塌到 0/N）。剩下的用例不会改变结论，
+ *   继续跑只是花钱确认一件已经知道的事。`gate` 按交集比，不判 `incomplete`。
+ *
+ * 压成一个「skipped: N」的代价是：留出集的提前收工会被读成「预算不够」，
+ * 于是人会去加预算、重跑一遍，然后得到同一个结论。
+ */
+export type SkipReason = 'budget' | 'decided';
+
 /**
  * 某个资产在一轮评测里被用到的统计。
  *
@@ -74,14 +89,15 @@ export interface ReportEnv {
    */
   readonly routeObservable?: boolean | undefined;
   /**
-   * 因为预算耗尽而**没跑**的用例数（`rsi --max-cost` 的中断点）。
+   * 因为**提前收工**而没跑的用例数（`rsi --max-cost` 的中断点 / 留出集判拒）。
    *
    * 为什么它必须是报告里的一个数，而不是日志里的一句话：一份只跑了一半的报告，
    * 通过率与 `total` 都还是「看起来很正常」的数字。只有这个字段能告诉读报告的人
-   * 「这份报告的样本量不是你要的那个」—— 而 `gate` 读它直接判 `incomplete`，
-   * 不把它拿去和完整基线比。
+   * 「这份报告的样本量不是你要的那个」。`skipReason` 说清是哪一种收工。
    */
   readonly skipped?: number | undefined;
+  /** `skipped` 的原因；缺席时按 `budget` 读（老报告只有这一种收工） */
+  readonly skipReason?: SkipReason | undefined;
 }
 
 /**
@@ -266,13 +282,19 @@ export interface EvalReport {
    */
   readonly routeObservable?: boolean | undefined;
   /**
-   * 因为预算耗尽而**没跑**的用例数。缺席 = 全部跑完（或这份报告早于这个字段）。
+   * 因为提前收工而**没跑**的用例数。缺席 = 全部跑完（或这份报告早于这个字段）。
    *
    * 有值时这份报告不是一个完整样本：`total` 只是「跑了的那些」，通过率的分母也小。
-   * `gate` 见到它就判 `incomplete`（不拿去和完整基线比），理由与 `case_set_changed`
-   * 刻意不同 —— 那一条的下一步是「重跑基线」，这一条的下一步是「加预算」。
+   * 怎么读它取决于 `skipReason`：
+   * - `budget`（或缺席，老报告）⇒ `gate` 判 `incomplete`，下一步是「加预算」；
+   * - `decided` ⇒ 判定已经定在别处了，`gate` 只比跑过的那几条，理由里会说出来。
+   *
+   * 两者刻意不合并成一个 code：混在一起时，人会照着「加预算」的提示去重跑一份
+   * 同样会被截断的报告。
    */
   readonly skipped?: number | undefined;
+  /** 见上一段；缺席 = 老报告，按 `budget` 读 */
+  readonly skipReason?: SkipReason | undefined;
   /** 本轮被用到的资产（按用例数降序）—— 提案选目标的数据来源 */
   readonly skillHits: readonly AssetHit[];
   /**

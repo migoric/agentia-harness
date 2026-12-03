@@ -34,6 +34,7 @@ function loadOutcomes(config: WorkspacePaths): {
 import type { WorkspacePaths } from '../../config/index.js';
 import type { ChangeManifest, JournalEntry, LessonEntry, VerifyOutcome } from '../types.js';
 import { readCycles } from './cycles.js';
+import { changeHunks } from './diff-hunks.js';
 import { readJournal } from './journal.js';
 import { isRevertEntry, revertNote } from './revert-note.js';
 
@@ -85,6 +86,15 @@ export interface LedgerEntry {
    * 不保留它，`lessonsOf` 就只能拿成功理由去解释失败。
    */
   readonly journalReason: string | undefined;
+  /**
+   * 这次改动本身（`- 旧 / + 新`）。空串 = 正文没变（只拧了 frontmatter 旋钮）。
+   *
+   * **只为两类结局算**（`not_realized` / `reverted`）：它们是提示词里唯一需要
+   * 「上次到底写了什么」的地方。全量算会把 `readLedger` 从「读 JSON」变成
+   * 「给每条记录做一次 LCS」——`rsi status` 与 `rsi ledger` 都走这条路，而它们
+   * 一条 diff 都不显示。
+   */
+  readonly diff: string;
 }
 
 export function readLedger(config: WorkspacePaths): LedgerEntry[] {
@@ -170,6 +180,17 @@ function entryOf(
     holdoutReason: holdoutGate?.reason,
     cycleId: hit?.cycleId,
     journalReason: entry.reason,
+    // 代价只落在这两类上：它们是被回灌进提示词的条目，而「上次具体改成了什么」
+    // 恰恰是模型最缺的那一块（见 `LessonEntry.diff`）。
+    // `entry.before/after` 在盘上**不保证是字符串**：手写的夹具、早期的 cycle 记录
+    // 都可能缺这两项，而 `rsi ledger` 是为「把决策史一次摆出来」而存在的命令 ——
+    // 为一条老记录崩掉等于什么都读不到
+    diff:
+      (outcome === 'not_realized' || outcome === 'reverted') &&
+      typeof entry.before === 'string' &&
+      typeof entry.after === 'string'
+        ? changeHunks(entry.before, entry.after)
+        : '',
   };
 }
 
@@ -201,6 +222,7 @@ export function lessonsOf(config: WorkspacePaths, limit = 8): LessonEntry[] {
       // 它是「训练集看着变好了、但换个用例就露馅」的那条证据。
       reason:
         e.outcome === 'reverted' ? revertNote(e.journalReason) : (e.holdoutReason ?? e.gateReason),
+      ...(e.diff === '' ? {} : { diff: e.diff }),
       outcome: e.outcome,
     }));
 }

@@ -124,6 +124,8 @@ async function runCycleCommand(
   // 只开放 every：`maxGrowth` 与 `minReduction` 改的是判据的语义，不该由命令行随手调
   const shrinkEvery = numFlag(ctx.flags, 'shrink-every');
   const dryRun = boolFlag(ctx.flags, 'dry-run');
+  // 回流开关：缺省开（见 `CycleOptions.noPromoteHoldout`）
+  const noPromote = boolFlag(ctx.flags, 'no-promote');
   // 消融三件套：开关 + 每轮上限 + 降幅下限（语义见 rsi/ablate.ts；简化轮内部会自己关掉）
   const ablate = boolFlag(ctx.flags, 'ablate');
   const maxAblate = numFlag(ctx.flags, 'max-ablate');
@@ -186,6 +188,7 @@ async function runCycleCommand(
     ...(knobLevel > 0 ? { knobLevel } : {}),
     requireApprovalLevel: requireApproval,
     ...(dryRun ? { dryRun: true } : {}),
+    ...(noPromote ? { noPromoteHoldout: true } : {}),
     ...(remote !== undefined
       ? {
           stage: remote.stage,

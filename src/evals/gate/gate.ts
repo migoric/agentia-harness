@@ -32,10 +32,29 @@ export function gate(
     verdict.tagImpact,
     verdict.modelNote,
     sampleNoteOf(verdict.sampleRegressions ?? []),
+    decidedNoteOf(baseline, candidate),
   ].filter((s): s is string => s !== undefined);
   return notes.length === 0
     ? verdict
     : { ...verdict, reason: `${verdict.reason}；${notes.join('；')}` };
+}
+
+/**
+ * 提前收工的附注 —— 挂在这份结论上，因为「只比了几条」是结论的**前提**。
+ *
+ * 不打这句的后果是可预见的：一份 holdout 报告少了 1 条用例，读的人会以为那一批
+ * 本来就只有 1 条，于是「无回归」被当成「这一族都验过了」。
+ */
+function decidedNoteOf(baseline: EvalReport, candidate: EvalReport): string | undefined {
+  const parts = [baseline, candidate]
+    .map((r) =>
+      r.skipped === undefined || r.skipReason !== 'decided'
+        ? ''
+        : `${r === baseline ? '基线' : '候选'}少跑 ${r.skipped} 条`,
+    )
+    .filter((s) => s !== '');
+  if (parts.length === 0) return undefined;
+  return `${parts.join('、')}（判定已定，提前收工）—— 只比了跑过的那几条`;
 }
 
 /** 样本级下滑的附注 —— 措辞必须说清「这不是否决」，否则会被读成第二个诊断结论 */
@@ -58,12 +77,16 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
 
   // 被预算截断的报告不是完整样本。判在 `case_set_changed` **之前**，因为下一步相反：
   // 那一条要「重跑基线」，这一条要「加预算」—— 混成一个结论，人会去重跑一份同样
-  // 会被截断的基线，然后困惑为什么还是这个结果
-  const truncated = [baseline, candidate]
-    .map((r, i) =>
-      r.skipped === undefined ? '' : `${i === 0 ? '基线' : '候选'}少跑 ${r.skipped} 条`,
-    )
-    .filter((s) => s !== '')
+  // 会被截断的基线，然后困惑为什么还是这个结果。
+  //
+  // **「判定已定」的早停不算预算截断**（`skipReason: 'decided'`）：留出集首条用例已经
+  // 塌到 0/N，剩下的用例不可能把结论翻回来（留出集只能否决）。把它判成 incomplete，
+  // 人照着提示去加预算重跑，会得到一个一模一样的结论 —— 而那份钱正是早停要省的。
+  const budgetStop = [baseline, candidate].filter(
+    (r) => r.skipped !== undefined && r.skipReason !== 'decided',
+  );
+  const truncated = budgetStop
+    .map((r) => `${r === baseline ? '基线' : '候选'}少跑 ${r.skipped} 条`)
     .join('、');
   if (truncated !== '') {
     return {
@@ -76,7 +99,11 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     };
   }
 
-  if (common.sameCaseSet === false && opts.allowCaseSetChange !== true) {
+  // 早停的那一侧必然比另一侧少几条用例，于是 `sameCaseSet` 是 false。那不是
+  // 「判定标准变了」（指纹那一层仍在管这件事），按交集比才是这里唯一有意义的口径
+  const decidedStop = baseline.skipReason === 'decided' || candidate.skipReason === 'decided';
+
+  if (common.sameCaseSet === false && opts.allowCaseSetChange !== true && !decidedStop) {
     return {
       ...common,
       ok: false,
@@ -124,7 +151,7 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
       const why = sig.underpowered
         ? `各采样 ${sig.samples} 次，低于判显著的下限 ${sig.minSamples} —— 这次下降既不能` +
           '判退步、也证明不了没问题，按点估计放行并记录'
-        : `但统计上不足以判为退步（单侧 z=${sig.z.toFixed(2)}，未过 -1.645）—— ` +
+        : `但统计上不足以判为退步（单侧精确检验 p=${sig.p.toFixed(3)}，需 ≤0.05）—— ` +
           '按通过处理，下降已记录';
       return {
         ...common,

@@ -51,8 +51,16 @@ export function compareFacts(baseline: EvalReport, candidate: EvalReport): Compa
     .filter((b) => b.passed && cand.get(b.name)?.passed === false)
     .map((b) => b.name)
     .sort();
+  // 「修好了」必须是**候选侧全部采样都过**，不是「过半算过」。
+  //
+  // 差别在 `--repeat 3` 上是一个可复现的假阳性：`passed` 的判据是
+  // `passedSamples * 2 >= samples`（`sample.ts`），于是 0/3 → 2/3 也算 `passed: true`
+  // —— 若真实成功率 p=0.5，观测到 ≥2/3 的概率是 50%。把这个当「修好」写进账本，
+  // 等于把一次抛硬币记成一次修复。而 `regressedCases` 那一侧早就有对应的严格判据
+  // （`collapsed`：候选里一次都没过），两侧的严格程度必须对称，否则门会同时
+  // 「因为一次没过就判退步」和「因为过了两次就判修好」。
   const fixedCases = [...base.values()]
-    .filter((b) => !b.passed && cand.get(b.name)?.passed === true)
+    .filter((b) => !b.passed && solidlyFixed(cand.get(b.name)))
     .map((b) => b.name)
     .sort();
 
@@ -174,8 +182,26 @@ export function compareFacts(baseline: EvalReport, candidate: EvalReport): Compa
   };
 }
 
-/** 用例级通过率差 —— 只在拿不到采样数（老报告 / 单次采样）时用 */
-function caseRateDelta(
+/**
+ * 候选侧是不是**稳稳地**过了这条用例。
+ *
+ * 三条口径，都只在有采样数时才收紧：
+ * - 没有 `samples`（老报告 / 手写夹具）⇒ 只能信 `passed`，行为不变；
+ * - `samples === 1` ⇒ `passed` 就是全部，没有「部分通过」这回事；
+ * - `samples ≥ 2` ⇒ 要求 `passedSamples === samples`，一次都不能挂。
+ *
+ * 与 `gate.ts` 里的 `collapsed`（候选侧 0/N）互为镜像：那边把「一次都没过」当行为改变，
+ * 这边就不该把「过半」当修好。两条都用同一个数 `MIN_SIGNIFICANCE_SAMPLES` 作下限的道理
+ * 在于：采样数不足 3 时，2/2 与 0/2 都撑不起任何一个方向的结论。
+ */
+function solidlyFixed(c: CaseResult | undefined): boolean {
+  if (c === undefined || !c.passed) return false;
+  const n = c.samples;
+  if (n === undefined || n <= 1) return true;
+  return (c.passedSamples ?? 0) === n;
+}
+
+/** 用例级通过率差 —— 只在拿不到采样数（老报告 / 单次采样）时用 */ function caseRateDelta(
   base: ReadonlyMap<string, { readonly passed: boolean }>,
   cand: ReadonlyMap<string, { readonly passed: boolean }>,
   names: readonly string[],

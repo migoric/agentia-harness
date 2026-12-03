@@ -149,7 +149,7 @@ describe('wilsonInterval', () => {
   });
 });
 
-describe('significance（单侧 z 检验）', () => {
+describe('significance（单侧精确检验）', () => {
   it('没有重复采样 ⇒ 不知道显著性，退回点估计', () => {
     const a = sampled([{ name: 'a', samples: 1, passed: 1 }]);
     const b = sampled([{ name: 'a', samples: 1, passed: 0 }]);
@@ -170,14 +170,14 @@ describe('significance（单侧 z 检验）', () => {
       { name: 'b', samples: 3, passed: 3 },
     ]);
     const b = sampled([
-      { name: 'a', samples: 3, passed: 1 },
+      { name: 'a', samples: 3, passed: 0 },
       { name: 'b', samples: 3, passed: 3 },
     ]);
     const sig = significance(a, b, ['a']);
     assert.ok(sig !== undefined);
     assert.equal(sig.samples, 3);
     assert.equal(sig.baseRate, '3/3', '分子分母只算交集那条');
-    assert.equal(sig.candRate, '1/3');
+    assert.equal(sig.candRate, '0/3');
     assert.equal(sig.significant, true);
   });
 
@@ -210,7 +210,28 @@ describe('significance（单侧 z 检验）', () => {
     assert.equal(sig.significant, false, '3 个样本分不出 100% 与 67%');
   });
 
-  it('两边都没变 ⇒ z 为 0，不显著', () => {
+  it('0/3 → 2/3 不显著（这是它取代 z 检验的理由）', () => {
+    // 旧实现用合并比例算标准误，在这个格子上给出 z=1.73「显著」，而精确单侧 p=0.20。
+    // 若真实成功率 p=0.5，观测到 ≥2/3 的概率就是 50% —— 拿它当「修好了」等于抛硬币
+    const a = sampled([{ name: 'a', samples: 3, passed: 0 }]);
+    const b = sampled([{ name: 'a', samples: 3, passed: 2 }]);
+    const sig = significance(a, b, null);
+    assert.ok(sig !== undefined);
+    assert.ok(sig.p > 0.19 && sig.p < 0.21, `精确 p 应约为 0.20，实际 ${sig.p}`);
+    assert.equal(sig.significant, false);
+    assert.equal(sig.improved, false, '「涨了 2/3」不是收益');
+    assert.ok(sig.z > 1.6, 'z 仍然算得出来，但它不再参与判定');
+  });
+
+  it('3/3 → 0/3 在 n=3 上判显著（精确检验的离散边界）', () => {
+    // 精确检验是离散的：n=3 时最极端的表 p 恰好 = 0.05。用严格小于，这个样本量上
+    // 就永远没有任何表能判显著 —— 所以判据是 `p ≤ α`
+    const a = sampled([{ name: 'a', samples: 3, passed: 3 }]);
+    const b = sampled([{ name: 'a', samples: 3, passed: 0 }]);
+    assert.equal(significance(a, b, null)?.significant, true);
+  });
+
+  it('两边都没变 ⇒ 不显著', () => {
     const a = sampled([{ name: 'a', samples: 3, passed: 3 }]);
     assert.equal(significance(a, a, null)?.significant, false);
   });
@@ -229,7 +250,7 @@ describe('gate × 重复采样', () => {
     const g = gate(base, cand);
     assert.equal(g.ok, true, '样本不足时不该否决');
     assert.equal(g.code, 'pass_rate_dropped_not_significant');
-    assert.match(g.reason, /z=-?\d/);
+    assert.match(g.reason, /精确检验 p=\d\.\d+/);
     assert.match(g.reason, /--repeat/, '要告诉人下一条路是加大采样');
   });
 

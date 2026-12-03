@@ -1,3 +1,4 @@
+import type { GateResult } from '../../evals/gate/gate.js';
 import { subsetReport } from '../../evals/report/split.js';
 import { pickTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
@@ -5,6 +6,7 @@ import type { CycleOptions } from '../options.js';
 import type { CycleReport, HoldoutResult, Proposal, VerifyOutcome } from '../types.js';
 import { validateHoldout } from './holdout.js';
 import { appendHoldoutUse, holdoutProgress, pickHoldoutBatch } from './holdout-batch.js';
+import { type PromoteResult, promoteHoldoutCases } from './promote.js';
 
 /**
  * 留出集验证 —— 只在赢家身上跑一次。
@@ -91,6 +93,18 @@ export async function runHoldoutStage(o: HoldoutStageOptions): Promise<HoldoutSt
   }
   await o.charge(holdout.candidate.costUsd, holdout.candidate.costKnown, holdout.candidate.tokens);
 
+  // 抓到的用例回流成 train —— 放在记账之前，因为「这一批给谁用掉、留下了什么」
+  // 是同一件事的两半：消耗是代价，回流是这次代价买到的唯一资产。
+  //
+  // 只转门点名的 `regressedCases`（基线过、候选挂）：留出集通过时没有要回流的东西，
+  // 而没抓到任何用例的否决（比如 token 涨了）转谁都是错的。
+  const catching = holdout.gate.ok ? [] : holdout.gate.regressedCases;
+  const promote =
+    opts.noPromoteHoldout === true
+      ? { promoted: [], skipped: [] }
+      : promoteHoldoutCases(opts.config, catching, { write: opts.dryRun !== true });
+  const gate = withPromotion(holdout.gate, promote, opts.dryRun === true);
+
   // 消耗记账：**与结果无关**。通过也消耗、否决也消耗 —— 只在"通过"时记账，
   // 等于把没通过的尝试变成免费的重复抽样，而那正是假阳性的来源。
   //
@@ -101,11 +115,11 @@ export async function runHoldoutStage(o: HoldoutStageOptions): Promise<HoldoutSt
     proposalId: winner.proposal.id,
     phase: pick.batch.phase,
     cases: pick.batch.cases,
-    passed: holdout.gate.ok,
-    reason: holdout.gate.reason,
+    passed: gate.ok,
+    reason: gate.reason,
   });
   return {
-    winner: { ...winner, holdout },
+    winner: { ...winner, holdout: { ...holdout, gate } },
     budgetStopped: false,
     batch: {
       phase: pick.batch.phase,
@@ -114,4 +128,27 @@ export async function runHoldoutStage(o: HoldoutStageOptions): Promise<HoldoutSt
       enforced: progress.enforced,
     },
   };
+}
+
+/**
+ * 把回流的结论写进门理由。
+ *
+ * 写进 `reason` 而不是只打一行 stdout：这条结论会进账本、进 `rsi status`、
+ * 进下一轮的报告，而「这一批用掉之后变成了什么」正是事后回查时唯一有用的那句话。
+ * 只打 stdout 的话，看板与账本里留下的仍然是一句「留出集未通过」。
+ */
+function withPromotion(g: GateResult, p: PromoteResult, dryRun: boolean): GateResult {
+  const promoted = p.promoted.map((c) => c.name);
+  const skipped = p.skipped;
+  const parts: string[] = [];
+  if (promoted.length > 0) {
+    parts.push(
+      dryRun
+        ? `本会把这 ${promoted.length} 条从留出集转成 train（${promoted.join('、')}），--dry-run 未改写`
+        : `已把这 ${promoted.length} 条从留出集转成 train（${promoted.join('、')}）：` +
+            '这条改动在它们上面不再被放行，下一轮提案必须同时满足',
+    );
+  }
+  if (skipped.length > 0) parts.push(`未转：${skipped.join('、')}`);
+  return parts.length === 0 ? g : { ...g, reason: `${g.reason}｜${parts.join('；')}` };
 }

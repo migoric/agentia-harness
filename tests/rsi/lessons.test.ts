@@ -368,3 +368,26 @@ describe('runCycle 把教训接进闭环', () => {
     assert.ok((prompts[0] ?? '').includes('p-old') === false);
   });
 });
+
+describe('教训要带上「上次具体写成了什么」', () => {
+  it('diff 给出被拒改动的前后行，而不只是一句「被门拒了」', () => {
+    // 只写「改 skill:x，被门拒」时，模型换个措辞再写一遍同一句话 —— 真机上的形状是
+    // 同一族提案被留出集连拒两次，每一次都烧掉一整批留出集
+    const root = project();
+    const p = proposal('p-diff');
+    writeCycle(root, '2026-01-06T00-00-00-000Z', p, gate([], false), 1, 0);
+    const lessons = lessonsOf(loadConfig(root));
+    assert.equal(lessons.length, 1);
+    const diff = lessons[0]?.diff ?? '';
+    assert.match(diff, /^- 旧正文$/m, `要给出被删掉的那一行，实际：${diff}`);
+    assert.match(diff, /^\+ 新正文$/m, `要给出替换成的那一行，实际：${diff}`);
+  });
+
+  it('正文没变（只拧了旋钮）时不给空片段', () => {
+    const root = project();
+    const p = proposal('p-knob');
+    const same = { ...p, patch: { ...p.patch, after: p.patch.before } };
+    writeCycle(root, '2026-01-06T00-00-00-000Z', same, gate([], false), 1, 0);
+    assert.equal(lessonsOf(loadConfig(root))[0]?.diff, undefined);
+  });
+});
