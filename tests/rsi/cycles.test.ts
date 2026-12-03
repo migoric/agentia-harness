@@ -172,6 +172,41 @@ describe('cycles 读取：版本与时间', () => {
     assert.equal(raw.schema, CYCLE_SCHEMA);
     assert.equal(readCycles(config)[0]?.dryRun, true);
   });
+
+  /**
+   * 写入侧一直写的是**对象**，读侧一度只认字符串 —— 于是它被静默丢弃，库里的
+   * `holdout_batch` 列恒为 null（与 `shrink` 那次同一种错法）。这条断言钉住解析。
+   */
+  it('holdoutBatch 是对象 ⇒ 读得出批号与回流清单（不是静默丢弃）', () => {
+    const config = project();
+    put(
+      config,
+      'b.json',
+      base({
+        holdoutBatch: {
+          phase: 2,
+          cases: ['h1', 'h2'],
+          priorUses: 1,
+          enforced: true,
+          promoted: ['h1'],
+        },
+      }),
+    );
+
+    const b = readCycles(config)[0]?.holdoutBatch;
+    assert.equal(b?.phase, 2);
+    assert.deepEqual(b?.cases, ['h1', 'h2']);
+    assert.equal(b?.priorUses, 1);
+    assert.equal(b?.enforced, true);
+    assert.deepEqual(b?.promoted, ['h1']);
+  });
+
+  it('holdoutBatch 缺 phase 或 cases ⇒ 当没有（不读半拉子批次）', () => {
+    const config = project();
+    put(config, 'c.json', base({ holdoutBatch: { cases: ['h1'] } }));
+
+    assert.equal(readCycles(config)[0]?.holdoutBatch, undefined);
+  });
 });
 
 /**

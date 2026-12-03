@@ -38,7 +38,15 @@ import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from '../types
  * 只增字段，读侧不必迁移：缺席 = 那一轮没有待批项（旧记录本来也不可能有）。
  * bump 的意义仍是**写入侧自证** —— 凭版本号能判断「这份记录知道哪些事」。
  */
-export const CYCLE_SCHEMA = 4;
+/**
+ * 5 = 2026-12-03：`verified[]` 里多了一个可选 `holdoutSkipped`（留出集**没验成**的原话）。
+ *
+ * 它是「没验过」与「验过、答案是否」的分界：缺席 + 无 `holdout` 的老记录，读者无法
+ * 判断那一轮到底是「没配留出集」还是「配了没验成」—— 而判重（`prior-attempts.ts`）
+ * 恰恰按这个区别决定要不要搬结论。旧记录缺少它不会读错（一律当「不知道」，宁可不省），
+ * 所以只增、不迁移。
+ */
+export const CYCLE_SCHEMA = 5;
 
 /**
  * 简化轮记录 —— 这一轮只接受净简化提案时的排期状态。
@@ -82,6 +90,41 @@ function shrinkRecordOf(v: unknown): ShrinkRecord | undefined {
   return isShrinkRecord(v) ? v : undefined;
 }
 
+/**
+ * `holdoutBatch` 在记录里的形状 —— 与写入侧（`cycle/cycle-report.ts`）一致。
+ *
+ * 2026-12-03 之前这里声明成 `string`、解析时也只认字符串，而写入侧一直是一个对象：
+ * 对象被**静默丢弃**，于是库里 `holdout_batch` 列恒为 null、看板永远显示「没用到批次」。
+ * 与 `shrink` 那次是同一个错法（见上面的长注释），所以这次把解析写全，而不是再换个
+ * `?? undefined` 糊过去。
+ */
+export interface HoldoutBatchRecord {
+  readonly phase: number;
+  readonly cases: readonly string[];
+  readonly priorUses: number;
+  readonly enforced: boolean;
+  readonly promoted?: readonly string[] | undefined;
+}
+
+function stringsOf(v: unknown): readonly string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function holdoutBatchOf(v: unknown): HoldoutBatchRecord | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  // `phase` 与 `cases` 是「这一批是哪批」的全部信息，缺一个就说不清 —— 宁可当成
+  // 没有（与旧行为一致），也不读出一个半拉子批次
+  if (typeof o.phase !== 'number' || !Array.isArray(o.cases)) return undefined;
+  return {
+    phase: o.phase,
+    cases: stringsOf(o.cases),
+    priorUses: typeof o.priorUses === 'number' ? o.priorUses : 0,
+    enforced: o.enforced === true,
+    ...(Array.isArray(o.promoted) ? { promoted: stringsOf(o.promoted) } : {}),
+  };
+}
+
 export interface CycleRecord {
   readonly path: string;
   /** 记录格式版本；0 = 版本化之前写下的（那时连 `at` 都没有） */
@@ -108,7 +151,8 @@ export interface CycleRecord {
   readonly tokens?: number | undefined;
   readonly costUsd?: number | undefined;
   readonly shrink?: ShrinkRecord | undefined;
-  readonly holdoutBatch?: string | undefined;
+  /** 这一轮用了哪批留出集；缺席 = 没配 / 没走到 / 没验成（三者靠 `holdoutSkipped` 区分） */
+  readonly holdoutBatch?: HoldoutBatchRecord | undefined;
   /**
    * 这一轮采集到的失败模式（原样，含 `cases` 与 `targets`）。
    *
@@ -221,7 +265,10 @@ function readCycle(path: string): CycleRecord {
       const shrink = shrinkRecordOf(raw.shrink);
       return shrink === undefined ? {} : { shrink };
     })(),
-    ...(typeof raw.holdoutBatch === 'string' ? { holdoutBatch: raw.holdoutBatch } : {}),
+    ...(() => {
+      const batch = holdoutBatchOf(raw.holdoutBatch);
+      return batch === undefined ? {} : { holdoutBatch: batch };
+    })(),
     // 只做「是个数组」这一层校验：模式对象的字段由 `FailureMode` 的类型保证，
     // 而手工改坏一条模式不该让整本账读不出来（坏记录策略只管结构，不管内容）
     ...(Array.isArray(raw.modes) ? { modes: raw.modes as readonly FailureMode[] } : {}),

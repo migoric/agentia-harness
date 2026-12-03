@@ -249,7 +249,9 @@ export async function recordCycle(
       record.timeMs,
       record.dryRun,
       record.schemaVersion,
-      record.holdoutBatch ?? null,
+      // 列是 text，记录里是批次对象：存**批号**。此前这里传的是对象而读侧把它当
+      // 字符串丢掉（见 `cycles.ts` 的 `holdoutBatchOf`），于是这一列从来只有 null
+      record.holdoutBatch === undefined ? null : String(record.holdoutBatch.phase),
       // 库里的列是 boolean（「这一轮是不是简化轮」），记录里是完整状态对象
       record.shrink?.required ?? null,
       record.verified.length,

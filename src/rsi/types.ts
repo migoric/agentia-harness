@@ -281,6 +281,17 @@ export interface VerifyOutcome {
   readonly gate: GateResult;
   /** 留出集最终验证；没有配置 holdout 用例时为 undefined */
   readonly holdout?: HoldoutResult | undefined;
+  /**
+   * 这一条**走到了留出集那一步，却没有拿到判定**的原因（批次用完 / 预算不够 / 验证崩了）。
+   *
+   * 与 `holdout` 缺席的两义分开记：缺席 + 本字段缺席 = 这个工程没配留出集（门的结论
+   * 就是最终结论）；缺席 + 本字段有值 = **没验过**。两者在「能不能搬用结论」上方向相反
+   * —— 后者搬用会把一次没验过的提案记成已知答案（`prior-attempts.ts`）。
+   *
+   * 存原话而不是枚举：那句话本来就要进 `rejected[].reason` 给人看，多存一份枚举等于
+   * 同一件事两处维护，而对判据来说「有没有这个字段」才是全部信息。
+   */
+  readonly holdoutSkipped?: string | undefined;
 }
 
 export type ProposalStatus = 'accepted' | 'rejected';

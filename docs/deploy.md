@@ -529,8 +529,20 @@ holdout.candidate     = 1 条（skipped: 1）
 那类重放，省不到「换个说法再说一遍」。修的方向不是放宽比对（那会把相似当已知答案），
 而是承认它覆盖的就那么窄。
 
-顺带查出一个语义问题（本次未改）：`priorAttempts` 会把「门过了但留出集没验成」也收进来，
+顺带查出一个语义问题：`priorAttempts` 会把「门过了但留出集没验成」也收进来，
 理由写成「过了门但当时没有被采纳（…）」—— 可它**从来没被验过**。第 3、4 次正是这个形状。
 现在因为要逐字相同而很难踩到，但语义是错的：这类记录该和 `incomplete` 一样跳过。
 判据不能靠理由字符串匹配（`whyNotWorthAccepting` 的拒绝也是 gate.ok + 无 holdout），
-得在写侧落一个结构化标记（`holdoutBatch.unavailable`），读侧只认它。
+得在写侧落一个结构化标记，读侧只认它。
+
+**已修（同日，`holdoutSkipped`）**：标记落在 `verified[]` 的条目上而不是
+`holdoutBatch` 上 —— 批次那一层在「没验成」时**根本不存在**（`pickHoldoutBatch` 失败
+就没有 batch 可写），硬塞一个空批次等于让 `phase: 0` 说谎。于是：
+
+- 写侧：`holdout-stage.ts` 的三条「没验」分支（预算不够 / 批次用完 / 验证崩了）共用
+  一个出口，在那里一并落 `skipped`；`holdout-apply.ts` 把原话写到被拒的那条 `verified`
+  条目上，**结论不改**（这一轮本来就不采纳）。
+- 读侧：`prior-attempts.ts` 见 `holdoutSkipped` 直接跳过 —— 与 `incomplete` 同级，
+  理由同一条：「没验完」不是「验过、答案是否」。
+- 反向边界也钉住了：没配留出集的工程，门过了却没采纳**仍旧**算已知答案（那是门给出的
+  结论）。少这一条会把整类 `gate.ok` 记录一起放过。

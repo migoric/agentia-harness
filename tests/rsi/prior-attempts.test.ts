@@ -153,6 +153,35 @@ describe('priorAttempts —— 哪些「验过」的结论可以搬用', () => {
     assert.match(hit.reason, /留出集未通过.*hold01/);
   });
 
+  /**
+   * `holdoutSkipped` 那条边界 —— 它守的是「没验过」与「验过、答案是否」的区别。
+   *
+   * 真机上这个形状很常见：两批留出集都用完之后，每轮都是「候选选出来了、没地方验」。
+   * 若把它当已知答案，那条提案从此每次出现都被跳过 —— 而它其实一次都没跑过，
+   * 直到有人补了新一批留出集也不会重验。
+   */
+  it('留出集没验成 ⇒ 不算已知答案（它没有答案，而不是答案是否）', () => {
+    const config = loadConfig(root());
+    cycle(join(config.workspaceDir, 'rsi', 'cycles'), 'c1', [
+      outcome(
+        patch(),
+        { ok: true, code: 'pass', reason: '修好 1 条 wh01' },
+        { holdoutSkipped: '留出集不可用：2 批全部用过' },
+      ),
+    ]);
+    assert.equal(duplicateOf(priorAttempts(config, 'FP'), proposal(), baseReport()), undefined);
+  });
+
+  it('对照：没配留出集的工程，门过了却没采纳 ⇒ 仍是已知答案', () => {
+    const config = loadConfig(root());
+    cycle(join(config.workspaceDir, 'rsi', 'cycles'), 'c1', [
+      outcome(patch(), { ok: true, code: 'pass', reason: '修好 1 条 wh01' }),
+    ]);
+    const hit = duplicateOf(priorAttempts(config, 'FP'), proposal(), baseReport());
+    assert.ok(hit !== undefined, '没有 holdoutSkipped 的「过了门」是门给出的结论，应当可搬');
+    assert.match(hit.reason, /过了门但当时没有被采纳/);
+  });
+
   it('改了一个字就不算同一份 —— 相似不是已知答案', () => {
     const config = loadConfig(root());
     cycle(join(config.workspaceDir, 'rsi', 'cycles'), 'c1', [

@@ -273,6 +273,13 @@ describe('留出批次 —— 与 runCycle 的接线', () => {
     assert.equal(cycleReport.accepted.length, 0);
     assert.equal(cycleReport.holdoutBatch, undefined, '没验成功就不该记批次');
     assert.match(cycleReport.rejected.map((r) => r.reason).join('\n'), /留出集不可用：.*全部用过/);
+    // 「没验成」要在记录里留下**结构化**的痕迹：判重靠它把「没验过」与「验过、答案是
+    // 拒绝」分开，而理由文本里两种形状无法可靠区分（见 `prior-attempts.ts`）
+    assert.match(
+      cycleReport.verified[0]?.holdoutSkipped ?? '',
+      /留出集不可用：.*全部用过/,
+      '这一轮什么都没验，记录里不能长得像「验过、答案是拒绝」',
+    );
     assert.equal(readHoldoutUses(config).length, 2, '被拒的那次没有再消耗一批');
   });
 });

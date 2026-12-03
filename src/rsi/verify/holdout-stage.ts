@@ -43,14 +43,27 @@ export interface HoldoutStageResult {
   readonly winner?: VerifyOutcome | undefined;
   readonly rejection?: { readonly proposal: Proposal; readonly reason: string } | undefined;
   readonly batch?: CycleReport['holdoutBatch'] | undefined;
+  /**
+   * 这一关**没有对提案作出判定**的原因（批次用完 / 预算不够 / 验证崩了）。
+   *
+   * 与 `rejection.reason` 说的不是一件事：那句是给人看的完整句子，这个是给记录用的
+   * 结构化标记 —— 下游（`prior-attempts.ts`）要据此把「没验过」与「验过且没过」分开，
+   * 而它不能靠匹配那句中文（`whyNotWorthAccepting` 的拒绝也是 `gate.ok + 无 holdout`，
+   * 两者在理由文本上无法可靠区分）。
+   */
+  readonly skipped?: string | undefined;
   /** 因为预算不够而没收尾 —— 调用方据此把 `budget.stopped` 标上 */
   readonly budgetStopped: boolean;
 }
 
 export async function runHoldoutStage(o: HoldoutStageOptions): Promise<HoldoutStageResult> {
   const { opts, winner } = o;
+  // 三条失败分支共用这一个出口，它们的共同点不是「没过」，是**没验**：预算不够、批次
+  // 用完、验证崩了 —— 没有一条是「候选在留出集上被证伪」。所以 `skipped` 在这里一并
+  // 落下，记录侧才不会把这一轮当成「验过、答案是拒绝」。
   const reject = (reason: string): HoldoutStageResult => ({
     rejection: { proposal: winner.proposal, reason },
+    skipped: reason,
     budgetStopped: false,
   });
 
