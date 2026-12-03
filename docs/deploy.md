@@ -274,6 +274,9 @@ unc file cat /volume1/docker/agentia-harness-nas/app/package.json   # 返回 bas
 unc file mkdir /volume1/docker/agentia-harness-rsi /volume1/docker/agentia-harness-rsi/ws \
   /volume1/docker/agentia-harness-rsi/logs
 unc file upload ws.tar.gz /volume1/docker/agentia-harness-rsi/ --on-conflict replace --yes
+# 跑批脚本的源在仓库里（deploy/nas/run.sh），NAS 上那一份是它的副本 —— 改了这里要上传
+unc file upload deploy/nas/run.sh /volume1/docker/agentia-harness-rsi/ws/run.sh \
+  --on-conflict replace --yes
 unc docker compose up --name agentia-harness-rsi --path /volume1/docker/agentia-harness-rsi \
   --from-file deploy/nas/docker-compose.rsi.yaml --run --yes
 ```
@@ -575,7 +578,7 @@ holdout.candidate     = 1 条（skipped: 1）
 这正是为什么上一轮只能靠「新功能有没有出现」反推、进而为了说清而升版。
 现在一句话就能回答：**sha 变了、版本没变 = 这就是那份还没升版的验证包**。
 
-**顺手修掉 `run.sh` 的判据**（它只在 NAS 上，与 `docs/` 不同步，改动记在这里）：
+**顺手修掉 `run.sh` 的判据**（脚本现在版本化在 `deploy/nas/run.sh`，见下一节）：
 
 ```sh
 # 改前：echo "代码版本: $(node -p "require('/app/package.json').version")"
