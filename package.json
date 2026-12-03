@@ -1,6 +1,6 @@
 {
   "name": "@migor/agentia-harness",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "description": "Agent harness 工程基座：Markdown 资产库 + 评测台 + RSI 闭环，构建在 @migor/agentia 之上",
   "type": "module",
   "license": "MIT",
@@ -38,7 +38,7 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
-    "@migor/agentia": "^0.11.1",
+    "@migor/agentia": "^0.11.2",
     "@migor/agentia-pg": "^0.11.2"
   },
   "devDependencies": {
