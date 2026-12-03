@@ -57,13 +57,16 @@ describe('采纳收益：通过率涨了不算数，要有用例真的翻过来'
   const base = report([result('a', 3, 3), result('b', 2, 3)]);
   const cand = report([result('a', 3, 3), result('b', 3, 3)]);
 
-  it('没有任何用例由挂变过 ⇒ 拒绝，并说清涨幅撑不起结论', () => {
+  it('没有任何用例由挂变过 ⇒ 拒绝，并说清涨幅撑不起结论、需要多少条用例', () => {
     const o = outcome('p1', base, cand);
     assert.ok(o.gate.passRateDelta > 0, '这个构造本身要满足「通过率确实涨了」');
     assert.deepEqual(o.gate.fixedCases, [], 'b 是 2/3 → 3/3，没有翻转');
-    const why = whyNotWorthAccepting(o);
-    assert.match(why ?? '', /没有任何用例由挂变过/);
-    assert.match(why ?? '', /加大 --repeat/);
+    const why = whyNotWorthAccepting(o) ?? '';
+    assert.match(why, /没有任何用例由挂变过/);
+    // 下一步必须是「加用例」，不是「加采样」：N 与 R 对标准误的贡献相同，只有 N 扩覆盖
+    assert.match(why, /约需 \d+ 条用例/);
+    assert.match(why, /可检出下限是 \d+\.\dpt/);
+    assert.doesNotMatch(why, /加大 --repeat/);
   });
 
   it('0/3 → 2/3 不算「修好」：过半只是采样过半，不是行为变了', () => {

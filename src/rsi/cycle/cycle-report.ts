@@ -121,6 +121,16 @@ export interface CycleReport {
         readonly cases: readonly string[];
         readonly priorUses: number;
         readonly enforced: boolean;
+        /**
+         * 这一轮**回流成 train** 的留出用例名（`promote.ts`）。缺席 = 旧记录 /
+         * 没走到这一步；`[]` = 走了这一步、一条都没转（通过否决，或认不准）。
+         *
+         * 为什么它值得落盘：它是「下一轮的输入变了」的唯一证据。`--rounds` 的停止
+         * 规则据此判断该不该再跑一轮 —— 一个被留出集拒掉的提案，如果同时把抓到的
+         * 用例转进了 train，那这一轮买到的不是失败，而是一条新的判据；此时收工等于
+         * 把刚买到的东西丢掉（见 `rounds.ts`）。
+         */
+        readonly promoted?: readonly string[] | undefined;
       }
     | undefined;
   /**

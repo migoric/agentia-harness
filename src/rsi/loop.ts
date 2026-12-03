@@ -38,7 +38,7 @@ import { whyNotWorthAccepting } from './verify/verify.js';
 export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   const opened = await openCycle(opts);
   const { cycleId, dryRun, spending, sink, shrink, shrinkFacts, minReduction } = opened;
-  const { lessons, successes, fullBaseline, baseline, holdoutBaseline, trainCases } = opened;
+  const { lessons, successes, prior, fullBaseline, baseline, holdoutBaseline, trainCases } = opened;
 
   /** 提案之前就收工也落一份空轮记录（含 dryRun：这是 RSI 可审计的唯一物理依据）。
    *  没有 historyConsulted：这条路径根本没走到提案那一步（见 CycleReport 的三态说明）。
@@ -143,6 +143,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     candidates: plan.candidates,
     ablating: plan.ablating,
     maxVerify: opts.maxVerify ?? 3,
+    prior,
   });
 
   // 副本交给留出集那一关：它要在原地把同一个提案换成带 `holdout` 读数的那份，

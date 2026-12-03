@@ -27,6 +27,7 @@ import type { AblateQueue } from '../verify/ablate.js';
 import { alternateFrom, verifyWith } from './cycle-calls.js';
 import type { CycleBody } from './cycle-sink.js';
 import type { Rejection } from './plan-gates.js';
+import { duplicateOf, type PriorAttempts, patchKey } from './prior-attempts.js';
 
 /** 「没有任何用例变好」的原话 —— 简化轮在这句上换成简化轮的说法 */
 const NOT_BETTER = '没有任何用例变好（仅"没变差"，不值得改动资产）';
@@ -51,6 +52,13 @@ export interface VerifyCandidatesInput {
   readonly candidates: readonly Proposal[];
   readonly ablating: AblateQueue;
   readonly maxVerify: number;
+  /**
+   * 同一份资产上**已经验过**的补丁（见 `prior-attempts.ts`）。
+   *
+   * 缺席 = 不查（旧行为）。有值时逐字相同的提案直接判掉，不花验证的钱 —— 一轮只验
+   * 一个提案，把那个额度花在已知答案上，等于这一轮什么都没试。
+   */
+  readonly prior?: PriorAttempts | undefined;
 }
 
 export interface VerifyCandidatesResult {
@@ -76,6 +84,8 @@ export async function verifyCandidates(
   const rejected: Rejection[] = [];
   let winner: VerifyOutcome | undefined;
   let budgetStopped = false;
+  /** 本轮已经排上队的补丁 —— 两个失败模式可能落到同一份正文上（同一句话治两种病） */
+  const queued = new Set<string>();
 
   /**
    * 验一个提案；通过就记成赢家。
@@ -92,6 +102,30 @@ export async function verifyCandidates(
       rejected.push({ proposal, reason: protectWhy });
       return;
     }
+    // 两次去重都排在花钱之前，理由各不相同：
+    // - 跨轮：同一份资产上逐字相同的补丁，上一次的结论就是这一次的结论（同资产、同用例、
+    //   同模型，差异只剩采样噪声）。重验一遍买到的是噪声，代价是这一轮唯一的验证额度。
+    // - 轮内：两个失败模式落到同一份正文上（「同一句话治两种病」是常见的提案形状），
+    //   验第二份等于把同一份补丁验两遍。
+    const dup = duplicateOf(input.prior, proposal);
+    if (dup !== undefined) {
+      rejected.push({
+        proposal,
+        reason:
+          `与第 ${dup.cycleId} 轮验过的提案逐字相同，资产指纹也没变` +
+          `（那次：${dup.reason}）—— 重验只会得到同一份结论，换一个方向再提`,
+      });
+      return;
+    }
+    const key = patchKey(proposal.patch);
+    if (queued.has(key)) {
+      rejected.push({
+        proposal,
+        reason: '本轮另一条候选与它逐字相同（不同失败模式落在了同一份正文上），不重复验',
+      });
+      return;
+    }
+    queued.add(key);
     if (spending.exceeded()) {
       budgetStopped = true;
       rejected.push({

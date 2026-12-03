@@ -4,6 +4,7 @@ import { findAsset } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { type GateOptions, gate } from '../../evals/gate/gate.js';
+import { casesFor, pt } from '../../evals/gate/power.js';
 import { significance } from '../../evals/gate/significance.js';
 import { flakyCases } from '../../evals/report/history.js';
 import { noisyRouteNote, routeDropNote } from '../../evals/report/route-slices.js';
@@ -193,13 +194,19 @@ export function whyNotWorthAccepting(
      */
     const sig = significance(outcome.baseline, outcome.candidate);
     if (sig === undefined || !sig.improved) {
+      const delta = outcome.gate.passRateDelta;
+      // 这里不再写「加大 --repeat」：那买的是测量精度，不是覆盖。评审 §1.3 的结论是
+      // N（用例数）与 R（采样数）对 se 的贡献完全对称，而只有 N 扩大泛化范围 ——
+      // 一句「加采样」会把人的下一步引到「同一条用例多跑几次」，那既贵又更容易过拟合。
       const detail =
         sig === undefined
           ? '两边采样数不一致或缺失'
-          : `${sig.baseRate} → ${sig.candRate}，单侧精确检验 p=${sig.p.toFixed(3)}（需 ≤0.05）`;
+          : `${sig.baseRate} → ${sig.candRate}，单侧精确检验 p=${sig.p.toFixed(3)}（需 ≤0.05）；` +
+            `这份设计（${sig.cases} 条 × ${sig.perCase} 次）的可检出下限是 ${pt(sig.mdd)}`;
+      const advice = sig === undefined ? '' : `要确认它，约需 ${casesFor(delta, sig)} 条用例；`;
       return withNoise(
-        `通过率涨了 ${(outcome.gate.passRateDelta * 100).toFixed(1)}pt，但没有任何用例由挂变过，` +
-          `而且这个涨幅撑不起结论（${detail}）—— 加大 --repeat 再判，别把一次抽样波动写进账本`,
+        `通过率涨了 ${(delta * 100).toFixed(1)}pt，但没有任何用例由挂变过，` +
+          `而且这个涨幅撑不起结论（${detail}）—— ${advice}别把一次抽样波动写进账本`,
         note,
       );
     }

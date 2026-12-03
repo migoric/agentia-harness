@@ -28,6 +28,7 @@ import { lessonsOf } from '../record/ledger.js';
 import type { CycleReport, LessonEntry } from '../types.js';
 import type { CycleSink } from './cycle-sink.js';
 import { makeSink } from './cycle-sink.js';
+import { type PriorAttempts, priorAttempts } from './prior-attempts.js';
 
 export interface OpenedCycle {
   readonly cycleId: string;
@@ -42,6 +43,13 @@ export interface OpenedCycle {
   readonly minReduction: number;
   readonly lessons: readonly LessonEntry[];
   readonly successes: readonly SuccessEntry[];
+  /**
+   * 同一份资产上**验过、没成**的补丁（逐字比对）。
+   *
+   * 与 lessons / successes 同一次读取、同样在花钱之前读：它的唯一用途是
+   * 「别把这一轮唯一的验证额度花在已知答案上」，所以必须在验候选**之前**拿到。
+   */
+  readonly prior: PriorAttempts;
   /** 整份报告（审计要看到全部用例） */
   readonly fullBaseline: EvalReport;
   /** train 视图 —— 归因与候选排序只准看它 */
@@ -103,6 +111,9 @@ export async function openCycle(opts: CycleOptions): Promise<OpenedCycle> {
   // 正向那一半（A3）：这个工程里成立过的改动。与教训同一次读取、同样在花钱之前 ——
   // 账本坏了要在跑评测**之前**炸，而不是等提完案才发现
   const successes = successesOf(opts.config);
+  // 同一份资产上验过的补丁（跨轮去重）。读它排在跑基线之前，理由与上面两条相同：
+  // 它是一次「别花钱」的判断，读到坏记录也要在评测钱花掉之前炸
+  const prior = priorAttempts(opts.config, opts.assets.fingerprint);
 
   const fullBaseline = await runSuite({
     config: opts.config,
@@ -129,6 +140,7 @@ export async function openCycle(opts: CycleOptions): Promise<OpenedCycle> {
     minReduction,
     lessons,
     successes,
+    prior,
     fullBaseline,
     baseline: views.train,
     holdoutBaseline: views.holdout,

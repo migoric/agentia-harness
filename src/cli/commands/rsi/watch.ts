@@ -186,6 +186,10 @@ export async function watchCommand(
         }
         const tick: RoundTick = {
           accepted: first.accepted.length,
+          // 回流条数单独报：零采纳但回流了，下一轮的判据已经变了（见 `RoundTick.promoted`）
+          ...(first.holdoutBatch?.promoted === undefined
+            ? {}
+            : { promoted: first.holdoutBatch.promoted.length }),
           costUsd: first.costUsd,
           costKnown: first.costKnown,
           ...(stopOf(first, result.stopReason) !== undefined

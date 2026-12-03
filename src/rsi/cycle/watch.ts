@@ -29,6 +29,14 @@ import { type AcquiredLock, acquireWorkerLock, HEARTBEAT_MS } from '../record/wo
 export interface RoundTick {
   /** 这一轮采纳了几条（≥1 才算「有推进」） */
   readonly accepted: number;
+  /**
+   * 这一轮有几条留出用例**回流成了 train**（`promote.ts`）。
+   *
+   * 与 `accepted` 并列而不是合并进它：回流不改变资产，但它改变了**下一轮的输入** ——
+   * 被抓到的场景从此进 train 判据，下一轮每个候选都要在它上面过。所以「零采纳」在
+   * 这一轮不等于「没有推进」，停止规则要分开看（与 `rounds.ts` 同一口径）。
+   */
+  readonly promoted?: number | undefined;
   readonly costUsd: number;
   readonly costKnown: boolean;
   /** 这一轮自己声明该停（预算用尽 / 没有失败样本 / 简化轮卡住 / 等人批） */
@@ -223,8 +231,9 @@ export async function runWatch(opts: WatchOptions): Promise<WatchReport> {
           stopReason = tick.stop;
           break;
         }
-        if (tick.accepted === 0) {
-          // 和 `runRounds` 同一个口径：没有推进就不再开下一轮。继续跑只会更贵，不会更聪明
+        if (tick.accepted === 0 && (tick.promoted ?? 0) === 0) {
+          // 和 `runRounds` 同一个口径：没有推进就不再开下一轮。继续跑只会更贵，不会更聪明。
+          // 例外也同一个：这一轮回流了留出用例 ⇒ 下一轮的判据变了，那是真推进
           stopReason = 'no_progress';
           break;
         }

@@ -394,6 +394,8 @@ describe('架构守卫', () => {
     'holdout-apply': 1,
     'cycle-calls': 1,
     'plan-gates': 1,
+    // 叶子：读历史 + 纯比较，不含判定、不写盘 —— 组合层（开一轮 / 验候选）都要用它
+    'prior-attempts': 1,
     'open-cycle': 2,
     'report-build': 2,
     'verify-candidates': 2,

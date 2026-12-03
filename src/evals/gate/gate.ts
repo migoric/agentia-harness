@@ -2,6 +2,7 @@ import { usd } from '../../util/usd.js';
 import type { EvalReport } from '../types.js';
 import { compareFacts } from './compare.js';
 import type { GateOptions, GateResult } from './gate-types.js';
+import { casesFor, designOf, detectionOf, pt, REPORTABLE_MDD } from './power.js';
 import { MIN_SIGNIFICANCE_SAMPLES, significance } from './significance.js';
 import { regressionVerdict } from './verdict.js';
 
@@ -33,10 +34,44 @@ export function gate(
     verdict.modelNote,
     sampleNoteOf(verdict.sampleRegressions ?? []),
     decidedNoteOf(baseline, candidate),
+    resolutionNoteOf(verdict, baseline, candidate),
   ].filter((s): s is string => s !== undefined);
   return notes.length === 0
     ? verdict
     : { ...verdict, reason: `${verdict.reason}；${notes.join('；')}` };
+}
+
+/**
+ * 「这份结论的适用范围」—— 只挂在**声称没有退步**的那两条结论上。
+ *
+ * 正向否决不需要它：否决是「看见了才说的」，分辨率低只会让它更保守。需要它的恰好是
+ * 两个 `ok: true` 且非 `pass` 的 code —— `pass` 与 `case_regression_flaky`。它们说的
+ * 是「没看出问题」，而「没看出」的范围由这份设计的分辨率决定；不写出来，它会被读成
+ * 「确认没问题」，下一轮就去改提示词，而真正该做的是加用例。
+ *
+ * 门槛 `REPORTABLE_MDD` 之上的结论才挂：设计已经能看见 8pt 时，再补一句「只能看见
+ * 8pt」只是把真正要读的那句话稀释掉。
+ */
+function resolutionNoteOf(
+  v: GateResult,
+  baseline: EvalReport,
+  candidate: EvalReport,
+): string | undefined {
+  if (v.code !== 'pass' && v.code !== 'case_regression_flaky') return undefined;
+  // 早停/`--only` 让两边用例数不同时按交集算 —— 分辨率是「比了的那几条」的属性
+  const shared = v.sameCaseSet === false ? intersectionOf(baseline, candidate) : null;
+  const d = detectionOf(baseline, candidate, shared);
+  if (d === undefined || d.mdd < REPORTABLE_MDD) return undefined;
+  return (
+    `这份设计（${designOf(d)}）的可检出下限是 ${pt(d.mdd)} —— ` +
+    '比它小的差异没有被观测到，不等于不存在'
+  );
+}
+
+/** 两份报告同名的用例（保持基线顺序）；`resolutionNoteOf` 只在集合不同时用它 */
+function intersectionOf(baseline: EvalReport, candidate: EvalReport): readonly string[] {
+  const inCand = new Set(candidate.cases.map((c) => c.name));
+  return baseline.cases.map((c) => c.name).filter((n) => inCand.has(n));
 }
 
 /**
@@ -143,23 +178,27 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
       // 有重复采样、但下降没达到显著 ⇒ 不否决。
       //
       // 这是整条门里唯一「看见了退步却放行」的分支，所以理由必须写成可以被复核的
-      // 一句话，而不是「噪声」两个字：给出两边的次数、采样数、z 值。读的人要能立刻
-      // 判断「是我该加 --repeat，还是这条真的没退步」。
+      // 一句话，而不是「噪声」两个字：给出两边的次数、采样数、p 值，**以及这份设计
+      // 的分辨率**。最后那一项是 2026-12-03 补的 —— 没有它，「p=0.62 不显著」会被
+      // 读成「确认没退步」，而 3 条 × 3 次的设计只能看见 42pt 的位移；同一句话在
+      // 有分辨率之后才变成数据支持的那句：「小于 42pt 的差异这次没有被观测到」。
       //
-      // 采样量低于判显著的下限时**不给 z 值**：那个数在 n=2 时算得出来，但它撑不起
+      // 采样量低于判显著的下限时**不给 p 值**：那个数算得出来，但它撑不起
       // 「不显著」这个结论（见 `MIN_SIGNIFICANCE_SAMPLES`）—— 写出来会被人当成判据。
+      const design = `${sig.cases} 条用例 × ${sig.perCase} 次采样`;
       const why = sig.underpowered
-        ? `各采样 ${sig.samples} 次，低于判显著的下限 ${sig.minSamples} —— 这次下降既不能` +
-          '判退步、也证明不了没问题，按点估计放行并记录'
-        : `但统计上不足以判为退步（单侧精确检验 p=${sig.p.toFixed(3)}，需 ≤0.05）—— ` +
-          '按通过处理，下降已记录';
+        ? `但各采样只有 ${sig.samples} 次，低于判显著的下限 ${sig.minSamples} —— ` +
+          '这次下降既不能判退步、也证明不了没问题，按点估计放行并记录'
+        : `但单侧精确检验 p=${sig.p.toFixed(3)}（需 ≤0.05），这次下降在噪声水平之内`;
+      const need = casesFor(Math.abs(passRateDelta), sig);
       return {
         ...common,
         ok: true,
         code: 'pass_rate_dropped_not_significant',
         reason:
           `通过率下降 ${(Math.abs(passRateDelta) * 100).toFixed(1)}pt（${sig.baseRate} → ${sig.candRate}，` +
-          `${why}。想让它成为判据就把 --repeat 加大到 ${Math.max(sig.minSamples, sig.samples + 1)}+`,
+          `${why}。这份设计（${design}）的可检出下限是 ${pt(sig.mdd)}；要让它成为判据，` +
+          `得让设计看见这个量级 —— 约需 ${need} 条用例（加 --repeat 只降测量噪声，不加覆盖）`,
       };
     }
     return {

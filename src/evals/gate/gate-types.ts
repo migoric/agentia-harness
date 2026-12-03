@@ -87,7 +87,9 @@ export interface GateResult {
      *
      * 单独一个 code 而不是并进 `pass`：`pass` 的意思是「没看出问题」，这个的意思是
      * 「看出了一个下降，但当前的采样量不足以支持结论」。两者的下一步不同 ——
-     * 后者该做的是加大 `--repeat`，而不是再改一版提示词。
+     * 后者该做的是**增加用例数**（N），而不是加大 `--repeat`（R）：两者对标准误的贡献
+     * 相同，但只有 N 扩大覆盖。`reason` 里带着这份设计的分辨率与所需用例数，那两个
+     * 数就是这一步的依据（见 `power.ts`）。
      */
     | 'pass_rate_dropped_not_significant'
     | 'cost_regression'

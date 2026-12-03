@@ -126,6 +126,10 @@ export async function runHoldoutStage(o: HoldoutStageOptions): Promise<HoldoutSt
       cases: pick.batch.cases,
       priorUses: pick.batch.used,
       enforced: progress.enforced,
+      // 结构化的回流清单：`reason` 里那句话是给人读的，这个是给 `--rounds` 的
+      // 停止规则读的（「下一轮的输入变了没有」）。两处都写不是重复 ——
+      // 一处是叙述、一处是判据，合起来才既能审计又能自动决定收不收工
+      promoted: promote.promoted.map((c) => c.name),
     },
   };
 }

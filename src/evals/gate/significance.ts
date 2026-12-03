@@ -1,4 +1,5 @@
 import type { EvalReport } from '../types.js';
+import { minDetectable, sampleTotals } from './power.js';
 
 /**
  * 「这次变化是真的吗」—— 唯一一处给门的判定加统计前提的地方。
@@ -9,17 +10,18 @@ import type { EvalReport } from '../types.js';
  */
 
 /**
- * 判「显著」的采样下限。
+ * 判「显著」的采样下限 —— **只回答「这个 p 值算不算数」，不回答「这份数据看得见什么」**。
  *
  * 2 次采样能算出一个 p 值，但那个数撑不起「不显著 ⇒ 没问题」的结论：一条用例只有
- * 两个观测时，3 次里掉 1 次就让汇总掉 33pt，而任何检验在这个尺度上都只能给出
- * 「什么也证明不了」—— 二项分布在 n=2 上最多只有 3 个取值，最小的单侧 p 也有 0.25。
- * 于是 n=2 的实际效果是**更容易把真退步判成噪声**，方向与门「宁可错拒、不可放过」
- * 的取舍相反。
+ * 两个观测时，3 次里掉 1 次就让汇总掉 33pt，而二项分布在 n=2 上最多 3 个取值，
+ * 最小的单侧 p 也有 0.25。于是 n=2 的实际效果是**更容易把真退步判成噪声**，
+ * 方向与门「宁可错拒、不可放过」的取舍相反。
  *
- * 3 是能同时做两件事的下限：一条用例内部出现「部分失败」（3 次里 1 次挂）时，
- * 汇总里至少有 33% 的位移，检验才有机会过临界值。要更稳就继续加，这个数只保证
- * 「不算白跑」。
+ * 但 3 这个数**不保证精度**，此前这段注释写的「3 是能同时做两件事的下限」是错的
+ * （2026-12-03 的评审 §1.4 把功效算了一遍）：3 条用例 × 3 次采样、p≈0.85 时，
+ * 单侧 α=0.05、power=0.8 下的最小可检出位移是 **41.8pt** —— 那是「一条用例整条崩」
+ * 的量级，不是「轻微过拟合」。真正的分辨率由 `power.ts` 现算，随结论一起输出；
+ * 这个常量只拦「连 p 值都不该被引用」的情形。
  */
 export const MIN_SIGNIFICANCE_SAMPLES = 3;
 
@@ -54,6 +56,24 @@ export interface SignificanceResult {
    */
   readonly z: number;
   readonly samples: number;
+  /**
+   * 参与比对的**用例条数**。
+   *
+   * 与 `samples` 并列而不是只给一个：`p` 回答的是「通过率这个边际量变了没」，
+   * 而`样本数 / 用例数`才是「每条用例被采了几次」。读结论的人要能一眼看出
+   * 「9 个样本」到底是 9 条用例各跑 1 次，还是 3 条各跑 3 次 —— 前者是覆盖，
+   * 后者是精度，而两者的可信范围差得很远。
+   */
+  readonly cases: number;
+  /** 每条的采样数（各条不一致时是平均值） */
+  readonly perCase: number;
+  /**
+   * 这份设计的**最小可检出位移**（比例分量）。见 `power.ts`。
+   *
+   * 它与 `p` 必须成对出现：只给 p，「不显著」就会被读成「没退步」；给出 mdd，
+   * 同一句话变成「小于 mdd 的差异这次没有被观测到」—— 那才是数据支持的那句话。
+   */
+  readonly mdd: number;
   readonly baseRate: string;
   readonly candRate: string;
 }
@@ -77,6 +97,13 @@ export interface SignificanceResult {
  * 4. **采样数 < `MIN_SIGNIFICANCE_SAMPLES` 时如实标 `underpowered`**，两个布尔都给
  *    false，不给「不显著」这个结论 —— 见那个常量的注释。调用方必须读 `underpowered`
  *    才知道自己拿到的是「没差异」还是「测不出来」。
+ *
+ * 口径的**适用范围**必须一起说（2026-12-03 评审 §1.3 的结论）：`p` 是按**采样次数**
+ * 算的，它检验的是「通过率这个边际量变了没」，不是「有几条用例真的变差了」。9 个样本
+ * 来自 3 条用例时，这三条不是 9 次独立观测 —— 它们共享同一份资产与同一段提示词，
+ * 只是采样温度不同。所以 p 小只说明**边际量**动了，泛化要靠布尔翻转（`regressedCases`）
+ * 与留出集。同一条理由也解释了为什么「加用例」比「加采样」值：两者对 se 的贡献相同，
+ * 只有前者扩大覆盖。分辨率由 `mdd` 随结论一起给出。
  */
 export function significance(
   baseline: EvalReport,
@@ -87,8 +114,8 @@ export function significance(
   const cs = candidate.samples;
   if (bs === undefined || cs === undefined || bs < 2 || bs !== cs) return undefined;
 
-  const b = countSamples(baseline, shared);
-  const c = countSamples(candidate, shared);
+  const b = sampleTotals(baseline, shared);
+  const c = sampleTotals(candidate, shared);
   if (b === undefined || c === undefined) return undefined;
 
   const diff = c.passed / c.total - b.passed / b.total;
@@ -113,6 +140,9 @@ export function significance(
     p,
     z,
     samples: bs,
+    cases: b.cases,
+    perCase: Math.max(1, Math.round(b.total / b.cases)),
+    mdd: minDetectable(b.passed + c.passed, b.total + c.total, Math.max(b.total, c.total)),
     baseRate: `${b.passed}/${b.total}`,
     candRate: `${c.passed}/${c.total}`,
   };
@@ -174,30 +204,4 @@ function fisherTail(
     if (tailSide(k)) tail += w;
   }
   return total === 0 ? 0 : Math.min(1, tail / total);
-}
-
-/**
- * 一份报告在**指定用例**上的样本级统计；缺少 `samples`（老报告）时返回 undefined。
- *
- * `shared` 为 null 时统计全量。被点名的用例缺 `samples` 也算不知道 —— 交集里混进
- * 一条没采样的用例，两个总数就不再是同一把尺子。
- */
-function countSamples(
-  r: EvalReport,
-  shared: readonly string[] | null,
-): { readonly passed: number; readonly total: number } | undefined {
-  if (r.samples === undefined) return undefined;
-  const names = shared === null ? null : new Set(shared);
-  let passed = 0;
-  let total = 0;
-  let seen = 0;
-  for (const c of r.cases) {
-    if (names !== null && !names.has(c.name)) continue;
-    if (c.samples === undefined) return undefined;
-    seen++;
-    total += c.samples;
-    passed += c.passedSamples ?? (c.passed ? 1 : 0);
-  }
-  if (names !== null && seen !== names.size) return undefined;
-  return total > 0 ? { passed, total } : undefined;
 }

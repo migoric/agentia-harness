@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { gate } from '../../src/evals/gate/gate.ts';
+import { casesFor } from '../../src/evals/gate/power.ts';
 import { significance } from '../../src/evals/gate/significance.ts';
 import { summarize, wilsonInterval } from '../../src/evals/report/report.ts';
 import { aggregateSamples } from '../../src/evals/run/sample.ts';
@@ -251,7 +252,10 @@ describe('gate × 重复采样', () => {
     assert.equal(g.ok, true, '样本不足时不该否决');
     assert.equal(g.code, 'pass_rate_dropped_not_significant');
     assert.match(g.reason, /精确检验 p=\d\.\d+/);
-    assert.match(g.reason, /--repeat/, '要告诉人下一条路是加大采样');
+    // 「不显著」必须带着分辨率与「要多少条用例」一起出现，否则会被读成「没退步」
+    assert.match(g.reason, /可检出下限是 \d+\.\dpt/);
+    assert.match(g.reason, /约需 \d+ 条用例/);
+    assert.match(g.reason, /--repeat 只降测量噪声/, '采样不是扩大覆盖那条路');
   });
 
   it('显著的下降 ⇒ 照旧否决，理由里带次数', () => {
@@ -333,6 +337,78 @@ describe('gate × 重复采样', () => {
     const g = gate(base, cand);
     assert.equal(g.code, 'case_regression');
     assert.deepEqual(g.sampleRegressions, ['b'], 'a 已经进 regressedCases 了');
+  });
+});
+
+describe('统计分辨率（「没看出退步」的适用范围）', () => {
+  it('significance 把设计一起带出来：几条用例、每条几次、能看见多大', () => {
+    const base = sampled([
+      { name: 'a', samples: 3, passed: 3 },
+      { name: 'b', samples: 3, passed: 3 },
+      { name: 'c', samples: 3, passed: 2 },
+    ]);
+    const cand = sampled([
+      { name: 'a', samples: 3, passed: 2 },
+      { name: 'b', samples: 3, passed: 3 },
+      { name: 'c', samples: 3, passed: 2 },
+    ]);
+    const sig = significance(base, cand);
+    assert.ok(sig !== undefined);
+    assert.equal(sig.cases, 3, '样本数 9 不等于 9 条用例');
+    assert.equal(sig.perCase, 3);
+    // 8/9 在 p≈0.85 时最小可检出 41.8pt（评审 §1.4 的那个数）
+    assert.ok(sig.mdd > 0.3 && sig.mdd < 0.55, `mdd 实际 ${sig.mdd}`);
+  });
+
+  it('「通过」后面挂上可检出下限 —— 否则「没看出问题」会被读成「确认没问题」', () => {
+    const base = sampled([
+      { name: 'a', samples: 3, passed: 3 },
+      { name: 'b', samples: 3, passed: 3 },
+      { name: 'c', samples: 3, passed: 2 },
+    ]);
+    const sig = significance(base, base);
+    assert.ok(sig !== undefined);
+    const g = gate(base, base);
+    assert.equal(g.code, 'pass');
+    // 数值与 `significance()` 同源：两处各算一遍，迟早一个改了另一个没改
+    assert.ok(g.reason.includes(`可检出下限是 ${(sig.mdd * 100).toFixed(1)}pt`), g.reason);
+    assert.match(g.reason, /3 条用例 × 3 次采样/);
+    assert.match(g.reason, /不等于不存在/);
+    // 3 条 × 3 次的设计看不见 40pt 以下的位移 —— 这是「没退步」真正的适用范围
+    assert.ok(sig.mdd > 0.35 && sig.mdd < 0.45, `mdd 实际 ${sig.mdd}`);
+  });
+
+  it('设计够细（20 条 × 3 次）就不再多说一句 —— 附注只该出现在需要它的地方', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      name: `c${i}`,
+      samples: 3,
+      passed: 3,
+    }));
+    const g = gate(sampled(rows), sampled(rows));
+    assert.equal(g.code, 'pass');
+    assert.doesNotMatch(g.reason, /可检出下限/);
+  });
+
+  it('否决不挂分辨率：否决是「看见了才说的」，分辨率低只让它更保守', () => {
+    const base = sampled([{ name: 'a', samples: 3, passed: 3 }]);
+    const cand = sampled([{ name: 'a', samples: 3, passed: 0 }]);
+    const g = gate(base, cand);
+    assert.equal(g.code, 'case_regression');
+    assert.doesNotMatch(g.reason, /可检出下限/);
+  });
+
+  it('要看见的位移减半 ⇒ 需要的用例数翻四倍（mdd ∝ 1/√N）', () => {
+    const d = { mdd: 0.4, cases: 3 };
+    assert.equal(casesFor(0.2, d), 12);
+    assert.equal(casesFor(0.4, d), 3, '正好是分辨率本身 ⇒ 现有条数就够');
+    assert.equal(casesFor(0.1, d), 48);
+  });
+
+  it('两端比例不失真：全过时分辨率仍是一个有限数（半次伪计数）', () => {
+    const base = sampled([{ name: 'a', samples: 3, passed: 3 }]);
+    const sig = significance(base, base);
+    assert.ok(sig !== undefined);
+    assert.ok(Number.isFinite(sig.mdd) && sig.mdd > 0.1, `mdd 实际 ${sig.mdd}`);
   });
 });
 

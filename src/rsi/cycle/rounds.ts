@@ -21,11 +21,14 @@ import type { CycleReport, StageHook } from '../types.js';
  *
  * 三条停止条件，各有各的理由：
  *
- * 1. **没有可采纳的改动就停**。继续跑只会在同一批失败上提同一批方案（账本已经
- *    记下了这些方向，下一轮只会更贵不会更聪明）。这不是失败，是「这轮已经到底了」。
+ * 1. **没有可采纳的改动、也没有新信息就停**。继续跑只会在同一批失败上提同一批方案。
+ *    但「零采纳」本身不是充分的停止理由：被留出集拒掉的轮次会把抓到的用例**回流成
+ *    train**（`promote.ts`），那等于给下一轮换了一批判据 —— 此时收工是把刚买到的东西
+ *    丢掉（见下面 `holdoutBatch.promoted` 那一段）。判据是「下一轮的输入变没变」，
+ *    不是「这一轮采纳了几条」。
  * 2. **预算用完就停**。`maxCostUsd` 是**整次运行**的上限，跨轮共享 —— 每轮各自
  *    重置的话，`--rounds 5 --max-cost 1` 会花掉 5 美元，而配置里写的是 1。
- * 3. **跑满 N 轮**。正常收尾。
+ * 3. **跑满 N 轮**。正常收尾 —— 它同时是第 1 条例外的上界，所以回流不可能让循环空转。
  *
  * 刻意**不**做的事：不自动回滚（那是 `rsi regress --revert` 的职责，且要过指纹
  * 校验）、不在轮与轮之间重跑 holdout（留出集只该在候选选定后验一次，反复验就
@@ -116,6 +119,30 @@ export interface RoundsReport {
   readonly tokens: number;
 }
 
+/**
+ * 零采纳之后该不该收工 —— `undefined` = 不该，还有下一轮可跑。
+ *
+ * 判据是「**下一轮的输入**变没变」，不是「这一轮采纳了几条」。被留出集拒掉的轮次会把
+ * 抓到的用例回流成 train（`promote.ts`）：那些用例从此进 `trainCases`，下一轮每个候选
+ * 都要在它们上面过一遍。此时收工等于把刚买到的判据丢掉 —— 此前就是这样，回流写进了
+ * 磁盘，下一轮却要等人手动 `rsi run`。
+ *
+ * 不需要新开关兜底：`--rounds` 是上界，回流是**消耗制**的（每批留出集只用一次），
+ * 能回流的次数被 phase 数封死，循环不可能空转。
+ *
+ * 抽成函数是为了可测：这条规则一年改三次（「零采纳即停」→「有回流就再跑一轮」），
+ * 而每次改都只有跑一遍真模型才测得出来，那等于没人测。
+ */
+export function stopReasonOf(report: CycleReport): RoundStopReason | undefined {
+  if (report.accepted.length > 0) return undefined;
+  if ((report.holdoutBatch?.promoted ?? []).length > 0) return undefined;
+  // 简化轮零采纳要单独说：这不是「改不动了」，是「这一轮被配额限定为只许删，
+  // 而模型没交出可用的删除」。两者的下一步完全不同（继续提 vs 人去删/放宽配额），
+  // 混成 no_progress 会让人对着一个"再跑一次"永远不会变的结果反复重跑
+  if (report.shrink?.required === true) return 'shrink_stalled';
+  return report.modes.length === 0 ? 'no_failures' : 'no_progress';
+}
+
 export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
   if (!Number.isInteger(opts.rounds) || opts.rounds < 1) {
     throw new HarnessError('config.invalid', `rounds 必须是正整数（收到 ${opts.rounds}）`);
@@ -182,16 +209,9 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       stopReason = 'budget';
       break;
     }
-    if (report.accepted.length === 0) {
-      // 简化轮零采纳要单独说：这不是「改不动了」，是「这一轮被配额限定为只许删，
-      // 而模型没交出可用的删除」。两者的下一步完全不同（继续提 vs 人去删/放宽配额），
-      // 混成 no_progress 会让人对着一个"再跑一次"永远不会变的结果反复重跑
-      stopReason =
-        report.shrink?.required === true
-          ? 'shrink_stalled'
-          : report.modes.length === 0
-            ? 'no_failures'
-            : 'no_progress';
+    const why = stopReasonOf(report);
+    if (why !== undefined) {
+      stopReason = why;
       break;
     }
   }

@@ -6,10 +6,11 @@ import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config/index.ts';
-import { runRounds } from '../../src/rsi/cycle/rounds.ts';
+import { runRounds, stopReasonOf } from '../../src/rsi/cycle/rounds.ts';
 import { runCycle } from '../../src/rsi/loop.ts';
 import { LlmProposer } from '../../src/rsi/propose/propose.ts';
 import { lessonsOf } from '../../src/rsi/record/ledger.ts';
+import type { CycleReport } from '../../src/rsi/types.ts';
 import { checkRegression } from '../../src/rsi/verify/regress.ts';
 import { runCli } from '../support/cli.ts';
 
@@ -259,6 +260,68 @@ describe('runRounds —— 连续自进化', () => {
         }),
       /必须是正整数/,
     );
+  });
+});
+
+describe('零采纳之后该不该收工 —— 判据是「下一轮的输入变没变」', () => {
+  /** 只造判定要读的那几个字段；其余按「这一轮什么都没发生」填 */
+  function round(over: Partial<CycleReport>): CycleReport {
+    return {
+      cycleId: 'c1',
+      path: '.workspace/rsi/cycles/c1.json',
+      at: '2026-12-01T00:00:00.000Z',
+      // 默认「这一轮有失败模式可修」—— 零模式是另一条更早的收工理由
+      modes: [{ id: 'm:1', kind: 'wrong_answer', signature: 's' }] as never,
+      proposals: [],
+      verified: [],
+      accepted: [],
+      rejected: [],
+      baseline: undefined,
+      dryRun: false,
+      costUsd: 0,
+      costKnown: true,
+      budget: undefined,
+      ...over,
+    };
+  }
+
+  const batch = (promoted: readonly string[]) => ({
+    phase: 1,
+    cases: ['h1'],
+    priorUses: 0,
+    enforced: true,
+    promoted,
+  });
+
+  it('零采纳、也没有回流 ⇒ 收工（继续跑只会更贵，不会更聪明）', () => {
+    assert.equal(stopReasonOf(round({})), 'no_progress');
+  });
+
+  it('零采纳但回流了留出用例 ⇒ 再跑一轮（下一轮的 train 判据变了）', () => {
+    const r = round({ holdoutBatch: batch(['h1']) });
+    assert.equal(stopReasonOf(r), undefined);
+  });
+
+  it('回流是空数组（留出集通过了或认不准）⇒ 照旧收工 —— 空不等于有', () => {
+    assert.equal(stopReasonOf(round({ holdoutBatch: batch([]) })), 'no_progress');
+  });
+
+  it('采纳了就不再问回流的事', () => {
+    assert.equal(
+      stopReasonOf(round({ accepted: [{ id: 'p1' } as never], holdoutBatch: batch(['h1']) })),
+      undefined,
+    );
+  });
+
+  it('简化轮零采纳仍然是「卡住」而不是「没进展」—— 两者的下一步不同', () => {
+    const r = round({
+      shrink: { required: true, sinceShrink: 3, growth: 0.2, basis: 'cost' },
+    });
+    assert.equal(stopReasonOf(r), 'shrink_stalled');
+  });
+
+  it('一条失败模式都没有 ⇒ no_failures（不是「提了没成」）', () => {
+    assert.equal(stopReasonOf(round({ modes: [] })), 'no_failures');
   });
 });
 
