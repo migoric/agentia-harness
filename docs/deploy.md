@@ -130,6 +130,44 @@ NAS 的 Docker 套件能力是**残缺**的，这决定了部署形态。实测�
 `app.tar.gz`、工作区打进 `workspace.tar.gz`，容器首启解到宿主的 `./app` / `./workspace` 卷。
 compose 见 `deploy/nas/docker-compose.yaml`，与根上的那份是同一套环境变量语义。
 
+### 发版顺序：先部署验证，再升版本号
+
+版本号是**发布资产**（tag、GitHub Release、下游的依赖区间），构建标识只是「这份二进制来自
+哪个提交」。两件事混用的时候，验证的代价会被记在发行历史上 —— 为了在 NAS 上分辨「新代码
+跑起来没有」而先 `npm run bump`，等于让每一次验证都花掉一个号段。
+
+顺序固定为：
+
+```
+改动 → CHANGELOG 写进 `## [Unreleased]` → 打包部署 NAS
+     → 核对 /app/dist/BUILD 身份 + 跑验证判据 → 才 `npm run bump patch|minor` → publish → tag → Release
+```
+
+`npm run bump` 在文本上就等于「把 Unreleased 命名为一个版本号」，所以 `--bump` 会拒绝
+没有 `## [Unreleased]` 的 CHANGELOG（`scripts/version.mjs`）—— 升版之前那节必须已经存在，
+不是发版时现补。
+
+**身份靠 `dist/BUILD`，不靠版本号**（`scripts/build-stamp.mjs`，挂在 `npm run build` 里）：
+
+```
+0.11.0 431fdfe dirty agentia@0.11.2 2026-12-03T06:41:56.636Z
+  ↑      ↑       ↑        ↑              ↑
+版本   git sha  工作区   实装的上游    构建时刻
+```
+
+四个读法：
+
+| 读到什么 | 说明 |
+| --- | --- |
+| 版本号与线上一致、`sha` 变了 | **正常**：这是「还没升版的验证包」，正是这条流程想要的形状 |
+| `dirty` | 这份包来自**未提交**的工作区 —— 它不对应任何提交，验证结论也只对那一坨代码成立 |
+| `agentia@x.y.z` | 行为的一半来自上游；`package.json` 写的是区间，实装版本只有这里读得到 |
+| 两次 `sha` 相同、时刻不同 | 中间重建过一次（不是新提交），排查「明明改了没生效」时先看这一条 |
+
+NAS 上核对：`unc file cat /app/dist/BUILD`（小文件，默认 `--format json` 就够）。这一行替代了
+以前那句「靠新功能有没有出现反推」——0.10.2 同版本重部署时就是那么干的（见下文那两条
+「重部署记录」），代价是「判据说不清」和「为了说清而升版」两件事同时发生。
+
 ### 打包
 
 ```bash
@@ -413,41 +451,6 @@ file or directory`，即使目录可写、文件存在），这条路径只能�
    `json.load` 直接报 `Extra data`。取日志用 `--format raw`。
 2. **`/ws/logs` 是独立挂载**（宿主 `agentia-harness-rsi/logs`），不是 `/ws/logs` 子目录 ——
    坑 5 说的就是这个，这次又从 `/ws/logs/...` 取了一次，返回 0 字节。
-
-### 重部署记录：0.10.2 → 0.11.0（2026-12-03 11:50）
-
-只换 `app.tar.gz`（2,571,675 B，与本地 `ls -l` 逐字节一致），工作区不动。这次版本号真的
-变了，所以判据不用再靠「新功能有没有出现」推断 —— `run.sh` 第一行就打
-`node -p "require('/app/package.json').version"`，而轮次记录里 `baseline.harnessVersion`
-是第二个独立出处。
-
-| 项 | 值 |
-|---|---|
-| `/app/package.json` | `0.11.0`（`@migor/agentia@^0.11.2`、`agentia-pg@^0.11.2`、`pg@^8.23.1`） |
-| 新代码文件 | `dist/evals/gate/power.js`、`dist/rsi/cycle/prior-attempts.js` 都在（0.10.2 没有） |
-| 看板日志 | 「解开运行时包到 /app」→ 回填 `报告 12 / 轮次 14 / 账本 5`，全 `未变`；`RUNNING`（2 个） |
-| 批处理 | 首行 `代码版本: 0.11.0`；轮次记录 `harnessVersion: 0.11.0`、`models: ["deepseek-v4-flash"]` |
-
-批处理（`--repeat 3 --max-tokens 500000`，总 292s）：
-
-| 工程 | 用时 | token | 结果 |
-|---|---:|---:|---|
-| `rsi-warehouse` | 264s | 154,459 | 门 PASS（修好 1 条 `wh01-restock`、+100pt、token +2.1%），留出集仍不可用 ⇒ `rc=1` |
-| `rsi-subscription` | 28s | — | 「没有失败样本，无需改进」，`rc=0` |
-
-三条读数：
-
-- **同工程对照 0.10.2**：289s / 162,096 → 264s / 154,459（token −4.7%）。**n=1，不作结论**，
-  只说明新版本没有变慢或变贵；真正的效能证据仍是本地那组 500 份记录的 7.3×。
-- **`rsi-subscription` 变成「没有失败样本」是好事**：上一轮采纳的 `refund_prorate` 落在
-  工作区资产上，这一轮的基线直接全绿 —— 74s → 28s 省下的正是「去修一个已经修好的东西」。
-  这也说明采纳是真落盘了，不是只在日志里。
-- **留出集第 1 批仍然耗尽**（同一批 2026-12-02 用掉）。`rc=1` 是设计的后果，不是回归：
-  该工程只有 `phase: 1` 一批，一轮之后就没有可用的验收集。
-
-**没被这次跑到的路径**：判重（`prior-attempts`）与留出集判拒即停、回流成 train —— 这轮
-只有一个提案、且卡在「没有可用留出集」之前。这三条只有单测覆盖（NAS 上未真机触发）。
-要真机触发，得给 `rsi-warehouse` 补一批 `phase: 2` 的留出集用例。
 
 ### 重部署记录：0.10.2 → 0.11.0（2026-12-03 11:50）
 

@@ -164,6 +164,13 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
 
 - 任何改动都要跑 `npm run check`（typecheck + lint + 全部测试 + build）。新增能力必须
   带来可断言的断言 —— 只测「没抛错」不算测试。
+- **版本号是发布资产，不是构建标识**。要上 NAS 验证一份改动，**不要先 `bump`**：
+  `dist/BUILD`（`scripts/build-stamp.mjs`）带着 `版本 / git sha / clean-dirty /
+  实装的上游 agentia 版本 / 构建时刻`，同版本的两个构建靠它区分。顺序固定为
+  **改动 → CHANGELOG 的 `## [Unreleased]` → 打包部署 → 核对 BUILD + 跑验证判据 →
+  `npm run bump` → publish → tag**。理由：npm 的版本发出去撤不回来，而「验证」这件事
+  不该消耗可发布的号段；0.10.2 那次同版本重部署的判据只能靠「新功能有没有出现」反推，
+  正是没有构建戳时把这两件事混用的代价（见 `docs/deploy.md`）。
 - 动了 `run/`、`server/`、`integrations` 相关的东西，**再跑一次 `npm run e2e:offline`**：
   它覆盖的是注入客户端碰不到的那一层（fetch / SSE / 重试 / usage→成本）。
 - **L2 的测试要断言「拒绝时文件没被动过」**，不能只断言「抛了 code.conflict」：
