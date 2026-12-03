@@ -99,6 +99,19 @@
 
 ### 5.2 DDL
 
+> **这一节是 0.5.1 落地之前的提案稿，不是现在的库。** 实现时改了四处大的：表名统一加
+> `harness_` 前缀、`meta` 换成 `harness_migration`、新增 `harness_workspace` 与
+> `harness_rsi_spend`、若干列的类型也对不上（`cost_usd real` → `numeric(14,6)`、
+> `patch_json text` → `patch jsonb`、`rsi_cycle_accepted` → `harness_rsi_accepted`）。
+> 保留它是因为下面的「实现差异」四条正是**对着它**写的。
+>
+> **要看真实的表，读 [`schema.sql`](./schema.sql)** —— 那份由 `npm run db:ddl` 从
+> `src/store/schema.ts` 的 `MIGRATIONS` 生成，并有断言逐列比对
+> （`tests/store/ddl.test.ts`）与防落后检查（`db:ddl --check`，在 `npm run check` 里）。
+> 它已在真 PG 18 上验过：建独立库灌一遍，`pg_dump --schema-only` 与生产库（迁移建的）
+> 逐字节相同，只差 pg_dump 每次随机的 `\restrict` 会话令牌。做法见 `deploy.md`
+> 「库表：迁移自动建」。
+
 ```sql
 create table meta (
   key   text primary key,

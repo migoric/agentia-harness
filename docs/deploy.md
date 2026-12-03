@@ -83,6 +83,54 @@ docker compose exec harness node /app/dist/cli.js db status --root /workspace  #
 生产上更常见的是：`rsi` / `eval --save` 写文件 → 定时 `db sync`（cron 或 sidecar）。
 看板自己**从不写库**——它是只读的，库里没数据就是没数据，不会替你造。
 
+### 库表：迁移自动建，DDL 在 `docs/schema.sql`
+
+**不需要手工建表。** `docker/entrypoint.sh` 的第一步就是 `db migrate`（幂等，同时兼作
+「等库起来」的探针）—— 表、索引、视图都由 `src/store/schema.ts` 的 `MIGRATIONS` 建出来，
+一次到位。所以「部署缺表」不会发生；真起不来是 `DATABASE_URL` 没配对，容器会以退出码
+2 停下并说明是配置错，不是缺 DDL。
+
+需要一份能交给别人的表结构时，读 `docs/schema.sql`：
+
+```bash
+npm run db:ddl             # 从 MIGRATIONS 重新生成（改了 schema 一定要跑）
+npm run db:ddl -- --check  # 只比对；落后就非零退出（已挂在 npm run check 末尾）
+```
+
+那份文件服务四种场景：DBA 审阅、只给 DDL 的托管环境手工建库、给只读账号 `grant select`
+前查表名、以及「库里实际结构 vs 迁移跑全了没有」的比对基准。九个对象一眼可见：
+`harness_migration` / `harness_eval_run` / `harness_eval_case` / `harness_rsi_cycle` /
+`harness_rsi_verified` / `harness_rsi_accepted` / `harness_rsi_journal` /
+`harness_rsi_spend` / `harness_workspace`，外加视图 `harness_journal_live`。
+
+它是**生成**的，不是手写的 —— 手抄的第二份文档一定会漂。前车之鉴就在
+`docs/storage.md` §5.2：那份 0.5.1 之前的提案期 DDL 里表名还叫 `eval_run`、没有
+`harness_` 前缀、缺两张表，而它看上去一直是「文档」。现在三处钉住不漂：
+`db:ddl --check`（文件 vs 源码）、`tests/store/ddl.test.ts`（DDL vs 迁移**逐列**比对）、
+以及文档里指向生成的这份。
+
+手工执行 `schema.sql` 之后仍建议跑一次 `db migrate` 补上 `harness_migration` 的记录；
+不跑也无害 —— 下次启动会重跑整段 SQL，全是 `if not exists` / `create or replace`。
+
+**这份 DDL 在真 PG 18 上验过**（不是只在 WASM 版的 PGlite 里跑过）。做法是在 NAS 上起一个
+一次性容器、`network_mode: container:<db 容器名>` 借用 db 容器的网络命名空间（db 没把 5432
+映射到宿主，但同一命名空间里 `127.0.0.1:5432` 直通）：
+
+```sh
+psql -d postgres -c "create database ddlcheck"
+psql -v ON_ERROR_STOP=1 -d ddlcheck -f schema.sql      # 零报错
+pg_dump --schema-only --no-owner --no-privileges --no-comments -d ddlcheck > a.sql
+pg_dump --schema-only --no-owner --no-privileges --no-comments -d harness  > b.sql
+diff a.sql b.sql                                        # 只差 pg_dump 的随机 \restrict 令牌
+```
+
+`b.sql` 那份是生产库（2026-11-29 起由 `db migrate` 建的）—— 两份逐字节相同，说明「照
+`schema.sql` 手工建出来的库」与「迁移建出来的库」在 PG 18 上是一回事：9 表 / 6 索引 /
+1 视图 / 13 约束。跑完记得 `drop database ddlcheck`，临时容器与目录一并删掉。
+
+CI 里的 `tests/store/ddl.test.ts` 仍走 PGlite（CI 没有 PG 实例，WASM 版够用来逐列比对）；
+真 PG 这一步是交付前的一次性验证，不进流水线。
+
 ## 五、日常运维
 
 | 动作 | 命令 | 备注 |
