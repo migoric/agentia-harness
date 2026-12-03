@@ -59,9 +59,10 @@ const header = `-- 读数库 DDL（PostgreSQL）—— 由 \`npm run db:ddl\` �
 --   3. 授权：给只读账号 \`grant select\` 之前，得先知道表有哪些；
 --   4. 比对：库里实际结构 vs 这份文件 = 「迁移跑全了没有」的答案。
 --
--- 手工执行是安全的：所有语句都是 \`if not exists\` / \`create or replace\`，重复执行
--- 不改变结果。但执行完仍建议跑一次 \`harness db migrate\`，让它把 \`harness_migration\`
--- 的记录补上 —— 否则下次启动会重跑一遍整段 SQL。幂等所以无害，只是白跑。
+-- 手工执行是安全的：每条语句都幂等（\`if not exists\` / \`if exists\` / \`create or replace\`），
+-- 重复执行不改变结果。但执行完仍建议跑一次 \`harness db migrate\`，让它把
+-- \`harness_migration\` 的记录补上 —— 否则下次启动会重跑一遍整段 SQL。幂等所以无害，
+-- 只是白跑。
 --
 -- schema 版本：${SCHEMA_VERSION}（共 ${MIGRATIONS.length} 条迁移）
 --

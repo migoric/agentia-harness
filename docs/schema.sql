@@ -12,11 +12,12 @@
 --   3. 授权：给只读账号 `grant select` 之前，得先知道表有哪些；
 --   4. 比对：库里实际结构 vs 这份文件 = 「迁移跑全了没有」的答案。
 --
--- 手工执行是安全的：所有语句都是 `if not exists` / `create or replace`，重复执行
--- 不改变结果。但执行完仍建议跑一次 `harness db migrate`，让它把 `harness_migration`
--- 的记录补上 —— 否则下次启动会重跑一遍整段 SQL。幂等所以无害，只是白跑。
+-- 手工执行是安全的：每条语句都幂等（`if not exists` / `if exists` / `create or replace`），
+-- 重复执行不改变结果。但执行完仍建议跑一次 `harness db migrate`，让它把
+-- `harness_migration` 的记录补上 —— 否则下次启动会重跑一遍整段 SQL。幂等所以无害，
+-- 只是白跑。
 --
--- schema 版本：1（共 1 条迁移）
+-- schema 版本：2（共 2 条迁移）
 --
 -- 方言只支持 PostgreSQL（没有 SQLite 分支）：`timestamptz` / `bigint` / `jsonb`
 -- 一次写死。理由见 `docs/storage.md` §5.2「实现差异」。
@@ -202,3 +203,20 @@ create table if not exists harness_workspace (
   created_at   timestamptz not null default now(),
   last_sync_at timestamptz
 );
+
+-- migration 2: index-shape ══════════════════════════════════════════
+-- ── 索引与查询形状对齐 ──────────────────────────────────────────────
+-- ① 两条索引只付写放大、不产生读收益：
+--    harness_eval_case 的查询恒带 run_id（主键 (run_id, name) 的前缀已经覆盖）；
+--    harness_rsi_verified 恒带 cycle_id（主键 (cycle_id, proposal_id) 同样的前缀）。
+--    回填是对同一批文件反复 delete+insert，索引越多写放大越大。
+drop index if exists harness_eval_case_name;
+drop index if exists harness_rsi_verified_proposal;
+
+-- ② 列表与趋势的排序键是 coalesce(finished_at, ingested_at)（老报告没有
+--    finished_at，只能拿入库时刻兜底），而 (workspace, finished_at) 这个索引对
+--    **表达式**无效 —— 于是每条查询都退化成全表 sort。换成表达式索引，与查询逐字
+--    对齐；id 放在末位，让 order by 的同值兜底也能走索引。
+drop index if exists harness_eval_run_time;
+create index if not exists harness_eval_run_order
+  on harness_eval_run (workspace, (coalesce(finished_at, ingested_at)) desc, id desc);

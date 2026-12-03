@@ -47,9 +47,20 @@ export class PgStore implements ReadStore {
     const limit = clampLimit(q.limit);
     const offset = clampOffset(q.offset);
     const like = q.q === undefined || q.q.trim() === '' ? null : `%${q.q.trim()}%`;
+    // 列名显式列出，不用 `select *`：这张表的 `raw` 是一整份报告 JSON（平均十几 kB、
+    // 体积九成在 TOAST 里），而列表只要摘要。`*` 会把 20 行的 raw 一起搬出来 ——
+    // 实测列表 9.95 ms → 3.90 ms，占的是 I/O 不是 CPU。
+    //
+    // `count(*) over()` 决定了这条查询**绕不过全表**：窗口函数要在 limit 之前对每个
+    // 候选行算一次，所以 `harness_eval_run_order` 帮不上它（3000 行实测仍是 Seq Scan
+    // + top-N sort，3 ms）。不拆成「count + 分页」两条是因为 count 本身也是全表，
+    // 拆了只多一次往返 —— 索引是给 trend() 与不带窗口的查询用的。
     const res = await rows(
       this.client,
-      `select *, count(*) over() as total_count
+      `select name, finished_at, ingested_at, agent, model, schema_version,
+              total, passed, pass_rate, tokens, cost_usd, cost_known,
+              route_accuracy, route_cases, assets_fingerprint, duration_ms,
+              count(*) over() as total_count
          from harness_eval_run
         where workspace = $1
           and ($2::text is null or name ilike $2 or coalesce(agent, '') ilike $2 or coalesce(model, '') ilike $2)
@@ -67,7 +78,11 @@ export class PgStore implements ReadStore {
   async run(name: string): Promise<RunDetail | null> {
     const head = await rows(
       this.client,
-      'select * from harness_eval_run where workspace = $1 and name = $2',
+      `select id, name, finished_at, ingested_at, agent, model, schema_version,
+              total, passed, pass_rate, tokens, cost_usd, cost_known,
+              route_accuracy, route_cases, assets_fingerprint, cases_fingerprint,
+              duration_ms, content_hash, raw_path, raw
+         from harness_eval_run where workspace = $1 and name = $2`,
       [this.workspace, name],
     );
     const row = head[0];
@@ -125,9 +140,12 @@ export class PgStore implements ReadStore {
 
   async cycles(limit: number): Promise<readonly CycleSummary[]> {
     const n = clampLimit(limit, 50);
+    // 同 runs()：`raw` 是整份 cycle JSON（NAS 上平均 18 kB/行），50 行的列表会把
+    // 近 1 MB 的 TOAST 拉出来，而列表只画「哪一轮、验了几个、采纳了几个」。
     const res = await rows(
       this.client,
-      `select c.*,
+      `select c.cycle_id, c.at, c.dry_run, c.verified_count, c.accepted_count,
+              c.tokens, c.cost_usd, c.shrink,
               coalesce(array_agg(distinct a.proposal_id) filter (where a.proposal_id is not null), '{}') as accepted_ids,
               coalesce(array_agg(distinct v.target) filter (where v.target is not null), '{}') as targets
          from harness_rsi_cycle c
@@ -143,9 +161,12 @@ export class PgStore implements ReadStore {
   }
 
   async cycle(id: string): Promise<CycleDetail | null> {
+    // 详情页要 raw（"展开原始 JSON"），所以这里**保留**它 —— 单行，代价可接受；
+    // 要区分的是"单行详情带 raw"与"列表带 raw"，后者才是浪费。
     const head = await rows(
       this.client,
-      `select c.*,
+      `select c.id, c.cycle_id, c.at, c.dry_run, c.verified_count, c.accepted_count,
+              c.tokens, c.cost_usd, c.shrink, c.raw_path, c.raw,
               coalesce(array_agg(distinct a.proposal_id) filter (where a.proposal_id is not null), '{}') as accepted_ids,
               coalesce(array_agg(distinct v.target) filter (where v.target is not null), '{}') as targets
          from harness_rsi_cycle c

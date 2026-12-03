@@ -4,6 +4,26 @@
 
 格式：`## [版本] - 日期`，每条都说清「改了什么」与「为什么」。
 
+## [Unreleased]
+
+### 修正
+
+- **列表查询不再把 `raw` 拉出来。** `PgStore.runs()` / `cycles()` 原来是 `select *`，
+  而这两张表的 `raw` 是整份报告 / 轮次 JSON（NAS 上 cycle 平均 18 kB 一行），
+  体积九成在 TOAST 里。列表只画摘要，却把 20～50 行正文一起搬出库：实测报告列表
+  9.95 ms → 3.90 ms。改成显式列名（详情页 `run()` / `cycle($id)` 仍然取 raw，
+  单行、且「展开原始 JSON」是它的功能）。
+- **索引与查询形状对齐（schema 1 → 2，迁移自动执行）。** 三处：
+  ① 删 `harness_eval_case (name)`：这张表恒按 `run_id` 查，主键 `(run_id, name)`
+  的前缀已经覆盖，索引只增加回填时 `delete + insert` 的写放大；
+  ② 删 `harness_rsi_verified (proposal_id)`：同理，恒按 `cycle_id` 查；
+  ③ `(workspace, finished_at)` 换成 `(workspace, (coalesce(finished_at, ingested_at))
+  desc, id desc)` —— 列表与趋势的排序键是 `coalesce(...)`（老报告没有 `finished_at`），
+  原索引对**表达式**无效，于是每条查询都退化成全表 sort。换完 `trend()` 走
+  Index Scan（3000 行 0.043 ms）。`runs()` 仍会全表：它的 `count(*) over()` 要在
+  limit 之前对每个候选行求值，这个绕不过去，也不值得为它拆成两条查询（count 本身
+  也是全表）。
+
 ## [0.11.2] - 2026-12-03
 
 > **patch，因为两件都不碰判据。** `docs/schema.sql` 是新增的**只读**产物（`db:ddl` 是
