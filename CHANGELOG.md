@@ -4,6 +4,27 @@
 
 格式：`## [版本] - 日期`，每条都说清「改了什么」与「为什么」。
 
+## [Unreleased]
+
+### 变更
+
+- **「留出集没验成」不再被当成已知答案**（`rsi/cycle/prior-attempts.ts`）。批次用完 /
+  预算不够 / 验证崩了都不是对补丁的判定，可它们在记录里与「过了门、验过、答案是拒绝」
+  只差一个字段：它被收进已知答案后，那条提案每次出现都被跳过 —— 而它其实一次都没跑过。
+  写侧现在在 `verified[]` 上落 `holdoutSkipped`（结构化标记，不靠匹配理由文本：
+  `whyNotWorthAccepting` 的拒绝也是 `gate.ok + 无 holdout`），读侧与 `incomplete` 同级跳过。
+  反向边界保留：没配留出集的工程，「门过了却没采纳」仍是已知答案。
+- **`dist/BUILD` 构建戳**（`scripts/build-stamp.mjs`，随 `npm run build` 生成）：一行
+  `版本 · git sha · clean|dirty · 实装的上游 agentia 版本 · 构建时刻`。用途是把
+  「哪一份代码在跑」与「这是第几个版本」拆开 —— 上机验证不必先升版，而版本号只对应
+  真正发出去的包。`dirty` 说明这份构建不对应任何提交。
+
+### 修
+
+- **`CycleRecord.holdoutBatch` 的读侧把对象当字符串丢掉**（`rsi/record/cycles.ts`）。
+  写入侧一直是对象、读侧只认 `string`，于是库里 `holdout_batch` 列恒为 null（与 `shrink`
+  那次「对象被当 boolean 过滤」同一个错法）。现在完整解析，`ingest` 存批号。
+
 ## [0.11.0] - 2026-12-03
 
 > **minor 不是因为它大，是因为它改了判据。** `docs/operations.md` §什么算 breaking 的
