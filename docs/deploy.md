@@ -37,11 +37,34 @@
 ## 二、第一次部署
 
 ```bash
+# 1) 工作区。容器**不附带资产**，且 entrypoint 的第一道闸就是它：
+#    没有 harness.config.json 直接 exit 1（表现是 restart 循环 + 一句明确的话）
+npx @migor/agentia-harness init ./workspace
+
+# 2) 口令文件
 cp .env.example .env
 # 至少要改两个：POSTGRES_PASSWORD、HARNESS_BOARD_KEY
+
+# 3) 给 workspace/harness.config.json 补两段（init 只写 appName，见第三节）
+#    "server": { "apiKeyEnv": "HARNESS_BOARD_KEY" }
+#    "store":  { "urlEnv": "DATABASE_URL", "workspace": "my-agent" }
+
 docker compose up -d --build
 docker compose logs -f harness
 ```
+
+第 3 步不能省，三种漏法各有各的症状（都是实测的）：
+
+| 漏了什么 | 症状 |
+|---|---|
+| 整个 `harness.config.json` | entrypoint `exit 1`：「工作区 /workspace 里没有 harness.config.json —— 检查卷挂载」 |
+| `store.urlEnv` | `db migrate` 退出码 **2**（配置错，不当成「再等等」，不重试），容器反复重启 |
+| `server.apiKeyEnv` | 页面能打开，接口一律 401；启动日志写着「鉴权：无鉴权（只接受回环地址）」 |
+
+让 `HARNESS_WORKSPACE_DIR` 指向一个已有工作区也行（`.env` 里那项默认 `./workspace`）。
+注意 `examples/` 下那些**不能直接当看板工作区用**：它们是跑 `eval` / `rsi` 的，配置里
+只有 `appName` / `model` / `endpoint`，没有 `store` 与 `server` 两段 —— 抄来当部署工作区
+会撞上上表的第二、三种症状。
 
 harness 容器的启动顺序写在 `docker/entrypoint.sh` 里，是契约：
 
@@ -53,6 +76,34 @@ harness 容器的启动顺序写在 `docker/entrypoint.sh` 里，是契约：
 
 任何一步失败都退出，交给 `restart: unless-stopped` 重试。**没有**"连不上库就退回文件"
 的降级——那会端出一块看起来正常、其实空着的看板（理由见 `src/store/index.ts`）。
+
+### 三条容器化路径，别互相借
+
+仓库里有三套打包方式，适用条件不同，混用会以「静默失败」的形式出现：
+
+| 路径 | 文件 | 需要目标机能 `docker build` | 用在哪 |
+|---|---|---|---|
+| 本地构建 | `Dockerfile` + `docker-compose.yml` | 是 | 有 Docker 的机器，`docker compose up -d --build` |
+| 上岛包 | `scripts/docker-bundle.mjs` → `docker/Dockerfile.bundle` | 是（源码以单个 tar 进去） | 目标机只有单文件上传通道、但会 build |
+| 运行时解包 | `deploy/nas/docker-compose.yaml` | **否**（官方 `node:22-alpine`） | 绿联 NAS：不会 build，见第七节 |
+
+前两条的共同前提是 `npm run build` 能在镜像里跑通，而它要调用 `scripts/` 下的两个脚本
+（`copy-assets.mjs` 拷静态资源、`build-stamp.mjs` 写 `dist/BUILD`）。**2026-12-03 实测：
+这条前提断过** —— `.dockerignore` 排着 `scripts`、`Dockerfile` 也没 COPY，构建停在
+`Cannot find module '/app/scripts/copy-assets.mjs'`；`docker-bundle.mjs` 的白名单同样漏了。
+两处都已补，并加了断言（`tests/deploy/container.test.ts`）盯住「build 脚本引用的每个
+`scripts/*.mjs` 都必须在 COPY 清单、dockerignore 放行、上岛包白名单里」。
+
+验证到哪一步要说清：本机没有 docker、NAS 不能 build，所以做的是**等价验证** —— 按
+`.dockerignore` 过滤出真实构建上下文、再按 Dockerfile 的 COPY 清单重组成镜像内容，
+在里面跑 `npm ci && npm run build`（通过，产物含 `dist/BUILD` 与
+`dist/server/assets/echarts.min.js`），另建一份只装生产依赖 + `pg@8.23.1` 的目录跑
+`node dist/cli.js --help`（通过）。**没有**真的 `docker build` 过 —— 那需要一台有 Docker
+的机器，或者 CI 加一个 build job。
+
+镜像里的 `dist/BUILD` 会是 `sha=unknown dirty=unknown`：构建上下文没有 `.git`（被
+`.dockerignore` 排除，这是对的）。也就是说**镜像的身份是 digest，不靠 BUILD**；反向从
+一个镜像追到提交，靠的是 CI 或 `docker history`。
 
 ## 三、工作区要准备什么
 

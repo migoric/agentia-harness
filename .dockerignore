@@ -19,4 +19,10 @@ dist
 docs
 examples
 tests
-scripts
+# `scripts` **不能**排除：`npm run build` 要跑 `scripts/copy-assets.mjs`（把
+# `src/server/assets` 拷进 `dist`）与 `scripts/build-stamp.mjs`（写 `dist/BUILD`）。
+# 少一个的表现是构建阶段直接 `Cannot find module '/app/scripts/…'` —— 埋在 npm 的
+# 输出里，看着像「镜像构建失败」，不像「漏了一个文件」。
+#
+# 上下文里会有整个 scripts/（116K），但镜像里只留 Dockerfile 显式 COPY 的那两个，
+# 所以「上下文包含」不等于「镜像包含」。这条区分是 2026-12-03 补的。

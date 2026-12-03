@@ -32,12 +32,17 @@ const out = resolve(repo, outArg > -1 ? process.argv[outArg + 1] : 'dist-docker'
 
 // 进 tar 的路径是**白名单**：多一个 `tests/` 只会让镜像构建变慢，少一个
 // `tsconfig.build.json` 会让 `npm run build` 直接失败，所以两条都写死在这里。
+//
+// `scripts/` 下只取 `npm run build` 真正调用的两个：漏了它们，构建停在
+// `Cannot find module '/app/scripts/copy-assets.mjs'`（2026-12-03 实测）。
 const INCLUDE = [
   'package.json',
   'package-lock.json',
   'tsconfig.json',
   'tsconfig.build.json',
   'src',
+  'scripts/copy-assets.mjs',
+  'scripts/build-stamp.mjs',
   'docker/entrypoint.sh',
 ];
 

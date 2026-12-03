@@ -17,6 +17,12 @@ RUN npm ci --no-audit --no-fund
 
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+# `npm run build` 的两个后处理脚本：copy-assets 把 `src/server/assets`（echarts 等
+# 静态文件，tsc 不会带）拷进 `dist`，build-stamp 写 `dist/BUILD` 的构建身份。
+# 逐个 COPY 而不是 `COPY scripts ./scripts`：镜像里不该有 nightly / e2e / 发布脚本。
+# `.dockerignore` 必须同时放行 `scripts` —— 被 ignore 的路径 COPY 不到，报的还是
+# 上面那个 MODULE_NOT_FOUND。
+COPY scripts/copy-assets.mjs scripts/build-stamp.mjs ./scripts/
 RUN npm run build
 
 # ── 运行时 ───────────────────────────────────────────────────────────────────

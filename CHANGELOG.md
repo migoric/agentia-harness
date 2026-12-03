@@ -18,6 +18,16 @@
 
 ### 修正
 
+- **`Dockerfile` 的构建一直是坏的。** `npm run build` 要跑 `scripts/copy-assets.mjs`
+  （把 `src/server/assets` 拷进 `dist`）与 `scripts/build-stamp.mjs`（写 `dist/BUILD`），
+  而 `.dockerignore` 排着 `scripts`、`Dockerfile` 也没 COPY 它 —— `docker compose up --build`
+  停在 `Cannot find module '/app/scripts/copy-assets.mjs'`。上岛包那条路（
+  `scripts/docker-bundle.mjs` 的白名单）漏的是同一处。两处都补，并加
+  `tests/deploy/container.test.ts`：build 脚本引用的每个 `scripts/*.mjs` 必须在 Dockerfile
+  的 COPY 清单、dockerignore 放行名单、上岛包白名单里都在。
+- `docs/deploy.md` 的「第一次部署」补上工作区这一步：`harness init` 只写 `appName`，
+  缺 `store.urlEnv` 时 `db migrate` 以退出码 2 反复重启、缺 `server.apiKeyEnv` 时页面能开
+  但接口一律 401。三种漏法列了表。
 - `docs/storage.md` §5.2 标清「这是提案稿，不是现在的库」，并指向生成的 `schema.sql`。
 
 ## [0.11.1] - 2026-12-03
