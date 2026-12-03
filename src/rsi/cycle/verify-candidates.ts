@@ -27,7 +27,13 @@ import type { AblateQueue } from '../verify/ablate.js';
 import { alternateFrom, verifyWith } from './cycle-calls.js';
 import type { CycleBody } from './cycle-sink.js';
 import type { Rejection } from './plan-gates.js';
-import { duplicateOf, type PriorAttempts, patchKey } from './prior-attempts.js';
+import {
+  duplicateOf,
+  duplicateReason,
+  type PriorAttempt,
+  type PriorAttempts,
+  patchKey,
+} from './prior-attempts.js';
 
 /** 「没有任何用例变好」的原话 —— 简化轮在这句上换成简化轮的说法 */
 const NOT_BETTER = '没有任何用例变好（仅"没变差"，不值得改动资产）';
@@ -74,6 +80,31 @@ export interface VerifyCandidatesResult {
 }
 
 /**
+ * 把候选分成「可以验」与「已经知道答案」两堆。
+ *
+ * 单独导出是为了能直接测「已知答案不占 `maxVerify` 名额」这条规则：它长在
+ * `verifyCandidates` 的普通循环里，端到端测需要同时凑出两个失败模式与一段历史，
+ * 而这条规则失效的症状（这一轮零验证）恰恰是最难从日志里看出来的那种。
+ */
+export function splitKnown(
+  candidates: readonly Proposal[],
+  prior: PriorAttempts | undefined,
+  baseline: EvalReport,
+): {
+  readonly fresh: readonly Proposal[];
+  readonly known: readonly { readonly proposal: Proposal; readonly attempt: PriorAttempt }[];
+} {
+  const fresh: Proposal[] = [];
+  const known: { proposal: Proposal; attempt: PriorAttempt }[] = [];
+  for (const proposal of candidates) {
+    const attempt = duplicateOf(prior, proposal, baseline);
+    if (attempt === undefined) fresh.push(proposal);
+    else known.push({ proposal, attempt });
+  }
+  return { fresh, known };
+}
+
+/**
  * 验候选。**不做落盘决定**：赢家只记在内存里，因为留出集还没跑 —— 落了就没法拒了。
  */
 export async function verifyCandidates(
@@ -107,14 +138,9 @@ export async function verifyCandidates(
     //   同模型，差异只剩采样噪声）。重验一遍买到的是噪声，代价是这一轮唯一的验证额度。
     // - 轮内：两个失败模式落到同一份正文上（「同一句话治两种病」是常见的提案形状），
     //   验第二份等于把同一份补丁验两遍。
-    const dup = duplicateOf(input.prior, proposal);
+    const dup = duplicateOf(input.prior, proposal, baseline);
     if (dup !== undefined) {
-      rejected.push({
-        proposal,
-        reason:
-          `与第 ${dup.cycleId} 轮验过的提案逐字相同，资产指纹也没变` +
-          `（那次：${dup.reason}）—— 重验只会得到同一份结论，换一个方向再提`,
-      });
+      rejected.push({ proposal, reason: duplicateReason(dup) });
       return;
     }
     const key = patchKey(proposal.patch);
@@ -184,10 +210,21 @@ export async function verifyCandidates(
     winner = outcome;
   };
 
-  for (const proposal of input.candidates.slice(0, input.maxVerify)) {
+  // 历史去重必须**先于额度分配**：`maxVerify` 是「这一轮最多验几个」，而「已知答案」
+  // 不是候选，它不该占名额。此前去重只在 `consider` 里（`slice` 之后），于是
+  // `maxVerify: 1` 且第一条恰好是已知答案时，这一轮零验证 —— 收工理由还会写成
+  // 「超过本轮验证上限」，真正的原因却是「都提过了」。更要紧的是它把
+  // `resolutionNoteOf` 的建议（加用例再试）变成死路：加完用例重跑，同一条补丁若仍被
+  // 判重，人看到的是「用例白加了」。
+  const split = splitKnown(input.candidates, input.prior, baseline);
+  for (const { proposal, attempt } of split.known) {
+    rejected.push({ proposal, reason: duplicateReason(attempt) });
+  }
+  const fresh = split.fresh;
+  for (const proposal of fresh.slice(0, input.maxVerify)) {
     await consider(proposal);
   }
-  for (const proposal of input.candidates.slice(input.maxVerify)) {
+  for (const proposal of fresh.slice(input.maxVerify)) {
     rejected.push({ proposal, reason: `超过本轮验证上限（${input.maxVerify}），本次不验证` });
   }
   // 消融排在备用目标**之前**：它不花模型调用，先成了就省下那一次；没成，备用逻辑不变

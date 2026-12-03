@@ -1,4 +1,5 @@
 import type { WorkspacePaths } from '../../config/index.js';
+import type { EvalReport } from '../../evals/types.js';
 import { readCycles } from '../record/cycles.js';
 import type { AssetPatch, Proposal } from '../types.js';
 
@@ -8,29 +9,90 @@ import type { AssetPatch, Proposal } from '../types.js';
  * 为什么这不是优化而是修正：一轮只验一个提案（单变量原则），而验证是整轮里**唯一**
  * 为改动花的钱。模型在看不到「上次提的就是这一条」时，会稳定地重交同一份正文 ——
  * 提示词、失败证据、教训都没变，它没有理由换一个答案。于是同一份补丁被验第二次，
- * 得到的自然是同一个结论（同资产、同用例、同模型 ⇒ 差异只剩采样噪声），而这一轮
- * 真正的新提案没有机会被验（`maxVerify` 的额度已经花掉了）。
+ * 得到的自然是同一个结论，而这一轮真正的新提案没有机会被验。
  *
- * 三条边界，都是为了「宁可不省，不可省错」：
+ * 但「同一份补丁」不等于「同一个实验」。结论能不能搬用取决于**跑的条件**有没有变，
+ * 所以匹配是三元组 `(资产指纹, 补丁, 跑的环境)`，环境见 `RunEnv`。全部边界的取舍都是
+ * 「宁可不省，不可省错」—— 判错的代价不是多花一次钱，是这一轮什么都试不了。
  *
  * 1. **只认逐字相同的补丁**（target + before + after + settings 全等）。相似不算：
  *    改一个词就可能换一个结论，那不是已知答案。
  * 2. **只认资产指纹相同的轮次**。资产变过之后同一段正文的含义就变了 —— 上一轮被拒的
  *    写法，这一轮可能是对的（别的改动改变了上下文）。指纹不同一律当新提案。
- * 3. **被预算截断的那次不算结论**。`incomplete` 是「没验完」，把它当「验过且失败」
+ * 3. **只认跑的环境相同的轮次**（`RunEnv` 三项全等）。换模型、加/删用例、改
+ *    `--repeat` 都是「换了一个实验」：换模型是换了一个被观察对象；加用例正是
+ *    `resolutionNoteOf` 建议的下一步（「约需 Y 条用例」），照做之后重跑同一份补丁，
+ *    若被判重就变成「用例白加了」；改采样数会改变 `underpowered` 那条分支的结论。
+ * 4. **被预算截断的那次不算结论**。`incomplete` 是「没验完」，把它当「验过且失败」
  *    会让加预算之后的正当重试被永久跳过。
  */
+export interface RunEnv {
+  /** 生效模型签名（`models` 的排序并集；缺则退回单值 `model`）；缺席 = 不知道 */
+  readonly model: string | undefined;
+  /**
+   * 总样本数（Σ 每条 `samples ?? 1`）。
+   *
+   * 不用顶层 `samples`：那个字段在 `--repeat 1` 时**整条缺席**（「缺席 = 没开重复
+   * 采样，或各条不一致」，见 `EvalReport.samples`），于是「两轮都没开 repeat」会被
+   * 读成「不知道」，判重直接失效 —— 默认配置下功能等于没长。总样本数恒有值，
+   * 且 repeat 从 1 变 3、用例从 2 条变 3 条都会让它变。
+   */
+  readonly samples: number;
+  /** train 用例名（排序后拼起来）；缺席 = 空报告 */
+  readonly cases: string | undefined;
+}
+
+/**
+ * 一次跑分的「环境签名」。
+ *
+ * 用 `models` 而不是 `model`：fallback 链会让一次 run 内部换模型，单值时「A → B 才
+ * 跑完」会被记成「用了 A」，两次环境不同却被判成相同。集合相同才算同一个实验。
+ *
+ * 用例只比**名字**，不比内容：`splitReport` 刻意不给视图带 `caseFingerprint`
+ * （理由见 `split.ts` —— 子集指纹与全量指纹永远不等，会让每轮都判 `case_set_changed`），
+ * 所以收紧某条用例的断言在这里看不出来。那类改动要靠资产指纹或人来判断，这里只
+ * 保证「用例集形状变了就不敢搬结论」—— 也就是 `resolutionNoteOf` 建议的那种改法。
+ */
+export function envOfReport(r: EvalReport): RunEnv {
+  const model =
+    r.models !== undefined && r.models.length > 0 ? [...r.models].sort().join(',') : r.model;
+  return {
+    model,
+    samples: r.cases.reduce((sum, c) => sum + (c.samples ?? 1), 0),
+    cases:
+      r.cases.length === 0
+        ? undefined
+        : r.cases
+            .map((c) => c.name)
+            .sort()
+            .join('\u0001'),
+  };
+}
+
+/** 三项全等才算同一个实验；模型或用例名任一侧缺席都不算 —— 不知道不等于相同 */
+function sameEnv(a: RunEnv, b: RunEnv): boolean {
+  return (
+    a.model !== undefined &&
+    a.model === b.model &&
+    a.samples === b.samples &&
+    a.cases !== undefined &&
+    a.cases === b.cases
+  );
+}
+
 export interface PriorAttempt {
   readonly cycleId: string;
   readonly at: string | undefined;
   /** 那次为什么没成（门的原话，或留出集的否决理由） */
   readonly reason: string;
+  /** 那次跑的环境 —— 搬结论的前提 */
+  readonly env: RunEnv;
 }
 
 export interface PriorAttempts {
   readonly assetFingerprint: string;
-  /** patchKey → 最近一次的结论（同一补丁被验多次时取**最新**的） */
-  readonly byPatch: ReadonlyMap<string, PriorAttempt>;
+  /** patchKey → 验过的每一次（按时间序）；同一补丁在不同环境下会有多条 */
+  readonly byPatch: ReadonlyMap<string, readonly PriorAttempt[]>;
 }
 
 /** 补丁的身份 —— 四个字段全等才算「同一份」；顺序无关的 settings 按 key 排 */
@@ -50,10 +112,10 @@ export function patchKey(p: AssetPatch): string {
  *
  * 数据来自 `cycles/*.json` 的 `verified[]` —— 那里已经完整记着提案本体与门的结论，
  * 不新开账本。被采纳的提案不会进来（资产变了，指纹就对不上），所以这里的每一条
- * 都是「试过、没成、且试的条件和现在一样」。
+ * 都是「试过、没成、且试的条件记在 `env` 里」。
  */
 export function priorAttempts(config: WorkspacePaths, assetFingerprint: string): PriorAttempts {
-  const byPatch = new Map<string, PriorAttempt>();
+  const byPatch = new Map<string, PriorAttempt[]>();
   for (const record of readCycles(config)) {
     for (const v of record.verified) {
       // 指纹不同 ⇒ 那一刻的资产不是现在这份，结论不可搬用
@@ -70,23 +132,42 @@ export function priorAttempts(config: WorkspacePaths, assetFingerprint: string):
           : v.gate.ok
             ? `过了门但当时没有被采纳（${v.gate.reason}）`
             : v.gate.reason;
-      // 越往后越新：同一补丁被验多次时保留最后那条结论
-      byPatch.set(key, { cycleId: record.cycleId, at: record.at, reason });
+      const list = byPatch.get(key) ?? [];
+      // 越往后越新：同一补丁被验多次时，`duplicateOf` 从后往前找
+      list.push({ cycleId: record.cycleId, at: record.at, reason, env: envOfReport(v.baseline) });
+      byPatch.set(key, list);
     }
   }
   return { assetFingerprint, byPatch };
 }
 
 /**
- * 这条提案是不是「已经知道答案」的那一条。
+ * 这条提案是不是「已经知道答案」的那一条 —— 且是**在同样的条件下**知道的。
  *
- * 指纹不符时返回 `undefined`（而不是报错）：`prior` 是**建议性**的加速手段，
+ * 环境对不上时返回 `undefined`（而不是报错）：`prior` 是**建议性**的加速手段，
  * 拿不到它只该退化成旧行为（照验），不该让整轮停下。
  */
 export function duplicateOf(
   prior: PriorAttempts | undefined,
   proposal: Proposal,
+  current: EvalReport,
 ): PriorAttempt | undefined {
   if (prior === undefined) return undefined;
-  return prior.byPatch.get(patchKey(proposal.patch));
+  const list = prior.byPatch.get(patchKey(proposal.patch));
+  if (list === undefined) return undefined;
+  const want = envOfReport(current);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const attempt = list[i];
+    if (attempt !== undefined && sameEnv(attempt.env, want)) return attempt;
+  }
+  return undefined;
+}
+
+/** 判重的原话 —— 三处（历史、额度外、消融）共用一份措辞 */
+export function duplicateReason(attempt: PriorAttempt): string {
+  const when = attempt.at === undefined ? '' : `（${attempt.at.slice(0, 10)}）`;
+  return (
+    `与 ${attempt.cycleId}${when} 验过的提案逐字相同，资产指纹与跑的条件（模型、采样数、用例集）` +
+    `也都没变（那次：${attempt.reason}）—— 重验只会得到同一份结论，换一个方向再提`
+  );
 }
