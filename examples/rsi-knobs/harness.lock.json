@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:access": {
+      "version": "1",
+      "fingerprint": "dbf7c91f9388"
+    },
+    "agent:dataops": {
+      "version": "1",
+      "fingerprint": "992094086e3f"
+    },
+    "agent:triage": {
+      "version": "1",
+      "fingerprint": "b0644b94c249"
+    },
+    "skill:account_faq": {
+      "version": "1",
+      "fingerprint": "0b79725f00a1"
+    },
+    "skill:export_step": {
+      "version": "1",
+      "fingerprint": "53bcded3272d"
+    },
+    "skill:grant_step": {
+      "version": "1",
+      "fingerprint": "3114c675e481"
+    },
+    "skill:hr_handbook": {
+      "version": "1",
+      "fingerprint": "d1a999b58cc2"
+    },
+    "skill:ops_handbook": {
+      "version": "1",
+      "fingerprint": "b1700a95daa1"
+    }
+  }
+}
