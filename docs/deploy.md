@@ -712,7 +712,7 @@ echo "构建身份: $(cat /app/dist/BUILD 2>/dev/null || echo '未知（没有 /
 这条要说清：**它不是缺陷，是回流在正常工作**。`hold03` 的设计意图就是挡住「急单 ⇒ 晨光」
 这种一刀切，而模型三轮都没提出「什么时候新元也能当天到」。代价是 `holdoutSkipped`
 这条分支在当前资产上**不可达** —— 修复本身仍然正确（单测 4 条覆盖），但真机证据只能
-等一份能过 gate 的提案出现。
+等一份能过 gate 的提案出现。（2026-12-04 补：那份提案出现了，见下一节第二条真机证据。）
 
 顺带印证了上一轮的判断：判重三轮也没命中（每轮提案正文都不同），它覆盖的确实只有
 「同一次输出的重放」，不是「换个说法再说一遍」。
@@ -720,3 +720,73 @@ echo "构建身份: $(cat /app/dist/BUILD 2>/dev/null || echo '未知（没有 /
 **遗留（一次性，不用修）**：`holdoutSkipped` 只对 `schema ≥ 5` 的新记录生效。上一轮那两条
 `schema: 4` 的「门过了 + 无批次」记录（`2026-12-03T04-22-10-375Z`、`04-31-13-565Z`）
 没有这个字段，读侧无法追溯，仍会被当成已知答案。旧记录本来也无从判断，硬猜不如承认。
+
+### 重部署记录：0.11.0 8f46bf1 → 0.11.2 257e4fd（2026-12-04，验证包）
+
+第二次按新顺序走。**版本号没有动**（`package.json` 仍是 0.11.2，上一版已发），
+`## [Unreleased]` 里压着三项：列表不搬 `raw`、索引与排序键对齐（迁移 2）、预算行标「下界」。
+验不过就删掉那一节，号段仍然没花掉。
+
+| 位置 | 值 |
+|---|---|
+| 本地 `dist/BUILD` | `0.11.2 257e4fd clean agentia@0.11.2 2026-12-04T15:09:29.462Z` |
+| `/app/dist/BUILD`（`unc file cat` 解 base64） | 逐字节相同 |
+| 看板 `/health` | `200`，`store.backend=postgres`，`assetDrift=false` |
+| `/api/overview` | `reports=12`、`cycles=14`、`journalEntries=5`、`evals=32`（回填没丢） |
+
+同一版本号下又多了两个构建（`8f46bf1` 与 `257e4fd`），版本号分辨不出、`BUILD` 一句话说清 ——
+这就是这条流程存在的理由。
+
+**换包只做了三步**：`rm -rf dist && npm run build` → 打 `app.tar.gz`（2,579,727 B，纯 JS、
+包内无 `dist/config-*` 残留）→ 上传后 `unc docker restart`。日志第一行是「解开运行时包到 /app」，
+说明 `-nt` 判据生效了，没有出现「上传了新包、容器还在跑旧代码」。
+
+**迁移 2 在真库上生效**（日志 `已迁移 2 → schema 2`，再用一次性容器借 db 网络命名空间核对）：
+
+```
+schema=2 name=readings
+harness_eval_case_pkey :: btree (run_id, name)
+harness_eval_run_order :: btree (workspace, COALESCE(finished_at, ingested_at) DESC, id DESC)
+harness_eval_run_pkey :: btree (id)
+harness_eval_run_workspace_name_key :: btree (workspace, name)
+harness_rsi_cycle_pkey :: btree (id)
+harness_rsi_cycle_time :: btree (workspace, at DESC NULLS LAST)
+harness_rsi_cycle_workspace_cycle_id_key :: btree (workspace, cycle_id)
+harness_rsi_verified_pkey :: btree (cycle_id, proposal_id)
+```
+
+三处都要看：表达式索引 `harness_eval_run_order` 在，`harness_eval_run_time`、
+`harness_eval_case_name`、`harness_rsi_verified_proposal` 都不在了。回填照旧
+`报告 新增 0 / 未变 12`、`轮次 未变 14`、`账本 未变 5`。
+
+**列表接口在真库上过了一遍**（这是显式列名的实际验收 —— 少写一个列名这里就 500）：
+
+| 接口 | 结果 |
+|---|---|
+| `/api/reports` | 12 条，首条键 `name,finishedAt,total,passed,passRate,tokens,costUsd,costKnown,agent,model,schemaVersion,assetsFingerprint,source`，**没有 `raw`** |
+| `/api/rsi/cycles` | 14 条，首条带 `acceptedIds` / `targets`（数组聚合的 join 没被显式列名改坏），**没有 `raw`** |
+| `/api/trend?limit=3` | 正常出点 |
+
+**批处理**（`run.sh` 两个工程，490s + 32s，合计 $0.0366）：
+
+| 工程 | 用时 | 结局 |
+|---|---:|---|
+| `rsi-warehouse` | 490s / rc=1 | 门 **PASS**（修好 1 条 `wh01-restock`、+16.7pt、token −3.4%），但留出集不可用 ⇒ 拒绝采纳 |
+| `rsi-subscription` | 32s / rc=0 | 「没有失败样本，无需改进」（上一轮采纳的资产在起作用） |
+
+两条这次才拿到的真机证据：
+
+1. **预算行现在标了「下界」**：`预算：累计已花（下界） $0.0366 / 上限 $0.3000，295011 / 500000 token`，
+   与上一行「本轮成本 $0.0366（账单下界 0.26 CNY）」口径一致。`costKnown=false` + `billed` 有值 ——
+   判据在这一轮真实成立。
+2. **`holdoutSkipped` 第一次真机触发。** 12-03 那三轮全卡在 gate，走不到这一步；这一轮门过了
+   （`code=pass`），而 `rsi-warehouse` 的两批留出集都用过，于是记成
+   `holdoutSkipped: 留出集不可用…拒绝再用其中任何一批`。上一节那句「这条分支在当前资产上
+   不可达」可以撤了 —— 触发条件只要「门能过 + 批次耗尽」，不需要别的。
+
+`rc=1` 仍是设计的后果：这个工程只有两批留出集，用完之后任何提案都进不了采纳。要再往前走，
+得补一批 `phase: 3` 的用例。
+
+**一次性核对容器的两个坑**（都会留下垃圾）：`unc docker compose delete <PROJECT>` 是异步的，
+删完立刻 `up` 仍报 2054，要轮询 `compose ls` 到项目消失；`unc file rm` 在回收站未启用时返回
+403，得加 `--permanent`（含口令的 compose 文件不能留在盘上）。
