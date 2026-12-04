@@ -45,16 +45,8 @@ export function renderCycle(report: CycleReport): void {
         ? `\n本轮成本 ${usd(report.costUsd)}`
         : `\n本轮成本未知（模型不在价格表内、端点也没报计量），token 只能当代理`,
   );
-  if (report.budget !== undefined) {
-    const b = report.budget;
-    // spentUsd 是**跨轮累计**（`--rounds` 下上限只在整次运行上生效），措辞必须跟着变，
-    // 否则第 3 轮会显示「预算 12.4 / 5 —— 本轮提前收工」，读起来像闸每轮都失灵
-    const usdPart =
-      b.limitUsd !== undefined ? `累计已花 ${usd(b.spentUsd)} / 上限 ${usd(b.limitUsd)}` : '';
-    const tokenPart =
-      b.limitTokens !== undefined ? `${b.spentTokens ?? 0} / ${b.limitTokens} token` : '';
-    say(`预算：${[usdPart, tokenPart].filter((x) => x !== '').join('，')}${stopNote(b)}`);
-  }
+  const budget = budgetLine(report);
+  if (budget !== undefined) say(budget);
   say(`\n提出 ${report.proposals.length} 个提案，验证 ${report.verified.length} 个：`);
   if (report.alternate !== undefined) {
     // 不说这一句，人只看到「提了 2 个」—— 会以为模型自己给了两个方案，
@@ -115,6 +107,30 @@ function diffHint(v: VerifyOutcome): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * 预算行。
+ *
+ * 抽成纯函数只为一件事：**「这个数是下界」必须能被断言**。模型未定价时 `spentUsd`
+ * 来自余额差额（`Budget.reconcile`），而余额只有两位小数、结算还滞后几秒 —— 它只能
+ * 证明「至少花了这么多」。上一行「本轮成本」早就标了「账单下界」，这一行原来没标，
+ * 于是同一份报告里同一个数有两种读法，读者会拿它算「还剩多少额度」。
+ *
+ * 判据用 `costKnown === false && billed !== undefined`，不是只看 `billed`：有账单但
+ * 读数可信（模型在价格表里、账单只用来校准）时，`spentUsd` 是估算值，不是下界。
+ */
+export function budgetLine(report: CycleReport): string | undefined {
+  const b = report.budget;
+  if (b === undefined) return undefined;
+  // spentUsd 是**跨轮累计**（`--rounds` 下上限只在整次运行上生效），措辞必须跟着变，
+  // 否则第 3 轮会显示「预算 12.4 / 5 —— 本轮提前收工」，读起来像闸每轮都失灵
+  const lower = report.costKnown === false && report.billed !== undefined ? '（下界）' : '';
+  const usdPart =
+    b.limitUsd !== undefined ? `累计已花${lower} ${usd(b.spentUsd)} / 上限 ${usd(b.limitUsd)}` : '';
+  const tokenPart =
+    b.limitTokens !== undefined ? `${b.spentTokens ?? 0} / ${b.limitTokens} token` : '';
+  return `预算：${[usdPart, tokenPart].filter((x) => x !== '').join('，')}${stopNote(b)}`;
 }
 
 /**
