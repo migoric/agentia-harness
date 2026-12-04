@@ -136,7 +136,7 @@ describe('db 命令', () => {
           cap2.out.length = 0;
           assert.equal(await dbCommand(ctx, 'status', deps), 0);
           const text = cap2.out.join('');
-          assert.match(text, /schema：1（代码期望 1）/);
+          assert.match(text, /schema：2（代码期望 2）/);
           assert.match(text, /已最新/);
           assert.match(text, /读数：报告 0 · 轮次 0 · 账本 0/);
           // 展示用的连接串不许带口令
