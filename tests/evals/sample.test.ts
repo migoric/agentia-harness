@@ -43,6 +43,56 @@ function sampled(
   return summarize(cases, fp, 'main@1');
 }
 
+/**
+ * 造一份「同一通过率、但样本量大」的报告：把 `totalPassed` 摊到 `cases` 条用例上。
+ *
+ * 与 `sampled` 分开只因为笔数：几百条用例逐个写明没人看得下去，而这里要考的是
+ * **样本量本身**（权重跨度），不是某条用例的判定。
+ */
+function wide(totalPassed: number, fp: string, cases = 100, per = 3): EvalReport {
+  const full = Math.floor(totalPassed / per);
+  const rem = totalPassed % per;
+  const rows = Array.from({ length: cases }, (_, i) => {
+    const passedSamples = i < full ? per : i === full ? rem : 0;
+    return { name: `c${i}`, samples: per, passed: passedSamples };
+  });
+  return sampled(rows, fp);
+}
+
+/**
+ * 精确单侧尾概率（BigInt 有理数，最后一步才落成 double）。
+ *
+ * 存在的理由：`fisherTail` 是**递推 + 等比缩放**的近似实现，它的正确性只能拿
+ * 定义式对拍。定义式在这里，因为它只在测试里值得存在 —— 生产路径要的是 O(1) 内存。
+ */
+function exactFisher(
+  candTotal: number,
+  candPassed: number,
+  baseTotal: number,
+  basePassed: number,
+  dir: 'greater' | 'less',
+): number {
+  const n = candTotal;
+  const N = candTotal + baseTotal;
+  const K = candPassed + basePassed;
+  const choose = (a: number, b: number): bigint => {
+    if (b < 0 || b > a) return 0n;
+    let r = 1n;
+    for (let i = 1; i <= b; i++) r = (r * BigInt(a - b + i)) / BigInt(i);
+    return r;
+  };
+  let tail = 0n;
+  let total = 0n;
+  const lo = Math.max(0, n - (N - K));
+  const hi = Math.min(K, n);
+  for (let k = lo; k <= hi; k++) {
+    const w = choose(K, k) * choose(N - K, n - k);
+    total += w;
+    if (dir === 'greater' ? k >= candPassed : k <= candPassed) tail += w;
+  }
+  return Number((tail * 10n ** 24n) / total) / 1e24;
+}
+
 describe('aggregateSamples', () => {
   it('全过：passed 为真，样本数与通过数如实记下，token 与成本求和', () => {
     const out = aggregateSamples(CASE, [sample(true), sample(true), sample(true)]);
@@ -235,6 +285,26 @@ describe('significance（单侧精确检验）', () => {
   it('两边都没变 ⇒ 不显著', () => {
     const a = sampled([{ name: 'a', samples: 3, passed: 3 }]);
     assert.equal(significance(a, a, null)?.significant, false);
+  });
+
+  it('三百样本的中等差异：与精确组合数逐位一致（这条会走等比缩放分支）', () => {
+    // `fisherTail` 从下界往上递推权重，权重绝对值会顶到 double 上限，于是有
+    // `w > 1e150` 时整体等比缩小的分支（以前那句注释写的是「上万次采样」，实测
+    // 46.7% vs 53.3% 各 300 次采样就够 —— 峰值到这里正好越线一次）。
+    //
+    // 此前最重的用例是 60/60 vs 40/60，权重峰值 1.4e6，**这条分支一次都没被跑到**。
+    // 它恰恰是唯一能在大样本上出数的路径：改坏的症状不是报错，而是 p 静默偏移，
+    // 于是「显著 / 不显著」在门槛附近翻符号。
+    const sig = significance(wide(140, 'A'), wide(160, 'B'), null);
+    assert.ok(sig !== undefined);
+    const exact = exactFisher(300, 140, 300, 160, 'less');
+    assert.ok(
+      Math.abs(sig.p - exact) / exact < 1e-12,
+      `p=${sig.p} 与精确值 ${exact} 不符 —— 缩放分支改坏了数值`,
+    );
+    // 结论也要对：p 略大于 α（0.0604），不能因为数值误差被翻成「显著」
+    assert.equal(sig.significant, false);
+    assert.ok(sig.p > 0.06 && sig.p < 0.061, `p 应约为 0.0604，实际 ${sig.p}`);
   });
 });
 
