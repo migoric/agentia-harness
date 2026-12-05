@@ -10,7 +10,7 @@ import { cycleBody } from './cycle/report-build.js';
 import { verifyCandidates } from './cycle/verify-candidates.js';
 import { attribute, collectFailures } from './detect/attribute.js';
 import { audienceFrom } from './propose/audience.js';
-import type { CycleReport, Proposal, VerifyOutcome } from './types.js';
+import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from './types.js';
 import { DEFAULT_ABLATE_GAIN } from './verify/ablate.js';
 import { whyNotWorthAccepting } from './verify/verify.js';
 
@@ -45,11 +45,16 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
    *
    *  字段清单走 `cycleBody`，不在这里手抄一遍：手抄的那 9 个字段里，`pending` 与
    *  `ablate` 是三态的（缺席 / 空 / 有值），漏写一个不会编译失败，只会让那一轮的
-   *  记录少一个「确认没有」与「不知道」之间的区别。 */
-  const bail = (over: boolean) =>
+   *  记录少一个「确认没有」与「不知道」之间的区别。
+   *
+   *  `engineering` 是唯一一个**早退也要带**的字段：只采集、不提案的那条路径
+   *  （全是工程故障）如果写成 `modes: []`，记录读起来与「这份用例集一条都没挂」
+   *  一模一样 —— 而那一轮的真相是「五条全挂了，一条都修不了」。 */
+  const bail = (over: boolean, engineering: readonly FailureMode[] = []) =>
     sink.finish(() =>
       cycleBody({
         modes: [],
+        ...(engineering.length === 0 ? {} : { engineering }),
         proposals: [],
         verified: [],
         accepted: [],
@@ -77,7 +82,19 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   const samples = collectFailures(baseline);
   if (samples.length === 0 && !ablateOn) return bail(false);
 
-  const modes = attribute(samples);
+  // 归因把两件事分开：**能修的**（`modes`，进提案池）与**不是资产缺陷的**
+  // （`engineering`，端点/超时/run 抛出）。分开的判据在 `attribute.ts`，与回归门
+  // 排除崩掉的采样是同一个 `isBrokenStopReason`。
+  //
+  // 只把 `modes` 交给提案器，是因为后者会真花钱：一条「端点 401」的提案跑一轮评测，
+  // 得到的还是 401 —— 那不是验证失败，是这一轮本来就不该发生。`engineering` 照样
+  // 落盘（下面 `cycleBody`），所以它从「屏幕上的提案」消失，但不从记录里消失。
+  const allModes = attribute(samples);
+  const modes = allModes.filter((m) => m.kind !== 'engineering');
+  const engineering = allModes.filter((m) => m.kind === 'engineering');
+  // 失败全是工程故障 ⇒ 这一轮没有可提案的东西。仍然落记录（带 `engineering`），
+  // 而不是返回一份 `modes: []` —— 那会把「一条都修不了」写成「一条都没挂」。
+  if (modes.length === 0 && !ablateOn) return bail(false, engineering);
   // 「这次绿灯证明不了什么」的事实只有编排层知道（它手里有 split 与成本读数），提案器不猜
   const manifestFacts = {
     holdout: holdoutBaseline !== undefined,
@@ -166,6 +183,7 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   return sink.finish(() =>
     cycleBody({
       modes,
+      engineering,
       proposals,
       verified,
       accepted: decided.accepted,

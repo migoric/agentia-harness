@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { HarnessError } from '../../../errors.js';
 import { assertBudgetEnforceable } from '../../../rsi/budget/budget-guard.js';
-import { runRounds } from '../../../rsi/cycle/rounds.js';
+import { type RoundStopReason, runRounds } from '../../../rsi/cycle/rounds.js';
 import {
   type RoundTick,
   runWatch,
@@ -229,10 +229,7 @@ function render(r: CycleReport, round: number): void {
 }
 
 /** `runRounds` 的停止理由 → worker 的停止理由。`rounds`/`no_progress` 由调用方自行判定 */
-function stopOf(
-  first: CycleReport,
-  reason: 'rounds' | 'budget' | 'no_progress' | 'no_failures' | 'shrink_stalled',
-): RoundTick['stop'] {
+function stopOf(first: CycleReport, reason: RoundStopReason): RoundTick['stop'] {
   // 「有提案等人批」与「这轮没东西可改」必须分开：`runRounds` 只看得见
   // `accepted.length === 0`，两者在它眼里一模一样，而下一步动作完全相反
   // （叫人放行 vs 别再跑了）
@@ -244,6 +241,10 @@ function stopOf(
       return 'budget';
     case 'no_failures':
       return 'no_failures';
+    case 'engineering_only':
+      // 与 `no_failures` 一样是「这一轮停手」，抄给 worker 时保留这个区别：
+      // 屏幕上「没有失败样本」与「失败都是工程故障」要的下一步完全相反
+      return 'engineering_only';
     case 'shrink_stalled':
       return 'shrink_stalled';
     case 'rounds':

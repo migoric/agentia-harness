@@ -1,5 +1,6 @@
 import type { CaseRunner } from '../../run/case-runner.js';
 import type { CaseResult, EvalCase } from '../types.js';
+import { isBrokenStopReason } from './broken.js';
 import { type OneShotOptions, runOne } from './run-one.js';
 
 /**
@@ -32,6 +33,9 @@ import { type OneShotOptions, runOne } from './run-one.js';
  * 6. **环境事实（`models` / `menuHash` / `promptVersions`）要求 N 次全一致**，
  *    不一致就整体缺席。它们的作用是「这批样本可比吗」，不一致时给一个并集等于
  *    让调用方以为可比 —— 那是假的「知道」，比「不知道」贵。
+ * 7. **崩掉的次数单独记**（`brokenSamples`）。`passedSamples` 只说得清「过了几次」，
+ *    说不出剩下的那些是**答错了**还是**机器没跑成** —— 而这两者的处置相反：一个改
+ *    提示词，一个修端点。判据只有一份（`broken.ts`），这里只计数。
  */
 export async function runSampled(
   runner: CaseRunner,
@@ -65,6 +69,9 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
 
   const passedSamples = samples.filter((s) => s.passed).length;
   const passed = passedSamples * 2 >= n;
+  // 崩掉的采样数单列一个字段 —— `passedSamples` 说不清「没通过」是模型答错还是机器
+  // 没跑成。口径在 `broken.ts`（唯一判据），这里只做计数。
+  const brokenSamples = samples.filter((s) => isBrokenStopReason(s.stopReason)).length;
   // 代表样本：失败优先（诊断要看坏的那次），全过则看最后一次
   const rep = samples.find((s) => !s.passed) ?? (samples[n - 1] as CaseResult);
 
@@ -84,6 +91,7 @@ export function aggregateSamples(c: EvalCase, samples: readonly CaseResult[]): C
     passed,
     samples: n,
     passedSamples,
+    brokenSamples,
     failures: mergeFailures(samples, n),
     tokens: samples.reduce((sum, s) => sum + s.tokens, 0),
     // 一边有读数一边没有 ⇒ 整条「成本未知」。求和时把缺席当 0 会让「3 次里 1 次没定价」

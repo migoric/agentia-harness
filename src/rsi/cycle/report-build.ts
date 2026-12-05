@@ -18,6 +18,8 @@ import type { CycleBody } from './cycle-sink.js';
 
 export interface CycleParts {
   readonly modes: readonly FailureMode[];
+  /** 不是资产缺陷的那一半（见 `CycleReport.engineering`）；空数组 = 这一轮没有 */
+  readonly engineering?: readonly FailureMode[] | undefined;
   readonly proposals: readonly Proposal[];
   readonly verified: readonly VerifyOutcome[];
   readonly accepted: readonly Proposal[];
@@ -43,6 +45,9 @@ export interface CycleParts {
 export function cycleBody(parts: CycleParts): CycleBody {
   return {
     modes: parts.modes,
+    ...(parts.engineering === undefined || parts.engineering.length === 0
+      ? {}
+      : { engineering: parts.engineering }),
     proposals: parts.proposals,
     verified: parts.verified,
     accepted: parts.accepted,

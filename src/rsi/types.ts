@@ -78,6 +78,25 @@ export type FailureKind =
   /** 非正常收尾（max_tokens / aborted 等） */
   | 'stop_abnormal'
   /**
+   * **工程故障**：这次运行没跑成 —— `stopReason ∈ {error, threw, timeout}`
+   * （判据在 `evals/run/broken.ts`，与回归门排除崩掉的采样是同一把尺子）。
+   *
+   * 单独一类，因为它的正确处置**不在资产里**：端点 401、容器超时、连接被拒，
+   * 改哪一句提示词都不会好。此前它与 `wrong_answer` 同属 `repairRank 0`，
+   * 于是「工具抛错」会拿到一条指向某个无辜技能的改写提案，花一整轮评测钱证明
+   * 「还是不行」—— 而那一轮真正的产出应该是「去查端点」。
+   *
+   * 它**不产生提案**（`loop.ts` 把它从提案池里摘出去）、**没有候选资产**
+   * （`targetsOf` 返回空表）、并且**排在同一轮所有模式之后**。但它照样落盘进
+   * `CycleReport.engineering`：一条被修好的路径与一条被静音的错误只差一个字段 ——
+   * 失败从记录里消失，等于没人知道它发生过。
+   *
+   * 与 `tool_error` 的区别：那个说的是「工具抛错」（可能是工具实现或参数的错，
+   * 修法仍落在资产上），这个说的是「**这次运行本身**没跑成」。前者可以改提示词
+   * 让它换个参数，后者连一次结果都没有。
+   */
+  | 'engineering'
+  /**
    * 过程挣扎：断言**过了**，但 trace 里有「连错才成功 / 压缩后重读 / 重复调用」。
    * 不是失败，是浪费 —— 采集自 agentia `struggleSignals`，修法是让调用更果断。
    */
@@ -97,6 +116,7 @@ export const FAILURE_KINDS = [
   'budget',
   'context_overflow',
   'stop_abnormal',
+  'engineering',
   'struggle',
   'unknown',
 ] as const satisfies readonly FailureKind[];

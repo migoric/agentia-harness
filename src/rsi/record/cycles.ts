@@ -46,7 +46,13 @@ import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from '../types
  * 恰恰按这个区别决定要不要搬结论。旧记录缺少它不会读错（一律当「不知道」，宁可不省），
  * 所以只增、不迁移。
  */
-export const CYCLE_SCHEMA = 5;
+/**
+ * 6 = 2026-12-05：新增 `engineering`（不是资产缺陷的失败：端点/超时/run 抛出）。
+ *
+ * 只增字段，读侧不必迁移：缺席 = 这一轮没有工程故障（或旧记录）。bump 的意义是
+ * **写入侧自证** —— 凭版本号能判断「这份记录分得清『修不了』与『没失败』」。
+ */
+export const CYCLE_SCHEMA = 6;
 
 /**
  * 简化轮记录 —— 这一轮只接受净简化提案时的排期状态。
@@ -161,6 +167,14 @@ export interface CycleRecord {
    * 缺席 = 老记录 / 那一轮没有失败样本。
    */
   readonly modes?: readonly FailureMode[] | undefined;
+  /**
+   * 这一轮里**不是资产缺陷**的失败（见 `CycleReport.engineering`）。
+   *
+   * 与 `modes` 分开读：把两组混起来，`rsi ledger` 与看板会把「端点挂了 5 条」
+   * 报成「有 5 个失败模式等着被修」，于是下一轮又在同一批失败上白提一次案。
+   * 缺席 = 这一轮没有工程故障。
+   */
+  readonly engineering?: readonly FailureMode[] | undefined;
 }
 
 /**
@@ -272,6 +286,10 @@ function readCycle(path: string): CycleRecord {
     // 只做「是个数组」这一层校验：模式对象的字段由 `FailureMode` 的类型保证，
     // 而手工改坏一条模式不该让整本账读不出来（坏记录策略只管结构，不管内容）
     ...(Array.isArray(raw.modes) ? { modes: raw.modes as readonly FailureMode[] } : {}),
+    // 与 `modes` 同一条宽容度：这一组是**诊断**用的，坏一条不该让账本拒绝读整轮
+    ...(Array.isArray(raw.engineering)
+      ? { engineering: raw.engineering as readonly FailureMode[] }
+      : {}),
   };
 }
 

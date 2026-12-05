@@ -1,3 +1,4 @@
+import { validSamplesOf } from '../run/broken.js';
 import type { EvalReport } from '../types.js';
 
 /**
@@ -52,6 +53,11 @@ export interface SampleTotals {
  *
  * `shared` 为 null 时统计全量。被点名的用例缺 `samples` 也算不知道：交集里混进一条
  * 没采样的用例，两个总数就不再是同一把尺子。
+ *
+ * **分母是「真跑成的采样」**，不是「发起过的采样」：`stopReason ∈ {error, threw,
+ * timeout}` 的那几次没有交出任何结果，把它们算进分母等于把「端点挂了」记成
+ * 「模型答错了」—— 这里的每一个数最后都进 p 值与 mdd，而那两样是判据的依据。
+ * 崩掉的次数不丢：`brokenSamplesOf` 读得到，门的附注会把它们报出来。
  */
 export function sampleTotals(
   r: EvalReport,
@@ -65,9 +71,14 @@ export function sampleTotals(
   for (const c of r.cases) {
     if (names !== null && !names.has(c.name)) continue;
     if (c.samples === undefined) return undefined;
+    const valid = validSamplesOf(c);
+    // `validSamplesOf` 在有 `samples` 时一定给数（上面已经拦掉缺席的那种）
+    if (valid === undefined) return undefined;
     cases++;
-    total += c.samples;
-    passed += c.passedSamples ?? (c.passed ? 1 : 0);
+    total += valid;
+    // 崩掉的那几次不可能判过。真出现「passedSamples > 有效数」（手改报告 / 坏数据），
+    // 夹到有效数上 —— 让通过率超过 1 比让这个数偏低更难查
+    passed += Math.min(c.passedSamples ?? (c.passed ? 1 : 0), valid);
   }
   if (names !== null && cases !== names.size) return undefined;
   return total > 0 ? { passed, total, cases } : undefined;

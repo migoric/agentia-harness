@@ -1,3 +1,4 @@
+import { validSamplesOf } from '../run/broken.js';
 import type { EvalReport } from '../types.js';
 
 /**
@@ -35,6 +36,11 @@ export interface SampleView {
  * 为什么要求两侧**逐条**采样数相同：不同就是实验设计不一致（候选跑 5 次、基线跑 3 次），
  * 此时总量差里混着「多跑了几次」—— 那正是 `significance` 拒绝计算的理由，这里也
  * 不该给出一个看起来精确的数。
+ *
+ * 「采样数相同」比的是**发起了几次**（`samples`），分母用的是**跑成了几次**
+ * （`validSamplesOf`）。两者必须分开：崩掉的那次采样没有交出结果，把它计入分母
+ * 等于让一次端点超时变成候选侧的 −33pt。排除之后两边分母可以不同 —— 那不是设计
+ * 变了，是运气不同，而 `significance` 的 Fisher 检验本来就允许两边总数不等。
  */
 export function sampleView(
   baseline: EvalReport,
@@ -58,12 +64,19 @@ export function sampleView(
     const bs = b.samples;
     const cs = c.samples;
     if (bs === undefined || cs === undefined || bs !== cs || bs === 0) return undefined;
-    const bPass = b.passedSamples ?? (b.passed ? 1 : 0);
-    const cPass = c.passedSamples ?? (c.passed ? 1 : 0);
+    const bValid = validSamplesOf(b);
+    const cValid = validSamplesOf(c);
+    // 一侧一次都没跑成 ⇒ 这条用例没有读数。整条视图退回「不知道」，由门去说清楚
+    // （按 0 计入分母会把「没测到」算成「没通过」，方向恰好是错的）
+    if (bValid === undefined || cValid === undefined || bValid === 0 || cValid === 0) {
+      return undefined;
+    }
+    const bPass = Math.min(b.passedSamples ?? (b.passed ? 1 : 0), bValid);
+    const cPass = Math.min(c.passedSamples ?? (c.passed ? 1 : 0), cValid);
     bp += bPass;
-    bt += bs;
+    bt += bValid;
     cp += cPass;
-    ct += cs;
+    ct += cValid;
     if (!skip.has(n) && cPass < bPass) dropped.push(n);
   }
   if (bt === 0 || ct === 0) return undefined;

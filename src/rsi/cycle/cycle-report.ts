@@ -31,6 +31,21 @@ export interface CycleReport {
    */
   readonly at?: string | undefined;
   readonly modes: readonly FailureMode[];
+  /**
+   * 本轮里**不是资产缺陷**的那些失败（`kind: 'engineering'`：端点报错 / 超时 / run 抛出）。
+   *
+   * 与 `modes` 分开而不是混在里面，是因为它们在这一轮的**处置**完全不同：`modes`
+   * 里的每一条都可能变成一条提案（花钱、跑评测、改文件），而这里的每一条都不许 ——
+   * 改提示词修不好一次 401。混在一起时，`proposals.length === 0` 既可能是「模型想
+   * 不出来」也可能是「这一轮根本不该提案」，而两者的下一步相反（继续试 vs 去查端点）。
+   *
+   * 缺席 = 这一轮没有工程故障（或旧记录）。刻意不写空数组，与 `pending` / `ablate`
+   * 同一条口径：那一轮的真相就是「没有这件事」。
+   *
+   * 落盘而不是只打一行日志：`rsi --rounds 5` 连跑时，看板上「这一轮 0 采纳」有
+   * 两种原因，而只有这一个字段能把它们分开 —— 其中一种根本不需要再跑一轮。
+   */
+  readonly engineering?: readonly FailureMode[] | undefined;
   readonly proposals: readonly Proposal[];
   readonly verified: readonly VerifyOutcome[];
   readonly accepted: readonly Proposal[];

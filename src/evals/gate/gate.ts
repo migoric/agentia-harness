@@ -1,4 +1,5 @@
 import { usd } from '../../util/usd.js';
+import { brokenSamplesOf, unmeasuredOf, validSamplesOf } from '../run/broken.js';
 import type { EvalReport } from '../types.js';
 import { compareFacts } from './compare.js';
 import type { GateOptions, GateResult } from './gate-types.js';
@@ -34,6 +35,7 @@ export function gate(
     verdict.modelNote,
     sampleNoteOf(verdict.sampleRegressions ?? []),
     decidedNoteOf(baseline, candidate),
+    brokenNoteOf(baseline, candidate),
     resolutionNoteOf(verdict, baseline, candidate),
   ].filter((s): s is string => s !== undefined);
   return notes.length === 0
@@ -101,6 +103,52 @@ function sampleNoteOf(dropped: readonly string[]): string | undefined {
   );
 }
 
+/**
+ * 崩掉的采样 —— 它们**不在分母里**，这件事必须写进结论。
+ *
+ * 排除是对的（端点 401 不是资产的成绩），但它改写了两边的分母：候选这一轮崩了 3 次，
+ * 它的通过率就只代表「跑成的那些」。不说这句话，读者会拿一个 4/4 去比一个 9/9，
+ * 而前者的 4 次里可能恰好跳过了最难的那条。数字本身没错，缺的是它的适用范围。
+ *
+ * 与其它附注同一条纪律：挂在**每一条**结论上（通过和否决都算），而不是只在出问题时
+ * 提一句 —— 一份「通过」的结论比一份「否决」更需要说明它凭哪几个数通过。
+ */
+function brokenNoteOf(baseline: EvalReport, candidate: EvalReport): string | undefined {
+  const inCand = new Set(candidate.cases.map((c) => c.name));
+  const inBase = new Set(baseline.cases.map((c) => c.name));
+  const b = brokenSide(baseline, inCand);
+  const c = brokenSide(candidate, inBase);
+  if (b.count === 0 && c.count === 0) return undefined;
+  const part = (n: number, name: string): string[] => (n === 0 ? [] : [`${name} ${n} 次`]);
+  const who = [...part(b.count, '基线'), ...part(c.count, '候选')].join('、');
+  const names = [...new Set([...b.cases, ...c.cases])];
+  const listed = names.slice(0, 3).join(', ') + (names.length > 3 ? ` 等 ${names.length} 条` : '');
+  return (
+    `${who}采样没跑起来（stopReason=error/threw/timeout，涉及 ${listed}），` +
+    '已从通过率的分母里排除 —— 那是机器没交付结果，不是答错；' +
+    '排除后的通过率只代表「真跑成的那些」'
+  );
+}
+
+/** 一侧在**同名用例**上崩了几次、涉及哪几条 */
+function brokenSide(r: EvalReport, other: ReadonlySet<string>): Filtered {
+  const cases: string[] = [];
+  let count = 0;
+  for (const c of r.cases) {
+    if (!other.has(c.name)) continue;
+    const n = brokenSamplesOf(c);
+    if (n === 0) continue;
+    count += n;
+    if (!cases.includes(c.name)) cases.push(c.name);
+  }
+  return { count, cases };
+}
+
+interface Filtered {
+  readonly count: number;
+  readonly cases: readonly string[];
+}
+
 function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions = {}): GateResult {
   const maxTokenGrowth = opts.maxTokenGrowth ?? 0.1;
   // 摊平两份报告（分母、交集、采样视图、成本口径）在 `compare.ts` —— 那 110 行
@@ -157,17 +205,55 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
       reason: `两份报告没有同名用例（${setIssue}）—— 无从比较`,
     };
   }
+  /*
+   * 「一条用例在所有采样里都没跑成」不是通过率问题，是没有读数。
+   *
+   * 判在回归与非显著之前，因为它的处置既不是「修资产」也不是「加用例」：先去查端点、
+   * 凭据、超时。两种处理都会错得很具体 ——
+   * - 算成失败：候选侧一次端点 500 就能否掉一条真修好了的改动（`rsi` 里那是一条
+   *   真金白银换来的候选）；
+   * - 算成通过：候选恰好崩在被改坏的那条上，门会「通过」一条把真回归洗掉的改动。
+   *
+   * 只在有逐样本结构时判（`unmeasuredOf` 的第三条边界）：老报告里一次 `error`
+   * 就是它全部的读数，把它判成无从比较会让每一份历史报告都无法比对。
+   */
+  const blind = f.compared.filter((n) => {
+    const b = f.base.get(n);
+    const c = f.cand.get(n);
+    return (b !== undefined && unmeasuredOf(b)) || (c !== undefined && unmeasuredOf(c));
+  });
+  if (blind.length > 0) {
+    const side = (r: EvalReport, name: string): string => {
+      const n = r.cases.filter((c) => blind.includes(c.name) && unmeasuredOf(c)).length;
+      return n === 0 ? '' : `${name} ${n} 条`;
+    };
+    const where = [side(baseline, '基线'), side(candidate, '候选')]
+      .filter((s) => s !== '')
+      .join('、');
+    return {
+      ...common,
+      ok: false,
+      code: 'not_comparable',
+      reason:
+        `有 ${blind.length} 条用例的所有采样都没跑起来（${blind.join(', ')}；${where}）` +
+        '—— 那是「没有读数」，不是「没通过」。先查端点、凭据与超时再比：' +
+        '把它算成失败会否掉一条根本没被测量的改动，算成通过会把真回归洗掉',
+    };
+  }
   // 历史知识（哪些用例本来就在抖）在这一条上改写结论 —— 判定在 `verdict.ts` 里
   if (regressedCases.length > 0) {
     // 「抖过」不足以豁免「这次一次都没过」：候选里 0/N（N 达到显著下限）说明这条用例
-    // 在新资产下根本不再成立，把它当噪声放过会把有害改动写进账本
+    // 在新资产下根本不再成立，把它当噪声放过会把有害改动写进账本。
+    //
+    // N 用**跑成的**采样数：崩掉的那些没有读数，0/3 里若有一次是端点超时，真实观测
+    // 只有两次 —— 拿 3 当分母会把「没测到」升级成「塌了」。
     const collapsed = new Set(
       regressedCases.filter((n) => {
         const c = cand.get(n);
         if (c === undefined) return false;
-        const samples = c.samples ?? 1;
+        const valid = validSamplesOf(c) ?? 1;
         const passed = c.passedSamples ?? (c.passed ? 1 : 0);
-        return samples >= MIN_SIGNIFICANCE_SAMPLES && passed === 0;
+        return valid >= MIN_SIGNIFICANCE_SAMPLES && passed === 0;
       }),
     );
     return regressionVerdict(common, regressedCases, opts.flaky, collapsed);

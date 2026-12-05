@@ -185,6 +185,20 @@ export interface CaseResult {
    * 判「有没有退步」的活交给 `EvalReport.passRate` 的区间，而不是这个布尔。
    */
   readonly passedSamples?: number | undefined;
+  /**
+   * 这 `samples` 次里**没跑成**的次数 —— `stopReason ∈ {error, threw, timeout}`
+   * （判据在 `run/broken.ts`）。
+   *
+   * 为什么它必须是一个独立的数，而不是让读的人从 `passedSamples` 反推：「3 次里
+   * 2 次通过」与「3 次里 1 次崩了、另外 2 次都通过」在后一个字段上长得一模一样，
+   * 而它们的可信度差一个量级 —— 前者说明模型不稳定，后者说明**端点**不稳定。
+   * 回归门据此把崩掉的采样从分母里排除（那是基础设施，不是资产的成绩单），
+   * RSI 据此把这类失败记成「工程故障」而不是「该改哪句话」。
+   *
+   * 缺席的三义与 `brokenSamplesOf` 一致：单次采样 / 老报告 / 老的多采样报告。
+   * 新报告只要开了重复采样就一定写，包括 `0`（确认一次都没崩）。
+   */
+  readonly brokenSamples?: number | undefined;
   readonly tokens: number;
   /**
    * 这条用例花了多少美元；`undefined` = 没有读数（脚本客户端，或模型不在价格表内）。

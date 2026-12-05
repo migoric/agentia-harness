@@ -104,7 +104,7 @@ run/runner.ts · case-runner.ts · turn-merge.ts   ← 编排面（根只放这�
 
 以上由 `tests/architecture.test.ts` 执行，不是文档约定。
 
-## 二、RSI 的八条不变量
+## 二、RSI 的九条不变量
 
 1. **评分门在 RSI 可写范围之外**。`evals/` 目录与 `gate()` 不允许被 RSI 的提案触碰。
    提案只能改 `agents/*.md` 与 `skills/*.md` 的正文。这是整个设计的地基。
@@ -125,6 +125,12 @@ run/runner.ts · case-runner.ts · turn-merge.ts   ← 编排面（根只放这�
    里判，都在跑评测之前 —— 不满足时跑一轮只是花钱。**不要**把它放宽成「模型觉得该有
    这个能力」：装配期对 agent 的 `tools` 是静默过滤，凭空发明的名字在报告里只表现成
    「模型不会用」，而那会被归因成提示词问题。
+9. **没跑成 ≠ 没做对**。`stopReason ∈ {error, threw, timeout}` 的采样是**机器没交付
+   结果**：它们不进通过率的分母与「修好 / 退步」的名单（`passedValid`），归因把它们
+   记成 `engineering`（不提案、无候选资产、排最后），一条用例所有采样都崩时门判
+   `not_comparable` 而不是失败。判据只有一处 —— `evals/run/broken.ts`。两处各写一份的
+   后果不是不一致，是**同一次端点故障在门那边不算数、在归因那边算数**，于是 RSI 去改
+   一份改不好的提示词。
 
 ## 三、L2（代码补丁）的五条不变量
 
