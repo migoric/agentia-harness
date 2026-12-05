@@ -790,3 +790,51 @@ harness_rsi_verified_pkey :: btree (cycle_id, proposal_id)
 **一次性核对容器的两个坑**（都会留下垃圾）：`unc docker compose delete <PROJECT>` 是异步的，
 删完立刻 `up` 仍报 2054，要轮询 `compose ls` 到项目消失；`unc file rm` 在回收站未启用时返回
 403，得加 `--permanent`（含口令的 compose 文件不能留在盘上）。
+
+### 重部署记录：0.11.2 257e4fd → 0.11.2 45b28a2（2026-12-05，验证包）
+
+第三次按新顺序走，版本号仍然没动。`## [Unreleased]` 压着两条：崩掉的采样不再冒充「没做对」
+（判据收敛到 `evals/run/broken.ts`）、工程故障单列成 `engineering` 不再进提案池（轮次
+schema 5 → 6）。验不过就删那一节，号段没花掉。
+
+| 位置 | 值 |
+|---|---|
+| 本地 `dist/BUILD` | `0.11.2 45b28a2 clean agentia@0.11.2 2026-12-05T06:40:49.126Z` |
+| `/app/dist/BUILD`（`unc file cat`） | **逐字节相同** |
+| `dist/evals/run/broken.js` | 在（新文件），与本地 `cmp` 逐字节相同 |
+| 看板 `/health` | `200`，`auth=key`、`store.backend=postgres`、`assetDrift=false` |
+| `/api/overview` | `reports=12`、`cycles=14`、`journalEntries=5`、`evals=32`、`liveAccepted=5` |
+| 回填 | `报告 新增 0 / 未变 12`、`轮次 未变 14`、`账本 未变 5`；`已是最新（schema 2）` |
+| 鉴权 | 无 key `/api/overview` `401`、带 key `200`、静态壳 `/` `200` |
+
+包 2,593,701 B / 943 个 `dist` 文件，纯 JS（0 个 `.node`），包内无 `dist/config-*` 残留
+（坑 8 的两条判据都过了）。
+
+**这一版的核心改动在 RSI 与门，看板列表看不出来，所以起了两个一次性容器去撞它**：
+
+| 容器 | 造的形状 | 读数 |
+|---|---|---|
+| `agentia-harness-eng`（单轮） | 工作区 `endpoint.baseURL` 指向 `127.0.0.1:9`（端口不通） | `rc=1`；轮次记录 `schema 6`、`modes 0`、`proposals 0`、`engineering` 一组 `工程故障:error`（`targets: []`）；baseline 5 条 × 3 次采样 `brokenSamples` 全是 3、`passRate 0` |
+| 同上（`--rounds 2`） | 同一份工作区，多轮形态 | `rc=1`；印「共跑 **1** 轮，采纳 0 轮（提前结束：失败样本全是工程故障（端点/超时/run 抛出）—— 该修环境，不是改提示词）」，第二轮的模型调用一次都没发生 |
+
+两条都是**零成本**读数：端点不通 ⇒ 5 条用例 × 3 次采样全是 `stopReason=error`，
+`tokens 0`、`累计成本未知（已知下限 $0.0000）`。这是 `engineering` 这条新分支第一次在
+部署产物上跑通 —— 上一版遇到同样情形会去改 `stock_policy` 的正文（见 `docs/rsi.md`）。
+
+**正常批次**（看板那份 `/app` 只读挂进去，`--repeat 3 --max-tokens 500000`）：
+
+| 工程 | 用时 | 成本 | 结局 |
+|---|---:|---:|---|
+| `rsi-warehouse` | 402s / rc=1 | $0.0352 · 278,470 token | 基线 5/5 **用例**通过（按采样 `passRate 0.8667`）、`brokenSamples` 全 0、`engineering` 缺席；两个提案都被 `token_regression` 否掉（+31.9% / +35.8%，阈值 10%） |
+| `rsi-subscription` | 31s / rc=0 | — | 「没有失败样本，无需改进」（上一轮采纳的资产在起作用） |
+
+健康端点上的这三个读数正好把新字段的反向边界钉住了：**没有崩掉的采样时
+`brokenSamples` 是 0 而不是缺席，`engineering` 整段不出现，门也不多印那句排除附注**
+（`gate.notes` 为空，理由是纯粹的 `token_regression`）。
+
+**没被这次跑到的路径**（如实记，不补单测之外的证据）：①「部分样本崩掉 ⇒ 门附注
+`基线 N 次 / 候选 M 次没跑起来` + Fisher 分母收紧」与「全部采样都崩 ⇒ `not_comparable`」
+需要一次**半坏**的端点（一条用例 3 次里崩 1～2 次、另几条正常），拿不到稳定复现；
+这两条只有单测（`tests/evals/broken.test.ts` 9 条）与本地手跑覆盖。②`engineering_only`
+在 `rsi watch` 多轮巡检里的展示同样只到单测 —— 这次容器用的是 `--rounds`，走的是
+`main.ts` 那条打印路径。
