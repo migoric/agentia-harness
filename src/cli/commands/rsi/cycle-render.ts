@@ -19,8 +19,23 @@ export function renderCycle(report: CycleReport): void {
   if (report.shrink?.required === true) {
     say(`简化轮：${report.shrink.reason ?? '配额已到期'}`);
   }
+  // 工程故障与失败模式**分开打**：前者不进提案池，混在「失败模式 N 个」里会让人
+  // 以为它们也会被修 —— 而下一步是去查端点，不是等下一轮
+  const eng = report.engineering ?? [];
+  if (eng.length > 0) {
+    const samples = eng.reduce((sum, m) => sum + m.count, 0);
+    say(
+      `工程故障 ${eng.length} 个（${samples} 条用例没跑起来：端点报错 / 超时 / run 抛出）` +
+        '—— 不由资产修复，不进提案：',
+    );
+    for (const m of eng) {
+      say(`  [engineering] ${m.signature}  ×${m.count} → ${m.cases.join(', ')}`);
+    }
+    say('  先查端点、凭据与超时；改提示词修不好它');
+  }
   if (report.modes.length === 0) {
-    say('没有失败样本，无需改进');
+    // 两者都空才是「真的没有失败」；只有工程故障时上一段已经说清了原因
+    say(eng.length === 0 ? '没有失败样本，无需改进' : '没有可修的失败模式，本轮不提案');
     return;
   }
   say(`失败模式 ${report.modes.length} 个：`);

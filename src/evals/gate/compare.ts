@@ -10,6 +10,7 @@
  */
 
 import { sameModelSet } from '../../run/probe/model-read.js';
+import { passedValid, unmeasuredOf, validSamplesOf } from '../run/broken.js';
 import type { CaseResult, EvalReport } from '../types.js';
 import type { GateResult } from './gate-types.js';
 import { modelNoteOf, modelSetOf } from './model-note.js';
@@ -48,10 +49,10 @@ export function compareFacts(baseline: EvalReport, candidate: EvalReport): Compa
   const cand = new Map(candidate.cases.map((c) => [c.name, c]));
 
   const regressedCases = [...base.values()]
-    .filter((b) => b.passed && cand.get(b.name)?.passed === false)
+    .filter((b) => isRegression(b, cand.get(b.name)))
     .map((b) => b.name)
     .sort();
-  // 「修好了」必须是**候选侧全部采样都过**，不是「过半算过」。
+  // 「修好了」必须是**候选侧跑成的那些全部过**，不是「过半算过」。
   //
   // 差别在 `--repeat 3` 上是一个可复现的假阳性：`passed` 的判据是
   // `passedSamples * 2 >= samples`（`sample.ts`），于是 0/3 → 2/3 也算 `passed: true`
@@ -60,7 +61,7 @@ export function compareFacts(baseline: EvalReport, candidate: EvalReport): Compa
   // （`collapsed`：候选里一次都没过），两侧的严格程度必须对称，否则门会同时
   // 「因为一次没过就判退步」和「因为过了两次就判修好」。
   const fixedCases = [...base.values()]
-    .filter((b) => !b.passed && solidlyFixed(cand.get(b.name)))
+    .filter((b) => !passedValid(b) && solidlyFixed(cand.get(b.name)))
     .map((b) => b.name)
     .sort();
 
@@ -187,18 +188,35 @@ export function compareFacts(baseline: EvalReport, candidate: EvalReport): Compa
  *
  * 三条口径，都只在有采样数时才收紧：
  * - 没有 `samples`（老报告 / 手写夹具）⇒ 只能信 `passed`，行为不变；
- * - `samples === 1` ⇒ `passed` 就是全部，没有「部分通过」这回事；
- * - `samples ≥ 2` ⇒ 要求 `passedSamples === samples`，一次都不能挂。
+ * - 有 `samples` ⇒ 要求**跑成的每一次都过**，一次都不能挂。
  *
- * 与 `gate.ts` 里的 `collapsed`（候选侧 0/N）互为镜像：那边把「一次都没过」当行为改变，
- * 这边就不该把「过半」当修好。两条都用同一个数 `MIN_SIGNIFICANCE_SAMPLES` 作下限的道理
- * 在于：采样数不足 3 时，2/2 与 0/2 都撑不起任何一个方向的结论。
+ * 分母是 `validSamplesOf` 而不是 `samples`：崩掉的采样没有交出结果，它既不是「过了」
+ * 也不是「挂了」。按总采样数要求全过，等于「一次端点超时」就能否定一条真修好了的
+ * 改动 —— 与 `gate` 里 `collapsed`（候选侧 0/N）互为镜像：那边也只看跑成的那些。
+ *
+ * 两条都用同一个数 `MIN_SIGNIFICANCE_SAMPLES` 作下限的道理在于：采样数不足 3 时，
+ * 2/2 与 0/2 都撑不起任何一个方向的结论。
  */
 function solidlyFixed(c: CaseResult | undefined): boolean {
   if (c === undefined || !c.passed) return false;
-  const n = c.samples;
-  if (n === undefined || n <= 1) return true;
-  return (c.passedSamples ?? 0) === n;
+  if (c.samples === undefined) return true;
+  const valid = validSamplesOf(c);
+  if (valid === undefined || valid === 0) return false;
+  const passedCount = c.passedSamples ?? (c.passed ? 1 : 0);
+  return passedCount >= valid;
+}
+
+/**
+ * 「基线过、候选挂」的一条 —— 两侧都用 `passedValid`（按跑成的采样判）。
+ *
+ * 直接读 `c.passed` 的代价是一次端点故障：3 次采样里 1 过 2 崩 ⇒ `passed: false`
+ * ⇒ 候选被判成「把这条改坏了」。而**候选侧一次都没跑成**的更不该算回归：那是没有
+ * 读数，不是退步。`gate` 见到这种用例会直接判「无从比较」，这里先把名单清干净，
+ * 免得那份拒绝结论自己带着一条假回归。
+ */
+function isRegression(b: CaseResult, c: CaseResult | undefined): boolean {
+  if (c === undefined || !passedValid(b) || passedValid(c)) return false;
+  return !unmeasuredOf(c);
 }
 
 /** 用例级通过率差 —— 只在拿不到采样数（老报告 / 单次采样）时用 */ function caseRateDelta(

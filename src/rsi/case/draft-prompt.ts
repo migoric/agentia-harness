@@ -207,6 +207,13 @@ export function shapeOf(kind: FailureKind): string {
         '- 首选 `expect_stop: end_turn`（修复后该正常收尾）；',
         '- 或 `expect_tool_args: 工具:入参里必须出现的子串`（修的是入参而不是措辞）。',
       ].join('\n');
+    case 'engineering':
+      // 起草用例的入口在 `case draft`，而这一类失败通常不给它（`--mode` 指向的是
+      // 某条能修的模式）。真被指向时，可用的判据就是「它能不能正常跑完」
+      return [
+        '- 首选 `expect_stop: end_turn`（工程故障的定义就是「没跑成」，修好即正常收尾）；',
+        '- 不要写与业务结论有关的断言 —— 那条链路根本没走到，断言只会把环境问题伪装成答错。',
+      ].join('\n');
     case 'budget':
     case 'context_overflow':
       return [

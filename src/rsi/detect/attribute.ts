@@ -1,4 +1,5 @@
 import { type AgentStopReason, isSuccessStopReason } from '@migor/agentia';
+import { isBrokenStopReason } from '../../evals/run/broken.js';
 import { describeStruggle, struggleKinds, struggleScore } from '../../evals/run/struggle.js';
 import type { EvalReport } from '../../evals/types.js';
 import { fingerprint } from '../../util/hash.js';
@@ -100,7 +101,11 @@ export function attribute(samples: readonly FailureSample[]): FailureMode[] {
       targets: targetsOf(list, kind),
     });
   }
-  // 两层排序：
+  // 三层排序：
+  // 0. **工程故障排最后**，与失败数无关。它不产生提案（`loop.ts` 会把它摘出去），
+  //    所以让它挤占「失败最多的先处理」这个位置只会把真正能修的模式往后推 ——
+  //    真机上一条端点 401 崩掉整批用例时，模式表会全是 `engineering`，
+  //    排在前面的「读起来最严重」，而它一个字都改不了。
   // 1. 失败最多的先处理 —— 一次改动能修好更多用例，杠杆最大；
   // 2. 平票时「结果错」优先于「过程费」。这条原则在文档与注释里一直写着
   //    （「修好结果比省 token 紧要」），但此前平票只按 id 字典序 —— 而 id 含签名哈希，
@@ -109,8 +114,16 @@ export function attribute(samples: readonly FailureSample[]): FailureMode[] {
   //    一次都没进提案）。排出来的顺序必须有语义，这是它唯一的用处。
   return modes.sort(
     (a, b) =>
-      b.count - a.count || repairRank(a.kind) - repairRank(b.kind) || a.id.localeCompare(b.id),
+      engRank(a.kind) - engRank(b.kind) ||
+      b.count - a.count ||
+      repairRank(a.kind) - repairRank(b.kind) ||
+      a.id.localeCompare(b.id),
   );
+}
+
+/** 不是资产缺陷的那一半（见 `FailureKind` 的 `engineering`）—— 排序时整个摘到末尾 */
+function engRank(kind: FailureKind): number {
+  return kind === 'engineering' ? 1 : 0;
 }
 
 /**
@@ -120,6 +133,8 @@ export function attribute(samples: readonly FailureSample[]): FailureMode[] {
  * - 1 跑不完 —— 也是坏结果，但修法落在策略上（绕圈 / 超预算 / 上下文爆 / 未收尾）；
  * - 2 过程挣扎 —— 断言**已经过了**，修它是省钱，不是修错；
  * - 3 不知道 —— 连修法都没有，排最后。
+ * - 4 工程故障 —— **没有修法**，因为要修的东西不在这套资产里（见 `engineering`）。
+ *   它通常被 `engRank` 提前摘到末尾，这个数只在同属工程故障的模式之间兜底。
  */
 function repairRank(kind: FailureKind): number {
   switch (kind) {
@@ -140,6 +155,8 @@ function repairRank(kind: FailureKind): number {
       return 2;
     case 'unknown':
       return 3;
+    case 'engineering':
+      return 4;
   }
 }
 
@@ -157,6 +174,11 @@ function repairRank(kind: FailureKind): number {
  * 在有决策权的那份提示词里补，它被提到最前（见 `targets.ts` 文件头）。
  */
 function targetsOf(samples: readonly FailureSample[], kind: FailureKind): TargetHint[] {
+  // 工程故障没有候选 —— 这不是「还没找到」，而是**没有**：`run 抛出` / 端点超时
+  // 指向的那几个技能只是「恰好被这条用例走过」，改它们是在给一场停电报修灯泡。
+  // 空表还有一个机械作用：万一有人手工把一条工程故障塞进提案（`rsi accept --from`），
+  // `pickTarget` 的兜底会落到主 agent 上，而不是按「经过次数」挑一份最无辜的正文。
+  if (kind === 'engineering') return [];
   const byTarget = new Map<string, Set<string>>();
   const add = (target: string, c: string): void => {
     const set = byTarget.get(target);
@@ -202,6 +224,20 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
   const joined = [...new Set(pats)].sort().join(' | ');
 
   let kind: FailureKind = (() => {
+    /*
+     * 工程故障排在最前 —— 它压过下面每一条，包括 `token 超预算` 与 `工具序列不符`。
+     *
+     * 理由是因果方向：`stopReason ∈ {error, threw, timeout}` 说明这次运行是**机器**
+     * 中断的，那些断言失败是后果，不是原因。一条端点 401 的用例同样会「世界没变」，
+     * 按后果归类就会得到一条指向某个技能的 `omission` 提案 —— 而真正要修的是端点。
+     *
+     * 这条判据与回归门排除崩掉的采样是**同一个** `isBrokenStopReason`：同一次失败，
+     * 在门那边不计入分母，在这里不进提案池。两处用两份判据时它们会慢慢分叉，
+     * 而分叉的那一侧通常更松。
+     *
+     * 边界：只看收尾原因，不看失败文案（见 `broken.ts` 的第一条边界）。
+     */
+    if (isBrokenStopReason(s.stopReason)) return 'engineering';
     if (pats.some((p) => p === 'token 超预算')) return 'budget';
     if (pats.some((p) => p === '工具序列不符')) return 'tool_misuse';
     if (pats.some((p) => p.startsWith('run 抛出'))) return 'tool_error';
@@ -279,24 +315,32 @@ export function classify(s: FailureSample): { kind: FailureKind; signature: stri
   if (s.compactions !== undefined && s.compactions > 0) dims.push(`compact${s.compactions}`);
   if (s.toolCalls !== undefined && s.toolCalls > 0) dims.push(`tools${s.toolCalls}`);
   if (s.iterations >= 5) dims.push(`iter${bucket(s.iterations)}`);
-  const tag = dims.length === 0 ? '' : ` [${dims.join(' ')}]`;
+  // 工程故障不带行为档位：它是「同一种死法」聚成一桶（端点 401 / 超时），
+  // 而 `tools3` 这类读数只说明「死之前恰好调了三次工具」—— 拼进签名会把同一个
+  // 端点故障拆成好几条模式，看板上看起来像好几个不同的病
+  const tag = kind === 'engineering' || dims.length === 0 ? '' : ` [${dims.join(' ')}]`;
   // 挣扎模式按信号**种类**聚（精确计数留在样本的 failures 里给提案器看）
   const base =
-    kind === 'struggle' && s.struggle !== undefined
-      ? struggleKinds(s.struggle)
-      : kind === 'empty_handed'
-        ? // 点名是谁空手：候选表要指向那个子 agent，而「某个子 agent 空手」这句话
-          // 在账本里必须能落到一个名字上
-          `空手委派:${(s.emptyHanded ?? s.subagents).join(',') || '（未命名子 agent）'}`
-        : kind === 'not_delegated'
-          ? // 期望派给谁：名字进签名，账本里同一件事才能跨轮聚成一条
-            `未委派:${s.expectRoute ?? '（未声明）'}`
-          : kind === 'wrong_target'
-            ? // 期望 → 实际：两边都写，读者一眼看出「派错给了谁」
-              `错派:${s.expectRoute ?? '?'}→${s.routedTo ?? '?'}`
-            : joined === ''
-              ? `${s.stopReason}`
-              : joined;
+    kind === 'engineering'
+      ? // 签名只写收尾原因：失败文案里带着错误消息原文（每条都不同），
+        // 拼进去就让「同一台机器挂了」变成 N 条 count=1 的模式。原文仍在
+        // `samples[].failures` 里，排障时读得到
+        `工程故障:${s.stopReason}`
+      : kind === 'struggle' && s.struggle !== undefined
+        ? struggleKinds(s.struggle)
+        : kind === 'empty_handed'
+          ? // 点名是谁空手：候选表要指向那个子 agent，而「某个子 agent 空手」这句话
+            // 在账本里必须能落到一个名字上
+            `空手委派:${(s.emptyHanded ?? s.subagents).join(',') || '（未命名子 agent）'}`
+          : kind === 'not_delegated'
+            ? // 期望派给谁：名字进签名，账本里同一件事才能跨轮聚成一条
+              `未委派:${s.expectRoute ?? '（未声明）'}`
+            : kind === 'wrong_target'
+              ? // 期望 → 实际：两边都写，读者一眼看出「派错给了谁」
+                `错派:${s.expectRoute ?? '?'}→${s.routedTo ?? '?'}`
+              : joined === ''
+                ? `${s.stopReason}`
+                : joined;
   return { kind, signature: base + tag };
 }
 

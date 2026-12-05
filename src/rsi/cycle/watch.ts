@@ -39,8 +39,14 @@ export interface RoundTick {
   readonly promoted?: number | undefined;
   readonly costUsd: number;
   readonly costKnown: boolean;
-  /** 这一轮自己声明该停（预算用尽 / 没有失败样本 / 简化轮卡住 / 等人批） */
-  readonly stop?: 'budget' | 'no_failures' | 'shrink_stalled' | 'awaiting_approval' | undefined;
+  /** 这一轮自己声明该停（预算用尽 / 没有失败样本 / 只有工程故障 / 简化轮卡住 / 等人批） */
+  readonly stop?:
+    | 'budget'
+    | 'no_failures'
+    | 'engineering_only'
+    | 'shrink_stalled'
+    | 'awaiting_approval'
+    | undefined;
 }
 
 export type WatchStopReason =
@@ -48,6 +54,8 @@ export type WatchStopReason =
   | 'until'
   | 'no_progress'
   | 'no_failures'
+  /** 有失败、但一条都不是资产缺陷 —— 继续跑只会拿到同一批工程故障 */
+  | 'engineering_only'
   | 'shrink_stalled'
   | 'budget'
   | 'signal'
@@ -304,6 +312,8 @@ export function stopReasonText(reason: WatchStopReason): string {
       return '这一轮没有可采纳的改动';
     case 'no_failures':
       return '没有失败样本';
+    case 'engineering_only':
+      return '失败全是工程故障（端点/超时/run 抛出）—— 该修环境，不是改提示词';
     case 'shrink_stalled':
       return '简化轮没交出可用的删除';
     case 'budget':

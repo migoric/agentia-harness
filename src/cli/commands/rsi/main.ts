@@ -237,7 +237,10 @@ async function runCycleCommand(
   }
 
   // 「没有失败样本」是正常状态（资产已经够了），不能算失败 —— 否则全绿的仓
-  // 跑一次 RSI 就红，CI 会教人忽略这个退出码
+  // 跑一次 RSI 就红，CI 会教人忽略这个退出码。
+  //
+  // `engineering_only` 不在此列：那说明**评测本身跑不起来**（端点/凭据/超时），
+  // 这一轮既没有产出也没有结论，给 0 会让 CI 在一个挂掉的端点上保持全绿。
   return result.acceptedRounds > 0 || result.stopReason === 'no_failures' ? 0 : 1;
 }
 
@@ -281,6 +284,8 @@ function stopLabel(reason: RoundStopReason): string {
       return '本轮没有可采纳的改动';
     case 'no_failures':
       return '没有失败样本';
+    case 'engineering_only':
+      return '失败样本全是工程故障（端点/超时/run 抛出）—— 该修环境，不是改提示词';
     case 'shrink_stalled':
       return '简化轮没交出可用的删除（配额到期，只接受净简化提案）';
   }

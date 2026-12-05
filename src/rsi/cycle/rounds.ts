@@ -99,7 +99,16 @@ export type RoundStopReason =
   | 'budget'
   | 'no_progress'
   | 'no_failures'
-  | 'shrink_stalled';
+  | 'shrink_stalled'
+  /**
+   * 这一轮有失败，但**一条都不是资产缺陷**（端点报错 / 超时 / run 抛出）。
+   *
+   * 与 `no_failures` 分开：两者的下一步相反。前者的正确动作是去查端点、凭据、超时，
+   * 再跑一轮只会得到同一批工程故障；后者是「资产已经够了」，什么都不用做。
+   * 混成一个理由时，`rsi --rounds 5` 会在一个端点已经挂掉的环境里安静地跑满五轮
+   * （每轮都花一次基线评测的钱），而屏幕上写着「没有失败样本」。
+   */
+  | 'engineering_only';
 
 export interface RoundsReport {
   readonly rounds: readonly CycleReport[];
@@ -140,7 +149,10 @@ export function stopReasonOf(report: CycleReport): RoundStopReason | undefined {
   // 而模型没交出可用的删除」。两者的下一步完全不同（继续提 vs 人去删/放宽配额），
   // 混成 no_progress 会让人对着一个"再跑一次"永远不会变的结果反复重跑
   if (report.shrink?.required === true) return 'shrink_stalled';
-  return report.modes.length === 0 ? 'no_failures' : 'no_progress';
+  if (report.modes.length > 0) return 'no_progress';
+  // 「有失败但一条都修不了」与「没有失败」是两件事：前一情形再跑一轮只会拿到
+  // 同一批工程故障，而屏幕上若写「没有失败样本」，人会以为资产已经够了
+  return (report.engineering?.length ?? 0) > 0 ? 'engineering_only' : 'no_failures';
 }
 
 export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
