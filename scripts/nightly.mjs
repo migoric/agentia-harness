@@ -15,7 +15,7 @@
  *
  * 环境变量：
  *   DEEPSEEK_API_KEY   必需（端点与变量名由 examples/pipeline 的配置决定）
- *   NIGHTLY_MAX_USD    成本上限，缺省 0.05（三条例句实测约 $0.007）
+ *   NIGHTLY_MAX_USD    成本上限，缺省 0.05（三条 × 2 次采样实测约 $0.014）
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -74,12 +74,18 @@ function main() {
     // `--no-history`：冒烟要回答的是「外部世界还在不在」，不是「这条用例怎么走的」。
     // 它每天跑、只跑三条、失败多半是基础设施问题 —— 记进账本只会把 evaluate 的真实
     // 趋势挤掉（窗口按「出现过该用例的运行」算）
+    // `--repeat 2`：n=1 的采样抖动会把「模型偶尔少说一句」读成「用例挂了」
+    // （2026-12-05 的 triage-invoice 实例：正文缺「咨询」，同提交同端点重跑 6/6 绿）。
+    // 用例的 `passed` 是过半判定（`passedSamples * 2 >= samples`，evals/types.ts），
+    // 2 次采样过 1 次即算过 —— 买的正是对单次抖动的免疫力，不是更严的门。
     cli([
       'eval',
       '--root',
       PROJECT,
       '--only',
       CASES.join(','),
+      '--repeat',
+      '2',
       '--no-history',
       '--save',
       reportPath,
