@@ -843,3 +843,28 @@ schema 5 → 6）。验不过就删那一节，号段没花掉。
 这两条只有单测（`tests/evals/broken.test.ts` 9 条）与本地手跑覆盖。②`engineering_only`
 在 `rsi watch` 多轮巡检里的展示同样只到单测 —— 这次容器用的是 `--rounds`，走的是
 `main.ts` 那条打印路径。
+
+### 重部署记录：0.11.2 45b28a2 → 0.11.3 61909cc（2026-12-05 19:22）
+
+第四次按新顺序走，这次**版本号真的动了**：上面那两小节的读数是「验不过就删 Unreleased」
+的验证包；验过之后才 bump，`#7` squash 成 `f700ee2`，发版提交 `61909cc` 直接推 main。
+
+| 位置 | 值 |
+|---|---|
+| 本地 `dist/BUILD` | `0.11.3 61909cc clean agentia@0.11.3 2026-12-05T10:32:51.320Z` |
+| `/app/dist/BUILD`（`unc file cat`） | **逐字节相同** |
+| 抽检 `broken.js` / `attribute.js` / `rounds.js` | 三个都与本地 `cmp` 逐字节相同 |
+| 容器内 `node_modules/@migor/agentia` | `0.11.3` |
+| 看板 `/health` | `200`，`auth=key`、`store.backend=postgres`、`assetDrift=false`、`maxQueue=8` |
+| `/api/overview` | `reports=12`、`cycles=14`、`journalEntries=5`、`evals=32`、`liveAccepted=5` |
+| 回填 | `报告 未变 12`、`轮次 未变 14`、`账本 未变 5`；`已是最新（schema 2）` |
+| 鉴权 | 无 key `/api/overview` `401`、带 key `200`、静态壳 `/` `200` |
+
+包 2,596,095 B / 943 个 `dist` 文件，纯 JS（0 个 `.node`），包内无 `dist/config-*` 残留。
+依赖三件：`@migor/agentia` · `@migor/agentia-pg`（都是 0.11.3）· `pg`。
+
+**没有再起一次性容器。** 那两条新分支（`engineering` 单列、`engineering_only` 提前收手）
+的读数在上一小节已经拿过，而 `61909cc` 的 `src` 与 `45b28a2` 内容相同 —— 发版提交只动了
+`package.json` / `package-lock.json` / `CHANGELOG.md`。抽检三个文件 `cmp` 相同是这条推断
+的凭证，不是「看起来像」。
+
