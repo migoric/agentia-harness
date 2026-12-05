@@ -39,19 +39,28 @@ import { say, warn } from '../render/output.js';
 export interface DbDeps {
   openClient(url: string): Promise<{ client: PgClient; close(): Promise<void> }>;
   openPool(url: string): Promise<{ client: PgClient; close(): Promise<void> }>;
+  /**
+   * 输出槽。测试必须注入缓冲走这里，而不是 monkey-patch `process.stdout.write`：
+   * node:test 的 reporter 是异步冲刷结果行的，patch 还生效时冒出来的一行会被
+   * 吃进测试缓冲 —— Node 22 恰好能躲过，Node 24 上 7 条结果行只显示 3 条，
+   * 失败细节被吞得只剩套件级一句话。注入之后输出与 reporter 各走各的，竞态消失。
+   */
+  out?: { say(text: string): void; warn(text: string): void } | undefined;
 }
 
-const DEFAULT_DEPS: DbDeps = { openClient, openPool };
+const DEFAULT_OUT = { say, warn };
+const DEFAULT_DEPS: DbDeps = { openClient, openPool, out: DEFAULT_OUT };
 
 export async function dbCommand(
   ctx: CliContext,
   sub: string | undefined,
   deps: DbDeps = DEFAULT_DEPS,
 ): Promise<number> {
+  const io = deps.out ?? DEFAULT_OUT;
   const url = resolveDbUrl(ctx.config);
   if (url === undefined) {
     const name = ctx.config.storeUrlEnv ?? 'DATABASE_URL';
-    warn(
+    io.warn(
       `没有配置读数库：设置环境变量 ${name}（或在配置里写 store.urlEnv 指向别的变量名）。\n` +
         '单机看板不需要库 —— 这条命令是给常驻服务 / 容器部署用的。',
     );
@@ -68,7 +77,7 @@ export async function dbCommand(
         const store = new PgStore(pool.client, workspace);
         const stats = await store.stats();
         const version = await schemaState(pool.client);
-        say(
+        io.say(
           [
             `库：${target} · 工作区 ${workspace}`,
             `schema：${stats.schemaVersion ?? 0}（代码期望 ${version.expected}）` +
@@ -88,8 +97,8 @@ export async function dbCommand(
     case 'migrate': {
       const c = await deps.openClient(url);
       try {
-        const out = await migrate(c.client, (line) => say(line));
-        say(
+        const out = await migrate(c.client, io.say);
+        io.say(
           out.applied.length === 0
             ? `已是最新（schema ${out.current}）`
             : `已迁移 ${out.applied.join(',')} → schema ${out.current}`,
@@ -102,10 +111,11 @@ export async function dbCommand(
     case 'sync': {
       const c = await deps.openClient(url);
       try {
-        const out = await migrate(c.client, (line) => say(line));
-        if (out.applied.length > 0) say(`已迁移 ${out.applied.join(',')} → schema ${out.current}`);
-        const rep = await syncWorkspace(c.client, ctx.config, (line) => say(line));
-        say(
+        const out = await migrate(c.client, io.say);
+        if (out.applied.length > 0)
+          io.say(`已迁移 ${out.applied.join(',')} → schema ${out.current}`);
+        const rep = await syncWorkspace(c.client, ctx.config, io.say);
+        io.say(
           [
             `回填完成（工作区 ${rep.workspace}）`,
             `  报告：新增 ${rep.runs.inserted} · 更新 ${rep.runs.updated} · 未变 ${rep.runs.skipped}`,
@@ -126,9 +136,9 @@ export async function dbCommand(
       }
     }
     case 'prune':
-      return prune(ctx, url, workspace, deps);
+      return prune(ctx, url, workspace, deps, io);
     default:
-      warn(`未知子命令: db ${sub}（可用：status / migrate / sync / prune）`);
+      io.warn(`未知子命令: db ${sub}（可用：status / migrate / sync / prune）`);
       return 2;
   }
 }
@@ -145,15 +155,16 @@ async function prune(
   url: string,
   workspace: string,
   deps: DbDeps,
+  io: NonNullable<DbDeps['out']>,
 ): Promise<number> {
   const before = strFlag(ctx.flags, 'before');
   if (before === undefined) {
-    warn('prune 需要 --before <ISO 时刻>，例如 --before 2026-10-01T00:00:00Z');
+    io.warn('prune 需要 --before <ISO 时刻>，例如 --before 2026-10-01T00:00:00Z');
     return 2;
   }
   const cutoff = new Date(before);
   if (Number.isNaN(cutoff.getTime())) {
-    warn(`--before 不是合法时刻：${before}`);
+    io.warn(`--before 不是合法时刻：${before}`);
     return 2;
   }
   const yes = boolFlag(ctx.flags, 'yes');
@@ -176,7 +187,7 @@ async function prune(
     };
     const line = `将删除 ${cutoff.toISOString()} 之前：报告 ${n('runs')} · 轮次 ${n('cycles')} · 账本 ${n('journal')}`;
     if (!yes) {
-      say(`${line}\n（这只是预览。确认要删就加 --yes）`);
+      io.say(`${line}\n（这只是预览。确认要删就加 --yes）`);
       return 0;
     }
     await c.client.query('BEGIN');
@@ -202,7 +213,7 @@ async function prune(
         e,
       );
     }
-    say(`已删除。${line}`);
+    io.say(`已删除。${line}`);
     return 0;
   } finally {
     await c.close();

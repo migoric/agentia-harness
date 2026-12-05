@@ -17,40 +17,37 @@ import { cleanupFixtures, storeFixture } from '../helpers/store-fixture.ts';
  *
  * 断言分两类：退出码（编排靠它判断要不要重启）与**输出内容**（人靠它判断发生了什么）。
  * 后者里有一条是安全断言：DSN 里的口令不许出现在任何一行输出里。
+ *
+ * 输出经 `DbDeps.out` 注入缓冲，不再 monkey-patch `process.stdout.write`：node:test 的
+ * reporter 异步冲刷结果行，patch 还生效时冒出来的一行会被吃进缓冲 —— Node 22 恰好
+ * 躲过，Node 24 上 7 条结果行只显示 3 条，失败细节被吞得只剩套件级一句话。
  */
 
 after(() => cleanupFixtures());
 
-/** 把 stdout/stderr 抓住，返回缓冲与还原函数 */
-function capture(): { out: string[]; restore(): void } {
-  const out: string[] = [];
-  const stdout = process.stdout.write.bind(process.stdout);
-  const stderr = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((chunk: string | Uint8Array) => {
-    out.push(String(chunk));
-    return true;
-  }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    out.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+/** 输出缓冲：替代原来的 capture()（stdout monkey-patch），经 deps.out 注入 */
+function buffer(): { text(): string; clear(): void; out: NonNullable<DbDeps['out']> } {
+  const lines: string[] = [];
   return {
-    out,
-    restore() {
-      process.stdout.write = stdout;
-      process.stderr.write = stderr;
+    text: () => lines.join('\n'),
+    clear: () => {
+      lines.length = 0;
+    },
+    out: {
+      say: (t) => lines.push(t),
+      warn: (t) => lines.push(t),
     },
   };
 }
 
-function pgliteDeps(pg: PGlite): DbDeps {
+function pgliteDeps(pg: PGlite, buf: ReturnType<typeof buffer>): DbDeps {
   const open = async (): Promise<{ client: PgClient; close(): Promise<void> }> => ({
     client: {
       query: (text: string, params?: unknown[]) => pg.query(text, params),
     } as unknown as PgClient,
     close: async () => undefined,
   });
-  return { openClient: open, openPool: open };
+  return { openClient: open, openPool: open, out: buf.out };
 }
 
 function ctxFor(flags: Record<string, string | true> = {}): {
@@ -64,10 +61,13 @@ function ctxFor(flags: Record<string, string | true> = {}): {
   };
 }
 
-async function withDb<T>(fn: (pg: PGlite, deps: DbDeps) => Promise<T>): Promise<T> {
+async function withDb<T>(
+  fn: (pg: PGlite, deps: DbDeps, buf: ReturnType<typeof buffer>) => Promise<T>,
+): Promise<T> {
   const pg = new PGlite();
+  const buf = buffer();
   try {
-    return await fn(pg, pgliteDeps(pg));
+    return await fn(pg, pgliteDeps(pg, buf), buf);
   } finally {
     await pg.close();
   }
@@ -77,16 +77,18 @@ describe('db 命令', () => {
   it('没配库时四个子命令都退 2 并说清要用哪个环境变量', async () => {
     const { ctx } = ctxFor();
     delete process.env.HARNESS_TEST_DB;
+    const buf = buffer();
+    const deps: DbDeps = {
+      openClient: () => Promise.reject(new Error('不该连接')),
+      openPool: () => Promise.reject(new Error('不该连接')),
+      out: buf.out,
+    };
     for (const sub of ['status', 'migrate', 'sync', 'prune']) {
-      const cap = capture();
-      try {
-        assert.equal(await dbCommand(ctx, sub), 2, `${sub} 没配库时应退 2 而不是假装成功`);
-      } finally {
-        cap.restore();
-      }
-      assert.match(cap.out.join(''), /HARNESS_TEST_DB/);
+      buf.clear();
+      assert.equal(await dbCommand(ctx, sub, deps), 2, `${sub} 没配库时应退 2 而不是假装成功`);
+      assert.match(buf.text(), /HARNESS_TEST_DB/);
       // 空跑一次然后报"0 条"会让人以为库是空的，而不是"没连库"
-      assert.match(cap.out.join(''), /没有配置读数库/);
+      assert.match(buf.text(), /没有配置读数库/);
     }
   });
 
@@ -94,17 +96,12 @@ describe('db 命令', () => {
     const { ctx } = ctxFor();
     process.env.HARNESS_TEST_DB = 'postgres://u@127.0.0.1:1/db';
     try {
-      await withDb(async (pg, deps) => {
-        const cap = capture();
-        try {
-          assert.equal(await dbCommand(ctx, 'migrate', deps), 0);
-          assert.match(cap.out.join(''), /已迁移/);
-          cap.out.length = 0;
-          assert.equal(await dbCommand(ctx, 'migrate', deps), 0);
-          assert.match(cap.out.join(''), /已是最新/);
-        } finally {
-          cap.restore();
-        }
+      await withDb(async (pg, deps, buf) => {
+        assert.equal(await dbCommand(ctx, 'migrate', deps), 0);
+        assert.match(buf.text(), /已迁移/);
+        buf.clear();
+        assert.equal(await dbCommand(ctx, 'migrate', deps), 0);
+        assert.match(buf.text(), /已是最新/);
         const rows = await pg.query<{ version: number }>('select version from harness_migration');
         assert.ok(rows.rows.length >= 1);
       });
@@ -117,34 +114,24 @@ describe('db 命令', () => {
     const { ctx } = ctxFor();
     process.env.HARNESS_TEST_DB = 'postgres://u@127.0.0.1:1/db';
     try {
-      await withDb(async (pg, deps) => {
+      await withDb(async (pg, deps, buf) => {
         // 没有 schema 时 status 应该失败（而不是悄悄建表）——它连 harness_migration 都读不到
-        const cap = capture();
-        try {
-          await assert.rejects(() => dbCommand(ctx, 'status', deps));
-        } finally {
-          cap.restore();
-        }
+        await assert.rejects(() => dbCommand(ctx, 'status', deps));
         const tables = await pg.query<{ count: string }>(
           "select count(*)::text as count from information_schema.tables where table_schema = 'public'",
         );
         assert.equal(tables.rows[0]?.count, '0', 'status 不许写库，一张表都不该建出来');
 
-        const cap2 = capture();
-        try {
-          assert.equal(await dbCommand(ctx, 'migrate', deps), 0);
-          cap2.out.length = 0;
-          assert.equal(await dbCommand(ctx, 'status', deps), 0);
-          const text = cap2.out.join('');
-          assert.match(text, /schema：2（代码期望 2）/);
-          assert.match(text, /已最新/);
-          assert.match(text, /读数：报告 0 · 轮次 0 · 账本 0/);
-          // 展示用的连接串不许带口令
-          assert.match(text, /^库：127\.0\.0\.1:1\/db · 工作区/m);
-          assert.doesNotMatch(text, /u@/);
-        } finally {
-          cap2.restore();
-        }
+        assert.equal(await dbCommand(ctx, 'migrate', deps), 0);
+        buf.clear();
+        assert.equal(await dbCommand(ctx, 'status', deps), 0);
+        const text = buf.text();
+        assert.match(text, /schema：2（代码期望 2）/);
+        assert.match(text, /已最新/);
+        assert.match(text, /读数：报告 0 · 轮次 0 · 账本 0/);
+        // 展示用的连接串不许带口令
+        assert.match(text, /^库：127\.0\.0\.1:1\/db · 工作区/m);
+        assert.doesNotMatch(text, /u@/);
       });
     } finally {
       delete process.env.HARNESS_TEST_DB;
@@ -155,22 +142,17 @@ describe('db 命令', () => {
     const { ctx } = ctxFor();
     process.env.HARNESS_TEST_DB = 'postgres://u@127.0.0.1:1/db';
     try {
-      await withDb(async (pg, deps) => {
-        const cap = capture();
-        try {
-          assert.equal(await dbCommand(ctx, 'sync', deps), 0);
-          const first = cap.out.join('');
-          assert.match(first, /报告：新增 2/);
-          assert.match(first, /轮次：新增 1/);
-          assert.match(first, /账本：新增 2/);
-          assert.match(first, /预算窗口：已写入/);
+      await withDb(async (pg, deps, buf) => {
+        assert.equal(await dbCommand(ctx, 'sync', deps), 0);
+        const first = buf.text();
+        assert.match(first, /报告：新增 2/);
+        assert.match(first, /轮次：新增 1/);
+        assert.match(first, /账本：新增 2/);
+        assert.match(first, /预算窗口：已写入/);
 
-          cap.out.length = 0;
-          assert.equal(await dbCommand(ctx, 'sync', deps), 0);
-          assert.match(cap.out.join(''), /报告：新增 0 · 更新 0 · 未变 2/);
-        } finally {
-          cap.restore();
-        }
+        buf.clear();
+        assert.equal(await dbCommand(ctx, 'sync', deps), 0);
+        assert.match(buf.text(), /报告：新增 0 · 更新 0 · 未变 2/);
         const runs = await pg.query<{ count: string }>(
           'select count(*)::text as count from harness_eval_run',
         );
@@ -185,52 +167,31 @@ describe('db 命令', () => {
     const { ctx } = ctxFor();
     process.env.HARNESS_TEST_DB = 'postgres://u@127.0.0.1:1/db';
     try {
-      await withDb(async (pg, deps) => {
-        const seed = capture();
-        try {
-          await dbCommand(ctx, 'sync', deps);
-        } finally {
-          seed.restore();
-        }
+      await withDb(async (pg, deps, buf) => {
+        await dbCommand(ctx, 'sync', deps);
 
-        const a = capture();
-        try {
-          assert.equal(await dbCommand(ctx, 'prune', deps), 2);
-          assert.match(a.out.join(''), /需要 --before/);
-        } finally {
-          a.restore();
-        }
+        buf.clear();
+        assert.equal(await dbCommand(ctx, 'prune', deps), 2);
+        assert.match(buf.text(), /需要 --before/);
 
-        const b = capture();
-        try {
-          assert.equal(await dbCommand(ctxFor({ before: '不是日期' }).ctx, 'prune', deps), 2);
-          assert.match(b.out.join(''), /不是合法时刻/);
-        } finally {
-          b.restore();
-        }
+        buf.clear();
+        assert.equal(await dbCommand(ctxFor({ before: '不是日期' }).ctx, 'prune', deps), 2);
+        assert.match(buf.text(), /不是合法时刻/);
 
         const preview = ctxFor({ before: '2099-01-01T00:00:00Z' });
-        const c = capture();
-        try {
-          assert.equal(await dbCommand(preview.ctx, 'prune', deps), 0);
-          assert.match(c.out.join(''), /将删除.*报告 2/);
-          assert.match(c.out.join(''), /这只是预览/);
-        } finally {
-          c.restore();
-        }
+        buf.clear();
+        assert.equal(await dbCommand(preview.ctx, 'prune', deps), 0);
+        assert.match(buf.text(), /将删除.*报告 2/);
+        assert.match(buf.text(), /这只是预览/);
         const still = await pg.query<{ count: string }>(
           'select count(*)::text as count from harness_eval_run',
         );
         assert.equal(still.rows[0]?.count, '2', '预览不许真的删');
 
-        const real = capture();
-        try {
-          const ctxYes = ctxFor({ before: '2099-01-01T00:00:00Z', yes: true });
-          assert.equal(await dbCommand(ctxYes.ctx, 'prune', deps), 0);
-          assert.match(real.out.join(''), /已删除/);
-        } finally {
-          real.restore();
-        }
+        buf.clear();
+        const ctxYes = ctxFor({ before: '2099-01-01T00:00:00Z', yes: true });
+        assert.equal(await dbCommand(ctxYes.ctx, 'prune', deps), 0);
+        assert.match(buf.text(), /已删除/);
         const gone = await pg.query<{ count: string }>(
           'select count(*)::text as count from harness_eval_run',
         );
@@ -245,13 +206,14 @@ describe('db 命令', () => {
     const { ctx } = ctxFor();
     process.env.HARNESS_TEST_DB = 'postgres://u@127.0.0.1:1/db';
     try {
-      const cap = capture();
-      try {
-        assert.equal(await dbCommand(ctx, 'erase-everything'), 2);
-      } finally {
-        cap.restore();
-      }
-      assert.match(cap.out.join(''), /可用：status \/ migrate \/ sync \/ prune/);
+      const buf = buffer();
+      const deps: DbDeps = {
+        openClient: () => Promise.reject(new Error('不该连接')),
+        openPool: () => Promise.reject(new Error('不该连接')),
+        out: buf.out,
+      };
+      assert.equal(await dbCommand(ctx, 'erase-everything', deps), 2);
+      assert.match(buf.text(), /可用：status \/ migrate \/ sync \/ prune/);
     } finally {
       delete process.env.HARNESS_TEST_DB;
     }
