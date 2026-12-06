@@ -1,3 +1,4 @@
+import { BROKEN_STOP_REASONS } from '../../run/trace/stop-reason.js';
 import type { CaseResult } from '../types.js';
 
 /**
@@ -22,11 +23,12 @@ import type { CaseResult } from '../types.js';
  * 2. **只有三个值**：`error`（引擎报错）、`threw`（harness 自己接住的异常）、
  *    `timeout`。`aborted` / `suspended` / `refusal` 都是**跑成了的一次运行**
  *    （用户取消、等审批、模型拒答），它们的修法可能落在资产上，不该在这里被豁免。
+ *    清单本体在 `run/trace/stop-reason.ts` 的 `BROKEN_STOP_REASONS` —— 措辞是这里的，
+ *    名单是全仓唯一的（抖动账本与回归监测读同一份）。
  * 3. **缺席不等于 0**。老报告没有 `brokenSamples`，多采样时无从得知崩了几次 ——
  *    按 0 读（维持原来的口径），而不是按「已知的收尾原因猜一个数」。见
  *    `brokenSamplesOf` 的三段注释。
  */
-const BROKEN_STOP_REASONS: ReadonlySet<string> = new Set(['error', 'threw', 'timeout']);
 
 /** 这一次运行是不是压根没跑成（见文件头的三条边界） */
 export function isBrokenStopReason(reason: string | undefined): boolean {

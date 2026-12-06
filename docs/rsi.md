@@ -199,6 +199,14 @@ CLI 也会打一行「首选目标被否，换目标再试一次」。不落这�
 用例失败时标「（已知抖动）」、退出码不算失败、`--revert` **不会**回滚。与回归门
 `case_regression_flaky` 同一口径 —— 把噪声当判决的代价，是回滚掉一条真修好东西的改动。
 
+**「过没过」也按跑成的采样算**（与门共用 `evals/run/broken.ts`）。`--repeat > 1` 时，
+一条用例的 `stopReason` 只是**代表样本**（失败优先那次）的收尾原因，而报告里的 `passed`
+按发起过的次数算 —— 「3 次里 1 过 2 崩」在两处读起来都和「真的挂了」一样。监测照抄它，
+一次端点抖动就能让 `--revert` 回滚一条没被改坏的采纳。所以现在：判退步用 `passedValid`
+（过半按有效采样），所有采样都没跑成才算「全都没跑起来」(`unmeasuredOf`)，部分崩掉的
+采样不进 `regressed`。停止原因清单在 `run/trace/stop-reason.ts` 的 `BROKEN_STOP_REASONS`
+一份，门的 `brokenSamples`、抖动账本的 `INFRA_STOP`、这里的监测都从它取。
+
 ### 0.8.0 复跑：omission 仍然第一个找主 agent（2026-12-01，DeepSeek）
 
 0.8.0 换了 `businessTools` 的装配语义、加了装配签名，而 `targets.ts` 一个字没动。为了确认

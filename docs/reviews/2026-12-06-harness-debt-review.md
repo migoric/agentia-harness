@@ -21,7 +21,7 @@
 
 | # | 护栏 | 代码位置 | 防的失败（真实案例） | 成本 | 判断 |
 |---|---|---|---|---|---|
-| A1 | 崩掉采样不冒充答错：三态 `brokenSamples` / `validSamplesOf` / `passedValid` | `src/evals/run/broken.ts:29-96`；写入 `run/sample.ts` | 3 次采样 1 过 2 崩 ⇒ `passed:false` ⇒ 假回归；`f700ee2`（0.11.3）统一尺子，9 条测试 + NAS 真机端点不通 rc=1 | 1 文件 97 行 + 9 测试；schema 5→6 | **保留**：门 / Fisher / 修好 / 退步 / 归因共用同一把尺子，拆开就会分叉 |
+| A1 | 崩掉采样不冒充答错：三态 `brokenSamples` / `validSamplesOf` / `passedValid` | `src/evals/run/broken.ts:29-96`；写入 `run/sample.ts` | 3 次采样 1 过 2 崩 ⇒ `passed:false` ⇒ 假回归；`f700ee2`（0.11.3）统一尺子，9 条测试 + NAS 真机端点不通 rc=1 | 1 文件 97 行 + 9 测试；schema 5→6 | **保留**。**但审后复核发现尺子只铺到 4 个读者**：`rsi/verify/regress.ts` 与 `report/history.ts` 各抄了一份清单、`regress` 仍读裸 `passed` —— 2026-12-06 已收口（见 §九） |
 | A2 | 工程故障单列：不提案、排最后、空候选、`engineering_only` | `src/rsi/detect/attribute.ts:124-127,181,240`；`tests/rsi/engineering.test.ts:91-166` | 2026-12-03 `rsi-warehouse` 真机：端点 401 拿到一条改**无辜技能正文**的提案，跑完还是 401，白花一轮钱 | `FailureKind` 加 1 值 + 排序 1 函数 + 6 测试 + 停止理由 / 退出码 | **保留**：有真机案例直接对应，且它省的是提案的钱 |
 | A3 | 全采样崩 ⇒ `not_comparable`，拒判 | `src/evals/gate/gate.ts:208-242` | 候选侧一次端点 500 否掉真修好的改动；算成通过又会洗掉真回归。测试 `tests/evals/broken.test.ts:152` | 1 分支约 35 行 | **保留**：边界写得清楚——只在有逐样本结构时生效；老报告按原口径比，是有意选择不是漏洞 |
 | A4 | 「没退步」自带分辨率（mdd + `REPORTABLE_MDD`） | `src/evals/gate/power.ts:33-42,99-156`；`gate.ts:57-71,266-289` | `67a34ea`（2026-12-03）：`p=0.62 不显著` 被读成「确认没退步」，于是去改提示词；同一份 3×3 设计实际只能看见 42pt，该做的是加用例 | `power.ts` 161 行 + 门里 2 处附注；低于 10pt 不挂，已有闸门 | **保留**：它改的是人的**下一步动作**，不是措辞修饰 |
@@ -85,4 +85,27 @@
 | 架构守卫 | `tests/architecture.test.ts:18-25,265-290,553-587` |
 | 前缀重排否决 | `docs/rsi.md:1704-1719` |
 
+## 九、审后复核：A1 那把尺子原来没铺完（同日已修）
+
+评审表提交后按判据逐行读代码，发现 A1 的结论在**代码层面**不成立 —— 尺子有 4 个读者
+（`gate` / `compare` / `power` / `sample-view`），唯独「退步」这一侧没接。
+
+| 缺陷 | 修前位置 | 表现 | 修后 |
+|---|---|---|---|
+| 清单有三份副本 | `regress.ts:100-103`（内联三个字面量）、`history.ts:208`（`INFRA_STOP`） | 清单加成员时静默分叉，漏掉的那条把环境故障当资产缺陷 | 收到 `run/trace/stop-reason.ts` 的 `BROKEN_STOP_REASONS` |
+| 退步读裸 `passed` | `regress.ts:111-114` | 1 过 2 崩记成退步 ⇒ `--revert` 误回滚一条没被改坏的采纳 | `verdictsOf` 用 `passedValid` / `unmeasuredOf` |
+| 「全崩」看代表样本 | `regress.ts:100-103` | 每条 2 过 1 崩 ⇒ 误报「所有用例都没跑起来」并抛 `rsi.no_baseline` | `noReadingsOf` 按有效采样为 0 判 |
+
+两个方向都是跑探针确认的，不是读代码推断：
+
+- 同一份「3 次采样 1 过 2 崩」的报告：`passedValid` = `true`，`regress` 的裸 `passed` = `false`；
+- `aggregateSamples` 对「2 过 1 超时」给出 `passed: true` / `stopReason: 'timeout'` /
+  `brokenSamples: 1`，五条这种形状即命中旧判据。
+
+新增 `tests/rsi/regress-readings.test.ts`（10 条）钉住两个方向与老报告兼容。评审表的
+「12 条全部保留」不变 —— 这是实现没跟上判据，不是护栏本身该删。
+
+
+
 > 分支与提交状态：本文直接提交在 `main`，未 push、未 bump、未发版。
+> 2026-12-06 追加：§九 的三处修正已随同提交落盘。

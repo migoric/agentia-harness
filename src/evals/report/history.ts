@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
+import { BROKEN_STOP_REASONS } from '../../run/trace/stop-reason.js';
 import type { CaseResult, EvalReport } from '../types.js';
 
 /**
@@ -204,8 +205,12 @@ function clamp(n: number, lo: number, hi: number): number {
  *
  * 反过来，`end_turn` / `max_iterations` 这类**正常收尾但没过断言**的结果是有效证据，
  * 不能排除：那次失败恰恰是「用例自己不稳」或「资产真的变差了」。
+ *
+ * 名单不在这里写：它与门的 `brokenSamples`、RSI 的 `engineering` 判据是**同一个**
+ * 事实（机器没交出结果），共用 `run/trace/stop-reason.ts` 的 `BROKEN_STOP_REASONS`。
+ * 抄一份的代价是静默的 —— 清单加了新成员时，这里会继续把网关故障当成抖动证据。
  */
-const INFRA_STOP = new Set(['error', 'threw', 'timeout']);
+const INFRA_STOP = BROKEN_STOP_REASONS;
 
 export interface CaseTrend {
   readonly name: string;
