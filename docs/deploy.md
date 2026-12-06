@@ -890,17 +890,41 @@ schema 5 → 6）。验不过就删那一节，号段没花掉。
 `@electric-sql` `@esbuild`）打包前已删。依赖三件：`@migor/agentia` 0.11.3 ·
 `@migor/agentia-pg` 0.11.3 · `pg` 8.23.1。
 
-**没有起一次性容器，而且这次的理由和上一次不同。** 上一次是「`src` 没变，不需要」；
-这次 `src` 真的变了，所以不跑的理由必须落在别的证据上：
+身份对得上只说明「跑的是这份代码」。`src` 真的变了，所以又起了一次性容器，把判据本身在
+真机上跑了一遍 —— 见下一节。
 
-- 四个改动产物 `cmp` 逐字节相同 ⇒ 容器里跑的就是本地那套代码，不存在「包里是旧的」
-- `evals/report/history.js` 在**启动路径**上（回填与看板都要用它），容器起来了、`/api/overview`
-  返回 200，等于这条链连同它的 `stop-reason.js` 新导出在真机加载成功
-- `rsi regress` 的判据行为由 `tests/rsi/regress-readings.test.ts` 的 10 条钉住（1 过 2 崩不进
-  regressed、每条 2 过 1 崩不抛 `no_baseline`、老报告兼容、0/3 全跑成仍是退步），而那 10 条
-  跑的就是这份源码；真机再跑一遍需要造「部分崩」的假报告，成本高于它能多证明的东西
+### 真机判据验证：一次性容器跑 `scripts/verify-readings.mjs`（2026-12-06）
 
-留下的缺口说清楚：**`rsi regress --repeat > 1` 的真机读数仍然没有**。判据是修对了，但还没有
-一次真实的多采样监测跑过它。等下一轮 RSI 真的用 `--repeat` 跑批时，那次读数才是这条修正的
-最终验收 —— 在那之前，这条只能说「单测过 + 部署身份对」，不能说「真机验过」。
+不碰模型端点、不起看板、跑完即退：只读挂载看板那份 `/app`，直接 import 编译产物里的判据
+函数并断言结果。验的是**环境**（x86_64 / Node 22 / 只读挂载 / 生产 `node_modules`）会不会让
+这段逻辑走样，不是逻辑本身对不对（那个由 `tests/rsi/regress-readings.test.ts` 的 10 条管）。
+
+```bash
+unc file mkdir /volume1/docker/agentia-harness-rsi/verify
+unc file upload scripts/verify-readings.mjs /volume1/docker/agentia-harness-rsi/verify/ \
+  --on-conflict replace --yes
+unc docker compose up --name agentia-verify-readings \
+  --path /volume1/docker/agentia-harness-rsi/verify \
+  --from-file deploy/nas/docker-compose.verify.yaml --run --yes
+# 轮询到 EXITED → unc docker logs <cid> --format raw → 读 SUMMARY
+unc docker compose delete agentia-verify-readings --yes        # 下次同名 up 才不被 2054 挡
+unc file rm /volume1/docker/agentia-harness-rsi/verify/verify-readings.mjs --permanent --yes
+unc file rm /volume1/docker/agentia-harness-rsi/verify --permanent --yes
+```
+
+容器 `node:22-alpine` / `user: 1000:1000` / `/app:ro` + `/verify:ro`，13 秒退出。读数
+**`SUMMARY 24/24 passed`**，本机同一脚本也是 24/24：
+
+| 组 | 关键断言 | 真机读数 |
+|---|---|---|
+| 用例级判据 | `passedValid(1 过 2 崩)=true`、`unmeasuredOf=false`、`validSamplesOf=1` | 全过 |
+| 退步判定 | `verdictsOf([1 过 2 崩]).regressed=[]`；`verdictsOf([0/3 全跑成]).regressed=[a]` | 全过 |
+| 「全崩」判定 | 5 条各 2 过 1 崩 → `noReadingsOf=false`；全崩多采样 → `true`；单次全 `error` → `true`（行为未变）；单次 `error` 的 `unmeasuredOf=false` | 全过 |
+| 老报告兼容 | 无 `samples`/`brokenSamples` 时 `passedValid` 等于报告布尔、`validSamplesOf=undefined` | 全过 |
+| 清单唯一性 | `[...BROKEN_STOP_REASONS]=[error,threw,timeout]`；`aborted` 不算崩 | 全过 |
+| CLI 入口 | `rsi regress --help` 退出码 0 且含 `--repeat`；`package.json` 0.11.3；`dist/BUILD` 第二段 `9be9b7c` | 全过 |
+
+**仍然留着的缺口**：整条 `rsi regress`（读 journal → 找候选报告 → 跑 eval → 判）没在真机跑过，
+因为它要模型端点和钱。下一轮真用 `--repeat` 跑批的那次读数，才是这条修正的最终验收 ——
+现在这条的准确说法是「判据函数在真机验过、部署身份对」，不是「全链路真机验过」。
 
