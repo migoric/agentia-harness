@@ -47,13 +47,19 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
    *  `ablate` 是三态的（缺席 / 空 / 有值），漏写一个不会编译失败，只会让那一轮的
    *  记录少一个「确认没有」与「不知道」之间的区别。
    *
-   *  `engineering` 是唯一一个**早退也要带**的字段：只采集、不提案的那条路径
-   *  （全是工程故障）如果写成 `modes: []`，记录读起来与「这份用例集一条都没挂」
-   *  一模一样 —— 而那一轮的真相是「五条全挂了，一条都修不了」。 */
-  const bail = (over: boolean, engineering: readonly FailureMode[] = []) =>
+   *  `modes` 与 `engineering` 都要带进来：早退分两种，一种是真的没挂（`modes` 空），
+   *  一种是挂了但轮不到提案（预算 / 全是工程故障）。后一种写成 `modes: []`，记录读起来
+   *  与「这份用例集一条都没挂」一模一样 —— 而 `mode-history.ts` 正是把 `modes: []`
+   *  当「那一轮绿过」来截断连续失败计数的（真机 2026-12-06：一次有 2 条失败的轮次被
+   *  预算闸拦在归因之前，历史上就变成了一次干净轮，连续两轮的同一失败模式读成了 1 轮）。 */
+  const bail = (
+    over: boolean,
+    engineering: readonly FailureMode[] = [],
+    modes: readonly FailureMode[] = [],
+  ) =>
     sink.finish(() =>
       cycleBody({
-        modes: [],
+        modes,
         ...(engineering.length === 0 ? {} : { engineering }),
         proposals: [],
         verified: [],
@@ -68,11 +74,6 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
       }),
     );
 
-  // 预算闸：基线跑完闸就关了，连提案都不必提（那一步也烧钱）。「瞎」有两种：能读余额的
-  // 端点上 reconcile 已对过账，闸按账单判；读不到才退回停机（`blind`）—— 在看不见的
-  // 账上继续烧，比事后从账单发现「--max-cost 从未生效」贵得多。
-  if (spending.exceeded()) return bail(true);
-
   // 消融（`--ablate`）：「整份退役会不会更好」的对照实验，机械提案、不走模型
   // （规则与判据都在 `ablate.ts`）。简化轮不做；零失败不再是收工条件。
   const ablateOn = opts.ablate === true && !shrink.required;
@@ -80,7 +81,6 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   const maxAblate = opts.maxAblate ?? 1;
 
   const samples = collectFailures(baseline);
-  if (samples.length === 0 && !ablateOn) return bail(false);
 
   // 归因把两件事分开：**能修的**（`modes`，进提案池）与**不是资产缺陷的**
   // （`engineering`，端点/超时/run 抛出）。分开的判据在 `attribute.ts`，与回归门
@@ -89,9 +89,22 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   // 只把 `modes` 交给提案器，是因为后者会真花钱：一条「端点 401」的提案跑一轮评测，
   // 得到的还是 401 —— 那不是验证失败，是这一轮本来就不该发生。`engineering` 照样
   // 落盘（下面 `cycleBody`），所以它从「屏幕上的提案」消失，但不从记录里消失。
+  //
+  // **在预算闸之前**：归因是纯函数、不调模型、不花钱，而它产出的 `modes` 是这一轮
+  // 「到底挂没挂」的唯一记录。闸放在它前面，超预算时记录里就只剩 `modes: []`，
+  // 回执也只能说「没有失败样本」—— 那句话与同一次运行收尾的「预算用完」正好相反，
+  // 而且 `mode-history.ts` 会把 `modes: []` 读成「那一轮绿过」，截断连续失败计数。
   const allModes = attribute(samples);
   const modes = allModes.filter((m) => m.kind !== 'engineering');
   const engineering = allModes.filter((m) => m.kind === 'engineering');
+
+  // 预算闸：基线跑完闸就关了，连提案都不必提（那一步也烧钱）。「瞎」有两种：能读余额的
+  // 端点上 reconcile 已对过账，闸按账单判；读不到才退回停机（`blind`）—— 在看不见的
+  // 账上继续烧，比事后从账单发现「--max-cost 从未生效」贵得多。
+  if (spending.exceeded()) return bail(true, engineering, modes);
+
+  if (samples.length === 0 && !ablateOn) return bail(false);
+
   // 失败全是工程故障 ⇒ 这一轮没有可提案的东西。仍然落记录（带 `engineering`），
   // 而不是返回一份 `modes: []` —— 那会把「一条都修不了」写成「一条都没挂」。
   if (modes.length === 0 && !ablateOn) return bail(false, engineering);
