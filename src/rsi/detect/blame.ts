@@ -142,15 +142,15 @@ function blameOne(sample: FailureSample, assets: AssetSet): Omit<BlameRef, 'case
   for (const target of walked.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
     const body = findAsset(assets, target)?.body;
     if (body === undefined) continue;
-    const quote = quoteLine(body, exp.actual);
-    if (quote === undefined) continue;
-    // 同一句里把两条路都写了 ⇒ 这是一条完整的条件规则（「首选 X；X 不可用则 Y」），
-    // 它没有漏掉分支，错不在它的写法上。
+    // 取「第一个含 A 且不含 B 的行」：同一句里把两条路都写了（「首选 X；X 不可用则 Y」）
+    // 或者只是枚举可用值（「只有四档：P0 / P1 / P2 / P3」）的那一行都不算说反了，
+    // 但那份资产里**别的行**仍可能在说反 —— 所以跳过这一行继续找，不整份作废。
     //
-    // 分在两行则**不算**：第一行是「首选 X」，第二行可能是「X 缺货才用 Y」，
+    // 分在两行则**不算完整**：第一行是「首选 X」，第二行可能是「X 缺货才用 Y」，
     // 而这次 X 并没有缺货、只是赶不上时效 —— 条件不覆盖这种情况，第一行仍然说反了。
     // `rsi-warehouse` 正是这个形状（「首选新元」/「新元缺货才用晨光」分两条）。
-    if (quote.includes(exp.expected)) continue;
+    const quote = quoteLine(body, exp.actual, exp.expected);
+    if (quote === undefined) continue;
     // 但**两句各自独立**地给出了 A 与 B 的处置时，这份资产已经把两条路都覆盖了：
     // 「窗口内 → approved」与「超出窗口 → rejected」正是如此。此时 A 出现在正文里
     // 是因为 A 本来就是合法结论，不是因为哪句说反了。2026-12-02 第六个陌生工程
@@ -204,12 +204,27 @@ function firstExpectation(
   return undefined;
 }
 
-/** 命中那一行（去掉列表符号与首尾空白）；正文没有换行时退回整段 */
-function quoteLine(body: string, actual: string): string | undefined {
+/**
+ * 命中那一行（去掉列表符号与首尾空白）。
+ *
+ * 「同一行同时写了 A 与 B」在这里**跳过这一行、继续往下找**，而不是整份资产作废 ——
+ * 2026-12-06 第九个陌生工程（`examples/rsi-triage`）真机撞出来的：分诊员正文第一行是
+ * 「你给工单定优先级，只有四档：P0 / P1 / P2 / P3。」（枚举可用值），规则行在下面。
+ * 旧写法取「第一个含 A 的行」，拿到的是那句枚举，它同时含 B 于是整份资产被放过 ——
+ * 归因因此返回空，提案按 `omission` 例外去改了主 agent，第一稿被门 BLOCK，才靠
+ * 「首选被否换目标」摸回子 agent。代价是一整轮候选。
+ *
+ * 枚举行与「一句话写清条件分支」（`首选 X；X 缺货才用 Y`）在这一步是同一个形状，
+ * 都跳过就行：前者下面还有规则行可指，后者本来就不该指认（整份资产没有哪一句说反了，
+ * 循环末尾返回 undefined）。
+ */
+function quoteLine(body: string, actual: string, expected: string): string | undefined {
   for (const raw of body.split('\n')) {
     if (!raw.includes(actual)) continue;
     const line = raw.replace(/^\s*(?:[-*+]|\d+\.)\s*/, '').trim();
-    if (line !== '') return line;
+    if (line === '') continue;
+    if (line.includes(expected)) continue;
+    return line;
   }
   return undefined;
 }

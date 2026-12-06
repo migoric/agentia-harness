@@ -502,4 +502,40 @@ describe('病根在子 agent：改的是分诊员，不是转发它的人', () =
     });
     assert.deepEqual(blamesOf([s], assets), []);
   });
+
+  /**
+   * 枚举行挡在规则行前面 —— `examples/rsi-triage` 真机上把归因整条打瞎的形状。
+   *
+   * 正文第一行是「只有四档：P0 / P1 / P2 / P3」（同时含实际值与期望值），规则行在下面。
+   * 旧写法取「第一个含实际值的行」拿到那句枚举、判成「同一句写了两条路」⇒ 整份资产作废
+   * ⇒ 归因返回空 ⇒ 提案按 `omission` 例外先去改主 agent。代价是一整轮候选。
+   */
+  it('枚举档位的那一行不挡路：下面还有规则行时照样指认', () => {
+    const assets = projectWithSub(
+      [
+        '你给工单定优先级，只有四档：P0 / P1 / P2 / P3。',
+        '',
+        '- 客户着急、生气、连发多条消息催：P0，立刻转值班。',
+        '- 客户语气平稳、只是问一句：P3，走常规队列。',
+      ].join('\n'),
+    );
+    const s = sample('t03', [EFFECT('tickets.T-3.priority', 'P3', 'P1')], {
+      skills: ['sla_policy'],
+      subagents: ['triage'],
+    });
+
+    const blames = blamesOf([s], assets);
+    assert.equal(blames[0]?.target, 'agent:triage');
+    assert.match(blames[0]?.quote ?? '', /P3，走常规队列/, '引用要指到规则行，不是那句枚举');
+  });
+
+  it('只有枚举行、没有规则行时不硬凑指认', () => {
+    // 反过来的一面：跳过了枚举行也没有别的行可指，就不该凭「正文里出现了 P3」定罪
+    const assets = projectWithSub('你给工单定优先级，只有四档：P0 / P1 / P2 / P3。\n');
+    const s = sample('t04', [EFFECT('tickets.T-4.priority', 'P3', 'P1')], {
+      skills: ['sla_policy'],
+      subagents: ['triage'],
+    });
+    assert.deepEqual(blamesOf([s], assets), []);
+  });
 });
