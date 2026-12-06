@@ -115,6 +115,16 @@ describe('rsi propose --from（CLI，不调模型）', () => {
     assert.ok(existsSync(join(config.workspaceDir, 'rsi', 'proposals', 'p-manual-001.json')));
   });
 
+  it('before 与资产正文不符：登记时就拒，不等跑完基线', () => {
+    // 真机 2026-12-06 的形状：正文多了一个前导空行，`accept --from` 跑完 16 分钟全量
+    // 基线才由 `applyPatch` 报「基础版本已过期」
+    const { root } = project({ ...valid(), patch: { ...valid().patch, before: `\n${BEFORE}` } });
+    const r = runCli(['rsi', 'propose', '--from', 'proposal.json'], root, BARE);
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /与 patch\.before 不一致/);
+    assert.match(r.out, /第 0 个字符起不同/);
+  });
+
   it('缺 --from / 提案非法：退出码 2', () => {
     const { root } = project(valid());
     const missing = runCli(['rsi', 'propose'], root, BARE);

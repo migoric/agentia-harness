@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { WorkspacePaths } from '../../config/index.js';
 import { loadEvalCases } from '../../evals/case/load.js';
+import type { GateResult } from '../../evals/gate/gate.js';
 import { parseFrontmatter, scalar } from '../../util/frontmatter.js';
 
 /**
@@ -94,4 +95,29 @@ function demote(text: string, name: string, path: string): string | { reason: st
   if (kept.length === head.length) return { reason: '已经不是 holdout（split / phase 都不在）' };
   // 正文按行号取，不用 `fm.body`：后者会吃掉开头那个空行，来回转几次就把文件格式改没了
   return `---\n${kept.join('\n')}\n---\n${lines.slice(fm.headerLines).join('\n')}`;
+}
+
+/**
+ * 把回流的结论写进门理由。
+ *
+ * 写进 `reason` 而不是只打一行 stdout：这条结论会进账本、进 `rsi status`、进下一轮报告，
+ * 而「这一批用掉之后变成了什么」正是事后回查时唯一有用的那句话。
+ *
+ * 两个调用方共用（自动路径的 `holdout-stage.ts`、手工 `rsi accept --from`）：各写一份
+ * 的话迟早分叉，一处说「已把这 N 条转成 train」而另一处不说，同一件事就有两种记录。
+ */
+export function withPromotion(g: GateResult, p: PromoteResult, dryRun: boolean): GateResult {
+  const promoted = p.promoted.map((c) => c.name);
+  const skipped = p.skipped;
+  const parts: string[] = [];
+  if (promoted.length > 0) {
+    parts.push(
+      dryRun
+        ? `本会把这 ${promoted.length} 条从留出集转成 train（${promoted.join('、')}），--dry-run 未改写`
+        : `已把这 ${promoted.length} 条从留出集转成 train（${promoted.join('、')}）：` +
+            '这条改动在它们上面不再被放行，下一轮提案必须同时满足',
+    );
+  }
+  if (skipped.length > 0) parts.push(`未转：${skipped.join('、')}`);
+  return parts.length === 0 ? g : { ...g, reason: `${g.reason}｜${parts.join('；')}` };
 }

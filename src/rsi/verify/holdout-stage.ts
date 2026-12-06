@@ -1,4 +1,3 @@
-import type { GateResult } from '../../evals/gate/gate.js';
 import { subsetReport } from '../../evals/report/split.js';
 import { pickTuning } from '../../evals/run/run.js';
 import type { EvalReport } from '../../evals/types.js';
@@ -6,7 +5,7 @@ import type { CycleOptions } from '../options.js';
 import type { CycleReport, HoldoutResult, Proposal, VerifyOutcome } from '../types.js';
 import { validateHoldout } from './holdout.js';
 import { appendHoldoutUse, holdoutProgress, pickHoldoutBatch } from './holdout-batch.js';
-import { type PromoteResult, promoteHoldoutCases } from './promote.js';
+import { promoteHoldoutCases, withPromotion } from './promote.js';
 
 /**
  * 留出集验证 —— 只在赢家身上跑一次。
@@ -145,27 +144,4 @@ export async function runHoldoutStage(o: HoldoutStageOptions): Promise<HoldoutSt
       promoted: promote.promoted.map((c) => c.name),
     },
   };
-}
-
-/**
- * 把回流的结论写进门理由。
- *
- * 写进 `reason` 而不是只打一行 stdout：这条结论会进账本、进 `rsi status`、
- * 进下一轮的报告，而「这一批用掉之后变成了什么」正是事后回查时唯一有用的那句话。
- * 只打 stdout 的话，看板与账本里留下的仍然是一句「留出集未通过」。
- */
-function withPromotion(g: GateResult, p: PromoteResult, dryRun: boolean): GateResult {
-  const promoted = p.promoted.map((c) => c.name);
-  const skipped = p.skipped;
-  const parts: string[] = [];
-  if (promoted.length > 0) {
-    parts.push(
-      dryRun
-        ? `本会把这 ${promoted.length} 条从留出集转成 train（${promoted.join('、')}），--dry-run 未改写`
-        : `已把这 ${promoted.length} 条从留出集转成 train（${promoted.join('、')}）：` +
-            '这条改动在它们上面不再被放行，下一轮提案必须同时满足',
-    );
-  }
-  if (skipped.length > 0) parts.push(`未转：${skipped.join('、')}`);
-  return parts.length === 0 ? g : { ...g, reason: `${g.reason}｜${parts.join('；')}` };
 }
