@@ -207,6 +207,17 @@ CLI 也会打一行「首选目标被否，换目标再试一次」。不落这�
 采样不进 `regressed`。停止原因清单在 `run/trace/stop-reason.ts` 的 `BROKEN_STOP_REASONS`
 一份，门的 `brokenSamples`、抖动账本的 `INFRA_STOP`、这里的监测都从它取。
 
+**候选没跑到的用例也在监测里**（2026-12-06）。候选只跑 train ＋ **一批**留出集
+（`holdout-batch.ts` 分批），而基准此前只取 `candidate` —— 留出集的其余批次既不在候选报告里、
+也不会被复用，采纳一落地它们就永久退出监测，可它们是当初花了钱验过的。`rsi-warehouse`
+的实测形状：18 条用例里一次采纳只看得到 5 条 train ＋ 2~4 条留出，剩下 9~11 条既往不咎，
+其中任何一条被改坏都报不出来。
+
+现在基准 = 候选实测通过 ＋ **改前基线通过、但候选没跑到**。口径是**候选优先**：候选跑过的
+用例一律以候选为准（跑了没过就是没过，不能借基线翻案），只有没跑过的才回退到「改前通过」。
+`Regression.basis` 标出证据强度（`candidate` = 观测，`baseline` = 推断），`rsi regress`
+第一行会写「其中 N 条候选没跑到，基准取改前基线」，每条回归也各自带标记。
+
 ### 0.8.0 复跑：omission 仍然第一个找主 agent（2026-12-01，DeepSeek）
 
 0.8.0 换了 `businessTools` 的装配语义、加了装配签名，而 `targets.ts` 一个字没动。为了确认
@@ -614,6 +625,14 @@ RRSI 的对照组就是这么长成 3.80M tokens / 更低 OOD 的。
 
 **提案来源可以换，门不能换。** 缺省由 `LlmProposer` 生成；也可以手写一份 L1 提案 JSON，用 `rsi propose --from` 登记（存到 `.workspace/rsi/proposals/<id>.json`），再把那个路径交给 `rsi accept --from` 采纳。手写提案**照样跑完整两遍评测与回归门**（没有跳门的 `--yes` 开关），并且 `patch.before` 必须与当前资产正文逐字相等 —— 来源是人还是模型，验证路径是同一条。
 
+**手工路径与自动路径有三处不一致，2026-12-06 一次真机全撞到了**（`rsi-warehouse`，两个提案两轮验证）：
+
+1. **`patch.before` 判得太晚**。此前只在 `accept --from` 的 `applyPatch` 里判，而那时全量基线已经跑完 —— 真机上「正文多一个前导空行」这个错花了 16 分钟与一整轮评测钱，换来一句「有人改过它」。现在 `rsi propose --from` 直接报差异位置（第几个字符起不同、两侧片段），退出码 2；`accept` 那道仍然保留，因为提案可能在登记之后才失效。
+2. **否决不记账**。`appendHoldoutUse` 排在 `isWorthAccepting` 之后，于是**被留出集否决的手工提案不消耗批次** —— 同一批可以被同一族提案反复撞，而那正是分批要挡的「免费重复抽样」。现在与自动路径同序：**先记账，再判值不值**。
+3. **基线没跟着批次收窄**。`validateHoldout` 拿到的是整份留出集视图，而候选只跑一批，于是门先报 `case_set_changed`（「仅基线有 hold01、hold04…」）—— 在分批留出集上**永远过不了**，自动路径一直是对的（`runHoldoutStage` 用 `subsetReport` 收窄过）。同时它压根没有 `promoteHoldoutCases`，抓到的用例不回流成 train。
+
+三处都改成与自动路径共用实现（`split.ts` 的 `subsetReport`、`holdout-batch.ts` 的记账、`promote.ts` 的 `withPromotion`），单测各自钉住。真机的后果是可查的：v1 那次否决之后消耗账一条没动，`hold03` 既没被消耗也没回流。
+
 ## 跨轮自进化
 
 一轮只采纳一条改动（单变量原则），所以「自进化」得靠多轮串起来，而不是靠一轮改三个：
@@ -623,7 +642,7 @@ RRSI 的对照组就是这么长成 3.80M tokens / 更低 OOD 的。
 | 连续多轮 | `harness rsi --rounds 5`       | `--max-cost` 是**整次运行**上限（跨轮共享）；没有可采纳改动就停；`--dry-run` 与它互斥      |
 | 常驻推进 | `harness rsi --watch`          | 单实例锁 + 心跳；`--every`（缺省 900s）节流；`--max-rounds` / `--until` 停手；信号只停「下一轮」 |
 | 跨轮记忆 | 自动                           | 提案前读账本：`not_realized` / `reverted` 的方向（负样本）+ `realized` 的改动片段（正样本）；`historyConsulted` / `successesConsulted` 分别落盘可查 |
-| 回归监测 | `harness rsi regress`          | 拿最近一次采纳的 `candidate` 当基准跑全集；有回归退出码 1                                  |
+| 回归监测 | `harness rsi regress`          | 基准 = 候选实测 ＋ 改前基线（补上候选没跑到的留出集批次）；跑全集，有回归退出码 1         |
 | 自动回滚 | `harness rsi regress --revert` | 仍过 `revertLast` 的指纹校验（采纳后被人手改过就拒绝）                                      |
 
 ### `--watch`：把「写权限留在进程里」落成机制
