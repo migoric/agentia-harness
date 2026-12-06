@@ -868,3 +868,39 @@ schema 5 → 6）。验不过就删那一节，号段没花掉。
 `package.json` / `package-lock.json` / `CHANGELOG.md`。抽检三个文件 `cmp` 相同是这条推断
 的凭证，不是「看起来像」。
 
+### 重部署记录：0.11.3 61909cc → 0.11.3 9be9b7c（2026-12-06，验证包）
+
+第五次按新顺序走，**版本号刻意没动**：`9be9b7c` 是回归监测的判据修正（`rsi regress`
+改用 `passedValid` / `unmeasuredOf`，停止原因清单收成 `run/trace/stop-reason.ts` 一份），
+还没验过，不该占号段。
+
+| 位置 | 值 |
+|---|---|
+| 本地 `dist/BUILD` | `0.11.3 9be9b7c clean agentia@0.11.3 2026-12-06T03:17:52.190Z` |
+| `/app/dist/BUILD`（`unc file cat` 解 base64） | **逐字节相同**（`cmp` 通过） |
+| 抽检四个改动产物 `rsi/verify/regress.js` `evals/run/broken.js` `evals/report/history.js` `run/trace/stop-reason.js` | 四个全部 `cmp` 逐字节相同 |
+| 容器日志首行 | `解开运行时包到 /app` —— mtime 判据命中，解的是新包 |
+| 回填 | `报告 未变 12`、`轮次 未变 14`、`账本 未变 5`；`已是最新（schema 2）` |
+| 看板 `/health` | `200`，`auth=key`、`store.backend=postgres`、`assetDrift=false`、`maxQueue=8`、`uptimeMs≈43s` |
+| `/api/overview` | `reports=12`、`cycles=14`、`journalEntries=5`、`evals=32`、`liveAccepted=5` |
+| 鉴权 | 无 key `401`、带 key `200`、静态壳 `/` `200` |
+
+包 2,599,378 B / 943 个 `dist` 文件，纯 JS（0 个 `.node`），包内无 `dist/config-*` 残留；
+`npm install --omit=dev` 留下的 5 个 0B dev 目录（`@biomejs` `@types` `@typescript`
+`@electric-sql` `@esbuild`）打包前已删。依赖三件：`@migor/agentia` 0.11.3 ·
+`@migor/agentia-pg` 0.11.3 · `pg` 8.23.1。
+
+**没有起一次性容器，而且这次的理由和上一次不同。** 上一次是「`src` 没变，不需要」；
+这次 `src` 真的变了，所以不跑的理由必须落在别的证据上：
+
+- 四个改动产物 `cmp` 逐字节相同 ⇒ 容器里跑的就是本地那套代码，不存在「包里是旧的」
+- `evals/report/history.js` 在**启动路径**上（回填与看板都要用它），容器起来了、`/api/overview`
+  返回 200，等于这条链连同它的 `stop-reason.js` 新导出在真机加载成功
+- `rsi regress` 的判据行为由 `tests/rsi/regress-readings.test.ts` 的 10 条钉住（1 过 2 崩不进
+  regressed、每条 2 过 1 崩不抛 `no_baseline`、老报告兼容、0/3 全跑成仍是退步），而那 10 条
+  跑的就是这份源码；真机再跑一遍需要造「部分崩」的假报告，成本高于它能多证明的东西
+
+留下的缺口说清楚：**`rsi regress --repeat > 1` 的真机读数仍然没有**。判据是修对了，但还没有
+一次真实的多采样监测跑过它。等下一轮 RSI 真的用 `--repeat` 跑批时，那次读数才是这条修正的
+最终验收 —— 在那之前，这条只能说「单测过 + 部署身份对」，不能说「真机验过」。
+
