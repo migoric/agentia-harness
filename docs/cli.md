@@ -12,8 +12,11 @@ harness lock --check    校验资产与锁一致（CI 用），不一致退出�
 
 ```
 harness run <任务>      跑一次；打印结果、token、命中技能、traceId
-harness trace <traceId> 打印那次运行的 span 树（可用前缀；--tail n 只看最后 n 条）
+harness trace <traceId> 打印那次运行的 span 树（可用前缀）
+  --tail <n>            只看 traces.jsonl 最后 n 条（大文件用）
+  --json                输出原始 trace
 harness diff <A> <B>    两份 trace 差在哪（run 级 + span 级；id 可用前缀）
+  --tail <n>            只看最后 n 条
   --json                输出结构化差异（TraceDiff）
 ```
 
@@ -29,6 +32,9 @@ harness eval            跑评测集；有失败退出码 1
                          （看板读的就是那个目录 —— 给了路径就一定进不了看板）
   --only <a,b>          只跑这些用例
   --timeout/--concurrency/--retries   见 evals.md 的三个旋钮
+  --repeat <n>          每条用例重复采样 n 次（缺省 1）。≥3 才算显著，2 次只能说「看见了」；
+                        抖动与「坏过没有」的判定都读它（`passedValid` 口径见 rsi.md）
+  --no-history          不把这次写进 `.workspace/evals/history.jsonl`（试跑时用）
   --keep-traces         把 trace 落盘（默认不落；失败用例报告里带 traceId）
   --remote <url>        把评测打到**服务**上（A2A），判据/报告/回归门完全复用；
                         本地不调模型，所以不需要本地模型凭据
@@ -43,6 +49,13 @@ harness eval            跑评测集；有失败退出码 1
 harness report <基线.json> <候选.json>   两份报告比一次并过门；门不过退出码 1
   --max-token-growth <r> / --max-cost-growth <r>   两种门阈值
   --allow-case-set-change  用例集不同时不拒绝，只比对同名用例（缺省拒绝）
+  --no-history          不在历史账本里多记一条对比结论
+harness history         用例级历史：每条跑过几次、最近怎么走的、有没有抖动
+  --tail <n>            只看最近 n 次运行（缺省全部；抖动判定固定看最近 20 次）
+  --check               有抖动用例就退出码 1（CI 用：判定集里不该有不可信的成员）
+harness balance         查账户余额（DeepSeek `/user/balance`）。RSI 的未定价模型靠它对账，
+                        美元闸的下界就是从余额差额推出来的
+  --json                机器可读输出
 harness harvest <traceId>  把一条 trace 回流成 evals/harvest-*.md 回归用例
   --task <文本>         任务原文（trace 里没存，必须外来）
   --from-report <文件>  或从 eval --save 的报告按 traceId 反查
@@ -57,9 +70,16 @@ harness evidence        把评测报告导出为三层证据语料（overview/de
 harness rsi             跑一轮闭环
   --rounds <n>          连续跑 n 轮（每轮最多采纳一个；预算跨轮共享）
   --dry-run             只验证不落盘（记录仍写盘，供人审；不能与 --rounds 同用）
+  --max-modes <n>       最多给几个失败模式提方案（缺省 3）
+  --max-verify <n>      最多验证几个提案（缺省 3；不含「首选被否换目标」那次备用尝试）
   --max-cost <usd>      整次运行的总预算（含提案、基线、候选；--rounds 下跨轮共享）
                         是「开下一个花钱阶段之前」的闸，不是精确上限：单次验证最多
                         多跑一条用例。被截断的报告标 skipped，gate 判 incomplete
+  --max-tokens <n>      整次运行的 token 上限（模型没定价时美元闸读不出数，靠它兜底）
+  --ablate              消融对照：对被调用过的技能各提一条「整份退役」提案（机械提案，不走模型）
+  --max-ablate <n>      本轮最多验证几条消融提案（缺省 1，不占 --max-verify）
+  --ablate-min-gain <x> 消融采纳的降幅下限（成本或 token，缺省 0.1）
+  --no-promote          不把留出集抓到的用例转成 train（缺省会转：只增加约束，不改断言）
   --shrink-every <n>    连续 n 条改动没让资产变小，就强制下一轮只接受净简化提案（缺省 5）
   --knobs <l1|l2|l3>    放开结构旋钮（缺省只改正文与数值策略）：l1 description、
                         l2 再放开 tools（可减，加只能加已存在的）、l3 再放开 model。每级都有前置条件，
@@ -68,6 +88,8 @@ harness rsi             跑一轮闭环
                         达到这一级的结构改动**不自动落盘**，写一条待批（缺省 l3 = 换模型要人批）。
                         放行：rsi accept --pending <id>（不需要模型凭据；资产被改过就拒）
   --timeout/--concurrency/--retries   见 evals.md 的三个旋钮
+  --repeat <n>          每条用例重复采样 n 次（与 eval 同一个旋钮：基线与候选必须同值，
+                        否则两边的通过率差里混着采样噪声）
   --judge [模型名]      开判官。基线 / 候选 / 留出集 / regress 用的是同一份，所以
                         一次给就处处生效 —— 只给一半会让两边差出「判官的口味」
   --remote-world        远程轮次也带回世界快照（带 expect_effects 的用例要用）
@@ -112,7 +134,7 @@ harness rsi accept --pending <id>  放行一条**待批**的结构改动（不�
 [rsi.md](rsi.md#rsi---remote为什么它要先写盘)。
 
 ```
-  --remote <url>        远程跑轮次（覆盖配置里的 remote.url）
+harness rsi --remote <url>  远程跑轮次（覆盖配置里的 remote.url）
   --sync-remote         预检发现「harness 资产 / 映射文件 / 服务」三方不一致时，
                         用本地资产覆盖映射文件并重载，随后再复核一次
 ```
@@ -133,19 +155,42 @@ harness eval --remote <url> --agent billing     # 直连某个 agent，不经意
 实际承接的 agent 全部只从对方 A2A 响应的 `metadata` 读 —— 读不到就如实未知，不补本地估算。
 `routedTo` 因此是服务侧的真值，`routeAccuracy` 在跨服务评测里才有意义。
 
-两条边界：**多轮用例会直接报错**（静默只跑第一轮是最危险的那种"绿"）；
-`iterations` 读服务报的值，服务不报就是 0（报告里能看到这个缺失信号）。
+两条边界：**多轮用例走 `followUps`**（同一 `contextId` 连续发；中途某轮非正常收尾就中止，
+不在真实会话里不会出现的上下文上继续作答）；`iterations` 读服务报的值，服务不报就是 0
+（报告里能看到这个缺失信号）。
+
+## 读数库（Postgres）
+
+```
+harness db status       连库看一眼：schema 版本、读数条数、占用、预算窗口
+harness db migrate      只改结构（幂等；容器 entrypoint 会调它）
+harness db sync         把 .workspace 里的报告 / 轮次 / 账本**幂等回填**进库
+                        （新增 / 更新 / 未变的计数会打出来；没进库的报告会列出原因）
+harness db prune        删掉旧读数；不带 --yes 只预览
+  --before <时间>       删掉这个时刻之前的读数（`db prune` 必带）
+  --yes                 真删（缺省只预览）
+```
+
+没有 `db rebuild` / `db diff`：全量重建就是 `db sync`（先迁移再回填，幂等），对账看它的
+「未变」计数。表结构与迁移口径见 [`storage.md`](./storage.md)。
 
 ## 服务与代码补丁
 
 ```
 harness serve           HTTP 面：POST /v1/run、GET /health、只读看板 / 与 /api/*
+  --port <n>            端口（缺省 8787）
+  --host <ip>           监听地址（缺省 127.0.0.1；对外监听需配 server.apiKeyEnv）
+  --timeout <ms>        单次 /v1/run 的超时（超时按 504 返回）
 harness patch <diff>    验证一个代码补丁（在 git worktree 沙箱里跑验证命令）
   --yes                 验证通过后落盘（代码补丁必须人工确认）
   --verify "npm test"   覆盖配置里的验证命令（code.verify）
-  --timeout <ms>        验证命令超时（缺省 10 分钟）
+  --eval                用评测集当验证门（在沙箱那棵树里跑 harness eval，摘要进 journal）
+  --timeout <ms>        验证命令 / 评测的超时（缺省 10 分钟）
   --revert              回滚最近一次代码补丁
 ```
+
+补丁只接受**增量改**：删除文件、重命名 / 复制、二进制、非 `a/`·`b/` 前缀、C 引号路径
+一律在解析期拒绝（`git apply` 缺省 `-p1` 会剥掉任意首段，账本与真实写入路径会分叉）。
 
 两者的细节见 [`operations.md`](./operations.md)。
 

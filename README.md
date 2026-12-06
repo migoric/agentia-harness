@@ -268,7 +268,7 @@ docs/         现行规范；历史复盘在 docs/reviews/
 - [RSI 闭环][doc-rsi] —— 回归门、可比性判据、三层可观测、跨轮自进化
 - [命令与退出码][doc-cli] —— 全量参数、退出码、未知字段纪律
 - [运维面][doc-ops] —— 端点、HTTP 服务、L2 代码补丁、已知边界、测试
-- [设计不变量][doc-inv] —— 九条不能妥协的约束
+- [设计不变量][doc-inv] —— 十条不能妥协的约束
 - [存储][doc-storage] —— 资产留文件、读数进库的分界与 schema
 - [部署][doc-deploy] —— 容器 + Postgres 拓扑、初始化、升级回滚、备份恢复、NAS 上岛
 - [`AGENTS.md`][repo-agents] —— 编码约定，同时是 AI 助手的权威入口
