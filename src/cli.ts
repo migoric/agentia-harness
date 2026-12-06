@@ -14,6 +14,7 @@ import { rsiCommand } from './cli/commands/rsi/main.js';
 import { evalCommand, runCommand } from './cli/commands/run.js';
 import { serveCommand } from './cli/commands/serve.js';
 import type { CliContext } from './cli/context.js';
+import { COMMAND_FLAGS, GLOBAL_FLAGS } from './cli/flag-spec.js';
 import { initCommand } from './cli/init.js';
 import { say, warn } from './cli/render/output.js';
 import { loadConfig } from './config/index.js';
@@ -143,90 +144,6 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
   HARNESS_DEBUG=1         出错时展开原因链（detail / cause）与栈。缺省只打一行
 `;
 
-/** 全局 flag —— 每个命令都收；其余按命令白名单给（拼错就退出码 2） */
-const GLOBAL_FLAGS = ['root', 'agent', 'json'] as const;
-const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
-  init: [],
-  run: [],
-  eval: [
-    'save',
-    'only',
-    'keep-traces',
-    'timeout',
-    'concurrency',
-    'retries',
-    'repeat',
-    'no-history',
-    'remote',
-    'token-env',
-    // 远程副作用断言：声明「对方会在 A2A metadata 里带回世界快照」
-    'remote-world',
-    // 判官：给了才打分；只写 --judge 时用被测对象同一个模型
-    'judge',
-  ],
-  report: ['max-token-growth', 'max-cost-growth', 'allow-case-set-change', 'no-history'],
-  trace: ['tail'],
-  diff: ['tail'],
-  harvest: ['task', 'from-report'],
-  evidence: ['from-report', 'id'],
-  lock: ['check'],
-  // 余额查询不发模型调用，但**要 key**：缺 key 时由命令自己报（它能说得更准，
-  // 比如「端点支持但 .env 里没有 DEEPSEEK_API_KEY」），不走统一的凭据闸
-  balance: [],
-  history: ['tail', 'check'],
-  rsi: [
-    'dry-run',
-    'max-modes',
-    'max-verify',
-    'max-cost',
-    'max-tokens',
-    'rounds',
-    'shrink-every',
-    'ablate',
-    'max-ablate',
-    'ablate-min-gain',
-    'no-promote',
-    // 结构旋钮：缺省 0（只改正文与数值策略），见 rsi/knobs.ts
-    'knobs',
-    // 人审闸：达到这一级的结构改动不自动落盘（缺省 l3）
-    'require-approval',
-    // `rsi accept --pending <id>`：放行一条待批（不重跑评测、不需要模型凭据）
-    'pending',
-    'revert',
-    'from',
-    'timeout',
-    'concurrency',
-    'retries',
-    'repeat',
-    'repair',
-    'watch',
-    'every',
-    'max-rounds',
-    'until',
-    // 停手通知：把同一份 JSON 喂给外部命令（webhook 的一层壳）；落盘不依赖它
-    'on-stop',
-    // 远程验证：候选会写到服务读的那个文件里（`remote` 段给映射，`allowStaging` 签字）
-    'remote',
-    // 远程副作用断言：声明「服务会在 A2A metadata 里带回世界快照」
-    'remote-world',
-    // 判官：基线 / 候选 / 留出集 / regress 必须用**同一个**判官，否则两边的
-    // 通过率差里混着判官的口味（调优里的 `judge` 见 `tuningOf`）
-    'judge',
-    // 预检发现「本地与远端不一致」时，显式用本地覆盖远端
-    'sync-remote',
-    // `rsi case draft`：给哪条用例起草、从哪次采纳、最多几条断言
-    'case',
-    // `rsi case draft --mode <失败模式id>`：那个模式下的**全部**失败用例一次起草（C1）。
-    // 漏在这里的后果不是「报错很难懂」而是「批量起草整个功能用不了」——
-    // `case.ts` 里读得到这个 flag，但参数白名单先把它拦下了
-    'mode',
-    'max-assertions',
-  ],
-  patch: ['yes', 'verify', 'eval', 'timeout', 'revert'],
-  serve: ['port', 'host', 'timeout'],
-  db: ['before', 'yes'],
-};
-
 async function main(): Promise<number> {
   const [cmd, ...rest] = process.argv.slice(2);
   // `--help` / `-h` 是**所有**命令的全局请求：`harness rsi --help` 是最自然的写法，
@@ -316,6 +233,11 @@ function isUsageError(e: unknown): boolean {
     e.code.startsWith('config') ||
     e.code.startsWith('asset') ||
     e.code === 'eval.invalid' ||
+    // 补丁本身不合法（删除 / 重命名 / 前缀不对 / 清单与补丁头不一致）与「没给 --yes」
+    // 都是「你给的东西不对」，不是「跑了但没达标」—— 后者是 code.verify_failed，
+    // 保持退出码 1。混在一起，CI 会把「diff 写错了」读成「这个补丁没通过验证」
+    e.code === 'code.invalid' ||
+    e.code === 'code.unapproved' ||
     // 「没基准可监测」是没准备好，不是「检测到回归」（后者 1）
     e.code === 'rsi.no_baseline'
   );

@@ -512,7 +512,15 @@ describe('架构守卫', () => {
   });
 
   it('cli/ 根只放命令入口的装配（渲染 / 诊断 / 远程各有归处）', () => {
-    const ALLOWED = new Set(['args.ts', 'context.ts', 'init.ts', 'require-model.ts']);
+    // `flag-spec.ts` 就是「参数」本身（命令与旗标白名单）—— 它从 `cli.ts` 抽出来是
+    // 为了让文档守卫能 import：`cli.ts` 一被 import 就跑 `main()`
+    const ALLOWED = new Set([
+      'args.ts',
+      'context.ts',
+      'flag-spec.ts',
+      'init.ts',
+      'require-model.ts',
+    ]);
     const files = readdirSync(join(SRC, 'cli')).filter((n) => n.endsWith('.ts'));
     const extra = files.filter((n) => !ALLOWED.has(n));
     assert.deepEqual(
