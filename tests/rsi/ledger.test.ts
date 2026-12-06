@@ -54,7 +54,8 @@ function gate(fixed: string[]): GateResult {
     reason: `修好 ${fixed.length} 条（${fixed.join(',')}）`,
     regressedCases: [],
     fixedCases: fixed,
-    passRateDelta: 0.5,
+    // 没修好任何一条 ⇒ 通过率没涨 ⇒ 预测没兑现（dry-run 下的 BLOCK 就是这个形状）
+    passRateDelta: fixed.length > 0 ? 0.5 : 0,
     tokenDelta: 0,
     costDelta: undefined,
     costBasis: 'tokens',
@@ -101,19 +102,24 @@ function writeCycle(
   root: string,
   cycleId: string,
   p: Proposal,
-  opts: { accepted: boolean; dryRun: boolean },
+  opts: { accepted: boolean; dryRun: boolean; fixed?: string[]; rejected?: boolean },
 ): void {
   const dir = join(root, '.workspace', 'rsi', 'cycles');
   mkdirSync(dir, { recursive: true });
+  // `fixed` 缺省 = 兑现了预测（修好一条）。传空数组 = 没兑现（BLOCK），dry-run 下的
+  // 「被拦下的坏提案」就是这个形状。
+  const fixed = opts.fixed ?? ['a'];
+  // `rejected` = 门自己说不（回归 / 成本超阈值），与「兑现了但被预算拦住」是两件事
+  const g = opts.rejected
+    ? { ...gate(fixed), ok: false, code: 'case_regression', reason: '用例 b 退步' }
+    : gate(fixed);
   writeFileSync(
     join(dir, `${cycleId}.json`),
     JSON.stringify({
       cycleId,
       modes: [],
       proposals: [p],
-      verified: [
-        { proposal: p, baseline: report([]), candidate: report(['a']), gate: gate(['a']) },
-      ],
+      verified: [{ proposal: p, baseline: report([]), candidate: report(fixed), gate: g }],
       accepted: opts.accepted ? [p] : [],
       rejected: [],
       baseline: report([]),
@@ -202,6 +208,64 @@ describe('readLedger —— dry-run 不能被读成「被门拒」', () => {
     const entries = readLedger(loadConfig(root));
     assert.equal(entries[0]?.status, 'rejected');
     assert.equal(entries[0]?.outcome, 'not_realized');
+    assert.equal(entries[0]?.dryRun, false);
+  });
+
+  it('dry-run 里被门拒的「兑现了但引入回归」是 not_realized，并进教训清单', () => {
+    const root = project();
+    const p = proposal('p-dry-regress');
+    // 真机 2026-12-06T03-49-01 那条的形状：修好 wh01、弄坏 hold03，门判 case_regression。
+    // 兑现了预测，但方向不纯对 —— 不能进 dropped（那个标签的含义是「该采纳却没采纳」），
+    // 否则 lessonsOf 拿不到「这样改会回归」这条最该记住的教训。
+    writeCycle(root, '2026-02-04T00-00-00-000Z', p, {
+      accepted: false,
+      dryRun: true,
+      fixed: ['a'],
+      rejected: true,
+    });
+
+    const entries = readLedger(loadConfig(root));
+    assert.equal(entries[0]?.outcome, 'not_realized');
+    assert.deepEqual(
+      lessonsOf(loadConfig(root)).map((l) => l.proposalId),
+      ['p-dry-regress'],
+      '被门拒的兑现提案必须进教训清单',
+    );
+  });
+
+  it('非 dry-run 的门拒也一样：门自己拒的就不算「该采纳却没采纳」', () => {
+    const root = project();
+    const p = proposal('p-gate-regress');
+    writeCycle(root, '2026-02-05T00-00-00-000Z', p, {
+      accepted: false,
+      dryRun: false,
+      fixed: ['a'],
+      rejected: true,
+    });
+
+    const entries = readLedger(loadConfig(root));
+    assert.equal(entries[0]?.outcome, 'not_realized');
+    assert.equal(entries[0]?.dryRun, false);
+  });
+
+  it('老记录没有 gate.ok 时按放行算：兑现了仍是 realized（不许改宽老账本）', () => {
+    const root = project();
+    const p = proposal('p-legacy');
+    writeCycle(root, '2026-02-06T00-00-00-000Z', p, { accepted: true, dryRun: false });
+    // 模拟 2026-11 的旧记录：gate 只写了 reason，没有 ok
+    const path = join(root, '.workspace', 'rsi', 'cycles', '2026-02-06T00-00-00-000Z.json');
+    const rec = JSON.parse(readFileSync(path, 'utf8')) as {
+      verified: { gate: Record<string, unknown> }[];
+    };
+    const g = rec.verified[0]?.gate;
+    if (g !== undefined) {
+      delete g.ok;
+      g.reason = '修好 1 条';
+    }
+    writeFileSync(path, JSON.stringify(rec), 'utf8');
+
+    const entries = readLedger(loadConfig(root));
+    assert.equal(entries[0]?.outcome, 'realized', '缺 ok 不是「门拒」');
     assert.equal(entries[0]?.dryRun, false);
   });
 
