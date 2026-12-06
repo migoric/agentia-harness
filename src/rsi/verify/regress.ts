@@ -224,6 +224,40 @@ export function verdictsOf(
   };
 }
 
+export interface RevertPlan {
+  /** 真回归（已排除已知抖动）—— `bad` 与回滚共用这一份，不再各过滤一次 */
+  readonly real: readonly Regression[];
+  /** 该不该真动手 */
+  readonly act: boolean;
+  /** 不动手时的一句话理由（只有存在真回归、却够不上动手时才给） */
+  readonly skip?: string | undefined;
+}
+
+/**
+ * `--revert` 该不该真回滚。
+ *
+ * 判据只有一条：**有没有一条「候选实测过又变红」的回归**。
+ *
+ * `basis === 'baseline'` 的那些是推断：采纳那轮候选根本没跑过它们（留出集一次只用
+ * 一批），基准取自改前基线。它们值得报 —— 说明改动的影响溢出了测量范围 —— 但不值得
+ * 让机器去改资产：证据是推断，动作却不可逆。
+ *
+ * 也不让它静默：`skip` 带一句人话，CLI 打出来、退出码仍是 1。**看见了，但不替人下判决。**
+ */
+export function revertPlan(regressed: readonly Regression[], flaky: readonly string[]): RevertPlan {
+  const known = new Set(flaky);
+  const real = regressed.filter((r) => !known.has(r.case));
+  if (real.some((r) => r.basis === 'candidate')) return { real, act: true };
+  if (real.length === 0) return { real, act: false };
+  return {
+    real,
+    act: false,
+    skip:
+      `只有「基准为改前基线」的回归（${real.map((r) => r.case).join('、')}）：` +
+      '采纳那轮没跑过它们，回滚与否得人看',
+  };
+}
+
 /** journal 里最近一条**仍生效**的文本采纳（代码补丁有自己的回滚入口，不混） */
 export function lastAccepted(config: HarnessConfig): JournalEntry {
   // 必须排除已回滚的采纳：回滚是 append-only，原 accepted 行不动 —— 不排除的话，

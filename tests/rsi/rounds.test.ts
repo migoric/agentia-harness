@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { scriptedClient } from '@migor/agentia';
 import { discoverAssets } from '../../src/assets/discover.ts';
+import { regress } from '../../src/cli/commands/rsi/inspect.ts';
 import { loadConfig } from '../../src/config/index.ts';
+import { readJournal } from '../../src/rsi/accept/accept.ts';
 import { runRounds, stopReasonOf } from '../../src/rsi/cycle/rounds.ts';
 import { runCycle } from '../../src/rsi/loop.ts';
 import { LlmProposer } from '../../src/rsi/propose/propose.ts';
@@ -525,6 +527,64 @@ describe('checkRegression —— 采纳之后有没有被改坏', () => {
     assert.equal(basis.get('a'), 'candidate');
     assert.equal(basis.get('h1'), 'candidate');
     assert.equal(basis.get('h2'), 'baseline', '别的批次退步同样算回归，只是证据软一档');
+  });
+
+  it('推断级的回归不自动回滚：--revert 只报不改，退出码仍是 1', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-regress-'));
+    const w = (rel: string, text: string): void => {
+      const p = join(root, rel);
+      mkdirSync(join(p, '..'), { recursive: true });
+      writeFileSync(p, text, 'utf8');
+    };
+    w('agents/main.md', `${AGENT_HEAD}你是执行者。\n`);
+    w('evals/a.md', '---\nname: a\nexpect_contains: 结论\n---\n任务甲\n');
+    w(
+      'evals/h1.md',
+      '---\nname: h1\nsplit: holdout\nphase: 1\nexpect_contains: 结论\n---\n任务乙\n',
+    );
+    // h2 要的是「不合格」，采纳之后必然变成「结论：合格」—— 而它落在留出集第 2 批，
+    // 候选那轮根本没跑过它，所以这条回归的证据只有「改前基线通过」这一条
+    w(
+      'evals/h2.md',
+      '---\nname: h2\nsplit: holdout\nphase: 2\nexpect_contains: 不合格\n---\n任务丙\n',
+    );
+    const first = setup(root);
+    const step = (params: unknown) => {
+      const p = params as { system?: string | Array<{ text?: string }> };
+      const system =
+        typeof p.system === 'string'
+          ? p.system
+          : (p.system ?? []).map((b) => b.text ?? '').join('\n');
+      if (system.includes('提示词工程师')) return endTurn('你是执行者。结论：开头。');
+      return endTurn(system.includes('结论：开头') ? '结论：合格' : '不合格');
+    };
+    await runCycle({
+      config: first.config,
+      assets: first.assets,
+      client: scriptedClient(Array.from({ length: 8 }, () => step)),
+      proposer: new LlmProposer(first.config),
+    });
+
+    // 资产没有被手改坏：h2 变红纯粹因为它在没跑的那批留出集里 —— 推断级证据
+    const after = readFileSync(join(root, 'agents', 'main.md'), 'utf8');
+    const code = await regress(
+      {
+        root,
+        config: loadConfig(root),
+        flags: { revert: true },
+        agent: undefined,
+        needsModel: true,
+      },
+      scriptedClient(Array.from({ length: 8 }, () => step)),
+    );
+
+    assert.equal(code, 1, '推断级回归仍然要报：退出码 1');
+    assert.equal(
+      readFileSync(join(root, 'agents', 'main.md'), 'utf8'),
+      after,
+      '不回滚：证据是推断，动作却不可逆',
+    );
+    assert.equal(readJournal(loadConfig(root)).length, 1, 'journal 里没有回滚记录');
   });
 
   it('候选跑过但没过的用例不因基线翻案：基准以候选为准', async () => {
