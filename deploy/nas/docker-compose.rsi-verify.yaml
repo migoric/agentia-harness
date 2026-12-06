@@ -29,3 +29,5 @@ services:
     command:
       - sh
       - /ws/verify-rsi.sh
+      - watch
+      - norevert
