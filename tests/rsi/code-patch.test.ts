@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -177,6 +177,34 @@ describe('沙箱验证 —— 主树逐字不变', () => {
 
     const list = git(dir, ['worktree', 'list', '--porcelain']);
     assert.ok(!list.includes(r.sandbox), `worktree 未清理：\n${list}`);
+    assert.equal(r.cleanup, undefined, '清干净了就不该有这一项');
+  });
+
+  it('清理失败不静默：原因随结果回来，并说清目录留在哪儿', async () => {
+    const dir = repo();
+    const patch = parsePatch(diffOf('export const sum = (a: number, b: number) => a + b + 1;'));
+    // 让验证命令把沙箱根目录设成只读 —— `git worktree remove` 删不掉里面的文件。
+    // 这是真机上最接近的形态（权限、被占用、父目录只读），而且它**只有清理这一环**
+    // 会失败：验证本身退出码 0，于是不修的话就是一次「全绿但磁盘在漏」。
+    const r = await verifyInSandbox({
+      repoRoot: dir,
+      patch,
+      command: ['node', '-e', "require('node:fs').chmodSync('.', 0o500)"],
+      timeoutMs: 20_000,
+    });
+
+    try {
+      assert.equal(r.verify.ok, true, `验证本身应当通过：${r.verify.outputTail}`);
+      assert.ok(r.cleanup !== undefined, '清理失败必须带原因 —— 静默等于没写');
+      assert.ok(
+        r.cleanup.includes(r.sandbox),
+        `得说清沙箱留在哪儿（人才能手动收拾）：${r.cleanup}`,
+      );
+    } finally {
+      chmodSync(r.sandbox, 0o700);
+      rmSync(r.sandbox, { recursive: true, force: true });
+      execFileSync('git', ['-C', dir, 'worktree', 'prune'], { encoding: 'utf8' });
+    }
   });
 });
 

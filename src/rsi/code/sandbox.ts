@@ -38,8 +38,22 @@ export interface SandboxOptions {
 
 export interface SandboxResult {
   readonly verify: CodeVerify;
-  /** worktree 路径（已删除，仅作为证据留痕） */
+  /** worktree 路径（正常情况已删除，仅作为证据留痕） */
   readonly sandbox: string;
+  /**
+   * 清理失败的原因（**缺席 = 清干净了**）。
+   *
+   * 此前这里是一串 `catch(() => undefined)`：`git worktree remove` 失败就静默 prune，
+   * prune 再失败也静默。后果分三层，一层比一层难查：
+   * - 沙箱目录留在 `.workspace/sandbox/p-xxxx`，占着工作树的空间与 inode；
+   * - `.git/worktrees/<name>` 元数据留着，`git worktree list` 里多一条幽灵记录；
+   * - 下一次验证仍能跑（名字带随机后缀，不撞），于是**没有任何一次失败**，只有磁盘
+   *   慢慢变少。清理是「本该发生但没发生」的事，没有观察者就等于没写。
+   *
+   * 不抛：清理失败不该把已经跑完的验证结论扔掉（那才是主产物，且它可能已经 PASS）。
+   * 事实放进结果里，由调用方决定怎么说 —— 库层没有告警通道，CLI 用 `warn` 走 stderr。
+   */
+  readonly cleanup?: string;
 }
 
 /** 输出尾部：失败时人要看的是最后几行，不是前 10000 行安装日志 */
@@ -61,6 +75,8 @@ export async function verifyInSandbox(opts: SandboxOptions): Promise<SandboxResu
   const started = Date.now();
   let patched = true;
   let applyOut = '';
+  let result: SandboxResult | undefined;
+  let cleanup: string | undefined;
   try {
     await run('git', ['-C', repo, 'worktree', 'add', '--detach', '--quiet', sandbox, 'HEAD']);
 
@@ -75,7 +91,7 @@ export async function verifyInSandbox(opts: SandboxOptions): Promise<SandboxResu
     }
 
     if (!patched) {
-      return {
+      result = {
         sandbox,
         verify: {
           ok: false,
@@ -87,30 +103,69 @@ export async function verifyInSandbox(opts: SandboxOptions): Promise<SandboxResu
           diffHash: fingerprint(opts.patch.diff),
         },
       };
+    } else {
+      const outcome = await runVerifier(opts.command, sandbox, opts.timeoutMs);
+      result = {
+        sandbox,
+        verify: {
+          ok: outcome.exitCode === 0 && !outcome.timedOut,
+          exitCode: outcome.exitCode,
+          timedOut: outcome.timedOut,
+          durationMs: Date.now() - started,
+          command: opts.command,
+          outputTail: tail(outcome.output),
+          // 验的是**这个** diff —— 落盘时 applyCodePatch 会拿它核对，
+          // 防止「沙箱跑 A、主树落 B」（见 types.ts 的 CodeVerify.diffHash）
+          diffHash: fingerprint(opts.patch.diff),
+        },
+      };
     }
-
-    const outcome = await runVerifier(opts.command, sandbox, opts.timeoutMs);
-    return {
-      sandbox,
-      verify: {
-        ok: outcome.exitCode === 0 && !outcome.timedOut,
-        exitCode: outcome.exitCode,
-        timedOut: outcome.timedOut,
-        durationMs: Date.now() - started,
-        command: opts.command,
-        outputTail: tail(outcome.output),
-        // 验的是**这个** diff —— 落盘时 applyCodePatch 会拿它核对，
-        // 防止「沙箱跑 A、主树落 B」（见 types.ts 的 CodeVerify.diffHash）
-        diffHash: fingerprint(opts.patch.diff),
-      },
-    };
   } finally {
-    // worktree 必须在任何退出路径上删掉：留着会让下一次 `git worktree add` 撞名，
-    // 也会让 `git status` 在主树里看到一堆本不该存在的文件
-    await run('git', ['-C', repo, 'worktree', 'remove', '--force', sandbox]).catch(() =>
-      run('git', ['-C', repo, 'worktree', 'prune']).catch(() => undefined),
-    );
+    // worktree 必须在任何退出路径上删掉：留着会让 `.git/worktrees` 里多一条幽灵记录，
+    // 也会在 `.workspace/sandbox` 下堆目录。**失败不再静默** —— 原因随结果交回调用方。
+    cleanup = await removeWorktree(repo, sandbox);
   }
+  // `result` 只在 `finally` 抛错时还没赋值，而那种情况下这一行根本执行不到
+  const out = result as SandboxResult;
+  return cleanup === undefined ? out : { ...out, cleanup };
+}
+
+/**
+ * 删 worktree，把失败原因带回来（`undefined` = 干净）。
+ *
+ * 两段都失败时不抛、也不再重试第三次：目录还留在原处这件事本身要有人说出口，
+ * 而喊第二次「我又失败了」没有新信息。说清「沙箱在哪儿」比说清错误栈有用 ——
+ * 人能直接 `git worktree remove --force <path>`。
+ */
+async function removeWorktree(repo: string, sandbox: string): Promise<string | undefined> {
+  try {
+    await run('git', ['-C', repo, 'worktree', 'remove', '--force', sandbox]);
+    return undefined;
+  } catch (first) {
+    try {
+      await run('git', ['-C', repo, 'worktree', 'prune']);
+      // prune 只清 `.git/worktrees` 元数据，**不删目录** —— 说清这一点，
+      // 否则「已 prune」会被读成「已经收拾干净了」
+      return `git worktree remove 失败（${oneLine(first)}），已 prune 元数据；目录还留在 ${sandbox}`;
+    } catch (second) {
+      return (
+        `git worktree remove 与 prune 都失败（${oneLine(first)} / ${oneLine(second)}）` +
+        `—— 沙箱与元数据都留着：${sandbox}`
+      );
+    }
+  }
+}
+
+/** 错误压成一行：stderr 首行最有用，栈里那些 `at ...` 进不了报告 */
+function oneLine(e: unknown): string {
+  const err = e as { stderr?: unknown; message?: unknown };
+  const raw =
+    typeof err.stderr === 'string' && err.stderr.trim() !== ''
+      ? err.stderr
+      : typeof err.message === 'string'
+        ? err.message
+        : String(e);
+  return raw.trim().split('\n')[0] ?? '';
 }
 
 async function gitTopLevel(dir: string): Promise<string> {

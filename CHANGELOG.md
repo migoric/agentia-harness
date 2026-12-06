@@ -99,6 +99,16 @@
   记 `diffHash`（`fingerprint(patch.diff)`），`applyCodePatch` 落盘前核对，不符即拒并给出
   两侧指纹前缀。缺席（老 journal 记录、库调用方手工拼的 `CodeVerify`）不拒 —— 那种落盘
   已由 `approved` 那一道人负责，凭空要求旧结构里没有的字段只会诱使调用方塞假值。
+- **沙箱清理失败不再静默。** `verifyInSandbox` 的收尾是一串 `catch(() => undefined)`：
+  `git worktree remove` 失败就 prune，prune 再失败也咽掉。后果分三层，一层比一层难查 ——
+  沙箱目录留在 `.workspace/sandbox/p-xxxx` 占空间、`.git/worktrees` 里多一条幽灵记录、
+  而**下一次验证照样能跑**（名字带随机后缀，不撞名），于是没有任何一次失败，只有磁盘慢慢
+  变少。清理是「本该发生但没发生」的事，没有观察者就等于没写。现在失败原因进
+  `SandboxResult.cleanup`（不抛：清理失败不该把已经跑完的验证结论扔掉），`harness patch`
+  立刻用 stderr 说一句「沙箱没清掉：…」并给出留下的路径。放在验证返回后立刻说，而不是
+  等到收尾 —— 验证没过那条路径会提前 `return`，`--json` 那条会在 stdout 写一整段 JSON，
+  两处都不是「人还会看一句话」的地方；走 stderr 也顺带保住了 `--json` 的「stdout 只有
+  一行 JSON」。
 - **`eval --remote-world` 不再是死旗标。** 它一直在 `eval` 的参数白名单里，HELP 与
   `docs/cli.md` 都说它会放行 `expect_effects` 用例，而 `remoteRunnerOf` 从不往
   `createRemoteRunner` 传 `world` —— 配了等于没配，带副作用的远程用例照旧被预检拒。

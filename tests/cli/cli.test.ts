@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -254,6 +255,28 @@ describe('harness patch（L2）', () => {
     assert.equal(r.code, 2, `补丁不合规是用法错，不是「跑了没达标」：\n${r.out}`);
     assert.match(r.out, /不支持删除/);
     assert.equal(readFileSync(join(dir, 'calc.ts'), 'utf8'), original, '拒绝时文件不能被动过');
+  });
+
+  it('沙箱清理失败会在 stderr 上说一句（不静默）', () => {
+    const dir = gitRepo();
+    // 让验证命令把沙箱根目录设成只读 —— `git worktree remove` 删不掉里面的文件。
+    // 这个形态最阴的地方：验证本身退出码 0、退出码也是 0，只有磁盘在漏。
+    writeFileSync(join(dir, 'lockdir.js'), "require('node:fs').chmodSync('.', 0o500);\n", 'utf8');
+    execFileSync('git', ['-C', dir, 'add', '-A'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', dir, 'commit', '-qm', 'lock'], { encoding: 'utf8' });
+
+    const r = run(['patch', 'change.diff', '--verify', 'node lockdir.js'], dir);
+    const sandboxes = join(dir, '.workspace', 'sandbox');
+    try {
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.err, /沙箱没清掉/, `清理失败必须出声（走 stderr，不毁 --json）：\n${r.out}`);
+    } finally {
+      if (existsSync(sandboxes)) {
+        for (const name of readdirSync(sandboxes)) chmodSync(join(sandboxes, name), 0o700);
+      }
+      rmSync(sandboxes, { recursive: true, force: true });
+      execFileSync('git', ['-C', dir, 'worktree', 'prune'], { encoding: 'utf8' });
+    }
   });
 });
 
