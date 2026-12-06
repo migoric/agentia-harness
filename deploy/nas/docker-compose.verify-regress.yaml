@@ -1,0 +1,26 @@
+# 一次性容器：用真实工作区真机跑 rsi regress（不造数据）。
+# 挂载与 docker-compose.rsi.yaml 同一套：只读 /app（看板正在跑的代码）+ 读写 /ws。
+#
+#   unc docker compose up --name agentia-verify-regress \
+#     --path /volume1/docker/agentia-harness-rsi/verify \
+#     --from-file /tmp/verify-bundle/docker-compose.verify-regress.yaml --run --yes
+
+name: agentia-verify-regress
+
+services:
+  verify:
+    image: node:22-alpine
+    restart: 'no'
+    user: '1000:1000'
+    working_dir: /ws/rsi-subscription
+    environment:
+      # 出错要能展开原因链
+      HARNESS_DEBUG: '1'
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/ws:/ws
+      - /volume1/docker/agentia-harness-rsi/verify:/verify:ro
+    # 命令写文件不内联：compose 会把 $rc 之类当自己的变量插值成空串
+    command:
+      - sh
+      - /verify/verify-regress.sh
