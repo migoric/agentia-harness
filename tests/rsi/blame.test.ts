@@ -439,3 +439,67 @@ describe('assertSaneProposal：数值型病根只认「改口径」这一种修�
     );
   });
 });
+
+/**
+ * 病根在**子 agent** 上 —— 六个陌生工程里没覆盖过的位置。
+ *
+ * 前五个工程的病根都在技能或主 agent 上，所以「走过子 agent」这条路只在代码里存在、
+ * 没有测试钉住。它的形状是：主 agent 只负责转派，真正写反的是分诊员的判断规则，
+ * 而那份规则既不在技能里、也不在主提示词里 —— 改主 agent 只会加一堆绕行流程。
+ */
+describe('病根在子 agent：改的是分诊员，不是转发它的人', () => {
+  function projectWithSub(subBody: string): AssetSet {
+    const root = mkdtempSync(join(tmpdir(), 'harness-blame-sub-'));
+    const w = (rel: string, text: string): void => {
+      const p = join(root, rel);
+      mkdirSync(join(p, '..'), { recursive: true });
+      writeFileSync(p, text, 'utf8');
+    };
+    w(
+      'agents/main.md',
+      '---\nname: main\nversion: 1\ndescription: 客服中枢\nsubagents: [triage]\n---\n把工单转给 triage 判断优先级。\n',
+    );
+    w(
+      'agents/triage.md',
+      `---\nname: triage\nversion: 1\ndescription: 工单分诊\nsubagents: []\n---\n${subBody}\n`,
+    );
+    w(
+      'skills/sla_policy/SKILL.md',
+      '---\nname: sla_policy\ndescription: 优先级口径\n---\nSLA 剩余不到 4 小时按 P1。\n',
+    );
+    return discoverAssets({
+      skills: join(root, 'skills'),
+      agents: join(root, 'agents'),
+    });
+  }
+
+  it('写着错结论的子 agent 排在候选第一，而不是主 agent', () => {
+    const assets = projectWithSub(
+      [
+        '- 客户着急、生气、连发多条：提级处理。',
+        '- 客户语气平静：按 P3 常规处理，不必打扰值班。',
+      ].join('\n'),
+    );
+    const s = sample('t01', [EFFECT('tickets.T-1.priority', 'P3', 'P1')], {
+      skills: ['sla_policy'],
+      subagents: ['triage'],
+      routedTo: 'triage',
+    });
+
+    const blames = blamesOf([s], assets);
+    assert.equal(blames[0]?.target, 'agent:triage', '错话在分诊员那份正文里');
+    assert.match(blames[0]?.quote ?? '', /P3/, '引用要能指回那一行');
+
+    const cands = targetCandidates({ mode: MODE([s]), assets });
+    assert.equal(cands[0]?.key, 'agent:triage', '有病根时它排第一，omission 的例外让位');
+  });
+
+  it('没走过那个子 agent 时不指认它：改一份没跑过的资产等于猜', () => {
+    const assets = projectWithSub('- 客户语气平静：按 P3 常规处理。\n');
+    const s = sample('t02', [EFFECT('tickets.T-2.priority', 'P3', 'P1')], {
+      skills: ['sla_policy'],
+      subagents: [],
+    });
+    assert.deepEqual(blamesOf([s], assets), []);
+  });
+});
