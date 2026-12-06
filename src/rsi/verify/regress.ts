@@ -4,8 +4,9 @@ import type { AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { flakyCases } from '../../evals/report/history.js';
+import { passedValid, unmeasuredOf, validSamplesOf } from '../../evals/run/broken.js';
 import { pickTuning, runSuite, type SuiteTuning } from '../../evals/run/run.js';
-import type { EvalReport } from '../../evals/types.js';
+import type { CaseResult, EvalReport } from '../../evals/types.js';
 import type { CaseRunner } from '../../run/case-runner.js';
 import { cyclesDir } from '../paths.js';
 import { type CycleRecord, readCycles } from '../record/cycles.js';
@@ -95,27 +96,24 @@ export async function checkRegression(opts: RegressOptions): Promise<RegressRepo
     ...pickTuning(opts),
   });
 
-  // 全部用例都跑崩 ≠ 回归。缺凭据 / 端点挂掉时每条都是 error，若当成回归，
-  // `--revert` 会把一条本来正常的采纳回滚掉 —— 那是这套系统里最不该发生的误伤
-  const broken = current.cases.filter(
-    (c) => c.stopReason === 'error' || c.stopReason === 'threw' || c.stopReason === 'timeout',
-  );
-  if (current.cases.length > 0 && broken.length === current.cases.length) {
+  // 全部用例都**没交出结果** ≠ 回归。缺凭据 / 端点挂掉时每条都没有读数，若当成
+  // 回归，`--revert` 会把一条本来正常的采纳回滚掉 —— 那是这套系统里最不该发生的误伤。
+  //
+  // 判据是「有效采样数为 0」，不是「代表样本的 stopReason 属于那三个」：多采样时
+  // 用例级的 `stopReason` 只是**代表样本**（失败优先）的收尾原因，一条「2 过 1 超时」
+  // 的用例也带着 `timeout`。按它判会把「每条都抖了一下」误报成「全都没跑起来」，
+  // 而那批用例其实交出了 2/3 的读数。
+  const blind = current.cases.filter((c) => validSamplesOf(c) === 0);
+  if (noReadingsOf(current.cases)) {
     throw new HarnessError(
       'rsi.no_baseline',
-      `所有用例都没跑起来（stopReason=${broken[0]?.stopReason ?? 'error'}）—— 这不是回归，` +
+      `所有用例都没跑起来（${blind[0]?.stopReason ?? 'unknown'}）—— 这不是回归，` +
         '先检查凭据、端点与网络。拒绝在基础设施故障上判回归（会误回滚正常采纳）',
     );
   }
 
-  const expected = candidate.cases.filter((c) => c.passed).map((c) => c.name);
-  const nowPassing = new Set(current.cases.filter((c) => c.passed).map((c) => c.name));
-  const regressed: Regression[] = current.cases
-    .filter((c) => expected.includes(c.name) && !nowPassing.has(c.name))
-    .map((c) => ({
-      case: c.name,
-      failures: c.failures.length === 0 ? [`stopReason=${c.stopReason}`] : c.failures,
-    }));
+  const expected = candidate.cases.filter((c) => passedValid(c)).map((c) => c.name);
+  const { actual, regressed } = verdictsOf(expected, current.cases);
   // 采纳时通过、现在**连用例都不在了**（被删/改名）：监测覆盖不到，不能算绿
   const present = new Set(current.cases.map((c) => c.name));
   const missingCases = expected.filter((n) => !present.has(n));
@@ -129,13 +127,62 @@ export async function checkRegression(opts: RegressOptions): Promise<RegressRepo
     proposalId: last.proposalId,
     cycleId: cycle.cycleId,
     expected,
-    actual: current.cases.filter((c) => c.passed).map((c) => c.name),
+    actual,
     regressed,
     flaky,
     missingCases,
     current,
     assetsAtAccept: last.assetsAfter,
     assetsNow: opts.assets.fingerprint,
+  };
+}
+
+/**
+ * 这批用例是不是**一条读数都没交出来** —— 端点挂了、凭据过期、全线超时。
+ *
+ * 用「有效采样数为 0」而不是「代表样本的 stopReason 属于那三个」：后者在
+ * `--repeat > 1` 时会误报。用例级 `stopReason` 记的是**代表样本**（失败优先）的
+ * 收尾原因，于是「2 过 1 超时」的用例也带着 `timeout`；五条这样的用例会让旧判据
+ * 得出「所有用例都没跑起来」，而那批跑分其实交出了 2/3 的读数。
+ *
+ * 单次采样的 `error` 仍然算没跑起来（`validSamplesOf` 对它给 0）——「一条用例全崩」
+ * 与「每一条都崩」在单次采样下没有区别，那正是这个守卫原本要挡的端点故障。
+ *
+ * 导出是为了单测能直接造形状；`checkRegression` 是它唯一的调用方。
+ */
+export function noReadingsOf(cases: readonly CaseResult[]): boolean {
+  return cases.length > 0 && cases.every((c) => validSamplesOf(c) === 0);
+}
+
+/**
+ * 监测口径的判定：哪些用例「现在还过」、哪些算退步。
+ *
+ * 两个口径都走 `evals/run/broken.ts` 那把尺子 —— 与回归门、Fisher 分母、归因共用：
+ *
+ * - **「过了」用 `passedValid`**，不是报告里的 `passed`。后者按发起过的采样算（崩掉
+ *   的那次也算「没通过」），于是「3 次采样 1 过 2 崩」读起来和「真的挂了」一样。
+ *   监测若照抄它，一次端点抖动就能让 `--revert` 回滚一条真修好了东西的采纳。
+ * - **「没有读数」用 `unmeasuredOf`，不判退步**。所有采样都没跑成是基础设施故障，
+ *   不是资产变差；把它记成回归同样会引来一次错误回滚。
+ *
+ * 导出是为了单测能直接造报告：这两个口径只在 `--repeat > 1` 时才分叉，而走完整
+ * 链路造一次多采样跑分要起模型。
+ */
+export function verdictsOf(
+  expected: readonly string[],
+  current: readonly CaseResult[],
+): { readonly actual: readonly string[]; readonly regressed: readonly Regression[] } {
+  const actual = current.filter((c) => passedValid(c)).map((c) => c.name);
+  const passing = new Set(actual);
+  const wanted = new Set(expected);
+  return {
+    actual,
+    regressed: current
+      .filter((c) => wanted.has(c.name) && !passing.has(c.name) && !unmeasuredOf(c))
+      .map((c) => ({
+        case: c.name,
+        failures: c.failures.length === 0 ? [`stopReason=${c.stopReason}`] : c.failures,
+      })),
   };
 }
 

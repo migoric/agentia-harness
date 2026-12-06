@@ -64,3 +64,25 @@ export const STOP_REASONS: readonly StopReason[] = [
 export function isStopReason(v: string): v is StopReason {
   return (STOP_REASONS as readonly string[]).includes(v);
 }
+
+/**
+ * 哪些收尾原因意味着**机器没把结果交出来** —— 与「跑了但没做对」是两回事。
+ *
+ * 放在词表旁边，因为它回答的正是词表上的一个问题：「这一次运行有没有产出可判的
+ * 结果」。`aborted` / `suspended` / `refusal` 都是**跑成了**的一次运行（用户取消、
+ * 等审批、模型拒答），它们的修法可能落在资产上；只有这三个说明引擎、端点或超时
+ * 没交结果，该修的是环境。
+ *
+ * **唯一一份清单。** 三个读者都从这里取：
+ * - `evals/run/broken.ts` —— 回归门、Fisher 分母、修复判定、RSI 归因；
+ * - `evals/report/history.ts` —— 抖动账本要把这类运行排除在「同条件矛盾」之外；
+ * - `rsi/verify/regress.ts` —— 采纳后的回归监测。
+ *
+ * 此前它们各抄了一份字面量。抄的那份不会报错：某个新收尾原因（比如网关失败单列
+ * 成 `gateway_error`）加进来时，漏掉它只会让一次环境故障被当成资产缺陷 —— 于是
+ * 一轮提案去改一句无辜的提示词，或者 `--revert` 回滚一条真的修好了东西的改动。
+ *
+ * 类型是 `ReadonlySet<string>` 而不是 `ReadonlySet<StopReason>`：读者会拿到**老报告**
+ * 里的值（旧版本写过裸字符串），那不该在判据里崩，只该被判成「不在清单里」。
+ */
+export const BROKEN_STOP_REASONS: ReadonlySet<string> = new Set(['error', 'threw', 'timeout']);
