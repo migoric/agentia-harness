@@ -17,6 +17,7 @@ import { acceptManually, acceptProposal, revertLast } from '../../../rsi/accept/
 import { fileHash, readApproval, removeApproval } from '../../../rsi/accept/approval.js';
 import { readProposal, writeProposal } from '../../../rsi/accept/manual.js';
 import { Budget } from '../../../rsi/budget/budget.js';
+import { attribute, collectFailures } from '../../../rsi/detect/attribute.js';
 import { makeCycleId } from '../../../rsi/loop.js';
 import { writeCycle } from '../../../rsi/record/cycles.js';
 import type { CycleReport, HoldoutResult } from '../../../rsi/types.js';
@@ -119,20 +120,68 @@ export async function acceptFrom(
   };
   const fullBaseline = await runSuite(shared);
   const views = splitReport(fullBaseline);
+  // 成本口径与自动 RSI 一致：基线 + 候选（+ 留出集候选）。走同一个 `Budget` 而不是
+  // 在这里再写一遍累加 —— 「花费怎么算」只能有一处定义，否则两条路径迟早对不上
+  const budget = new Budget();
+  budget.charge(fullBaseline.costUsd, fullBaseline.costKnown, fullBaseline.tokens);
+  // 失败模式也按自动路径的口径算（train 视图 + 同一套归因规则）：手写轮次此前写
+  // `modes: []`，而 `mode-history.ts` 把这个空数组读成「那一轮绿过」—— 于是一次手工
+  // 尝试会把连续失败的计数截断。归因是纯函数，不花钱，没有理由不记。
+  const modes = attribute(collectFailures(views.train)).filter((m) => m.kind !== 'engineering');
+
   let outcome = await verifyProposal({
     ...shared,
     baseline: views.train,
     proposal,
     only: views.trainCases,
   });
+  budget.charge(outcome.candidate.costUsd, outcome.candidate.costKnown, outcome.candidate.tokens);
+
+  /**
+   * 拒绝也要落轮次。
+   *
+   * 门拒 / 没变好 / 留出集不可用 / 留出集不通过 —— 这四种都是**验过**的尝试，区别只在
+   * 结论。此前它们在各自的分支里直接 `return 1`：cycle、journal、账本三处都没有记录，
+   * 于是「门拒的提案要变成教训」这条只对自动路径成立 —— 人手同一条改动被门拦下十次，
+   * 账本一次都学不到（真机 2026-12-06 复现：同形回归被门拦下，账本条数不变）。
+   *
+   * 反方向的风险是「手工实验污染教训」，但账本只把 `not_realized` 收进提示词，
+   * 而一次门拒恰好就是「这样改会打坏别的用例」—— 那正是该被记住的那一条。
+   */
+  const reject = (reason: string): number => {
+    try {
+      writeCycle(
+        ctx.config,
+        {
+          modes,
+          proposals: [proposal],
+          verified: [outcome],
+          accepted: [],
+          rejected: [{ proposal, reason }],
+          baseline: fullBaseline,
+          dryRun: false,
+          costUsd: budget.spentUsd,
+          costKnown: budget.costKnown,
+          tokens: budget.spentTokens,
+          budget: undefined,
+        },
+        cycleId,
+      );
+    } catch (e) {
+      // 拒绝本来就是失败路径：记录写不上不能再盖掉原因，但要说清「这次尝试没留下证据」
+      warn(`轮次记录写入失败（这次拒绝不会进账本）：${describeError(e)}`);
+    }
+    return 1;
+  };
+
   if (!outcome.gate.ok) {
     warn(`train 验证门未通过，拒绝采纳 ${proposal.id}：${outcome.gate.reason}`);
-    return 1;
+    return reject(outcome.gate.reason);
   }
   // 与自动 RSI 同一道「必须真的变好」检查 —— 手写提案不许靠 no-op 改动混进 git 历史
   if (!isWorthAccepting(outcome)) {
     warn(`提案 ${proposal.id} 没有任何用例变好（仅"没变差"），拒绝采纳`);
-    return 1;
+    return reject(outcome.gate.reason);
   }
   let holdoutBatch: CycleReport['holdoutBatch'];
   if (views.holdout !== undefined) {
@@ -142,7 +191,7 @@ export async function acceptFrom(
     const pick = pickHoldoutBatch(progress);
     if (!pick.ok) {
       warn(`留出集不可用，拒绝采纳 ${proposal.id}：${pick.reason}`);
-      return 1;
+      return reject(pick.reason);
     }
     let holdout: HoldoutResult | undefined;
     try {
@@ -154,15 +203,15 @@ export async function acceptFrom(
       });
     } catch (e) {
       // 与 runCycle 同口径：验证本身出问题记为「拒绝」，不让命令以异常退出
-      warn(
-        `留出集验证失败，拒绝采纳 ${proposal.id}：${e instanceof Error ? e.message : String(e)}`,
-      );
-      return 1;
+      const why = e instanceof Error ? e.message : String(e);
+      warn(`留出集验证失败，拒绝采纳 ${proposal.id}：${why}`);
+      return reject(why);
     }
+    budget.charge(holdout.candidate.costUsd, holdout.candidate.costKnown, holdout.candidate.tokens);
     outcome = { ...outcome, holdout };
     if (!isWorthAccepting(outcome)) {
       warn(`留出集未通过，拒绝采纳 ${proposal.id}：${holdout.gate.reason}`);
-      return 1;
+      return reject(holdout.gate.reason);
     }
     // 消耗与结果无关：这一次观测已经发生，即使结论是"不通过"
     appendHoldoutUse(ctx.config, {
@@ -183,18 +232,6 @@ export async function acceptFrom(
     say(`留出集验证通过：${holdout.gate.reason}`);
   }
   const dryRun = boolFlag(ctx.flags, 'dry-run');
-  // 成本口径与自动 RSI 一致：基线 + 候选（+ 留出集候选）。走同一个 `Budget` 而不是
-  // 在这里再写一遍累加 —— 「花费怎么算」只能有一处定义，否则两条路径迟早对不上
-  const budget = new Budget();
-  budget.charge(fullBaseline.costUsd, fullBaseline.costKnown, fullBaseline.tokens);
-  budget.charge(outcome.candidate.costUsd, outcome.candidate.costKnown, outcome.candidate.tokens);
-  if (outcome.holdout !== undefined) {
-    budget.charge(
-      outcome.holdout.candidate.costUsd,
-      outcome.holdout.candidate.costKnown,
-      outcome.holdout.candidate.tokens,
-    );
-  }
   if (dryRun) {
     say(`dry-run：${proposal.id} 过了门，未落盘（${outcome.gate.reason}）`);
   } else {
@@ -214,7 +251,7 @@ export async function acceptFrom(
     writeCycle(
       ctx.config,
       {
-        modes: [],
+        modes,
         proposals: [proposal],
         verified: [outcome],
         accepted: [proposal],
