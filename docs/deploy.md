@@ -924,7 +924,46 @@ unc file rm /volume1/docker/agentia-harness-rsi/verify --permanent --yes
 | 清单唯一性 | `[...BROKEN_STOP_REASONS]=[error,threw,timeout]`；`aborted` 不算崩 | 全过 |
 | CLI 入口 | `rsi regress --help` 退出码 0 且含 `--repeat`；`package.json` 0.11.3；`dist/BUILD` 第二段 `9be9b7c` | 全过 |
 
-**仍然留着的缺口**：整条 `rsi regress`（读 journal → 找候选报告 → 跑 eval → 判）没在真机跑过，
-因为它要模型端点和钱。下一轮真用 `--repeat` 跑批的那次读数，才是这条修正的最终验收 ——
-现在这条的准确说法是「判据函数在真机验过、部署身份对」，不是「全链路真机验过」。
+下一节把这条缺口补上了：在**真实工作区**上真机跑了一次 `rsi regress`（含 `--repeat 3`）。
 
+### 真机跑 `rsi regress`：真实工作区，不是造数据（2026-12-06）
+
+上一节只验了判据函数。「有 NAS 为什么不真机跑」——对，之前那句「要模型端点和钱」没核过
+成本就下了结论。实测：`/ws/rsi-subscription` 3 条用例 × `--repeat 3` = 9 次模型调用，
+**50 秒**，量级与 12-05 那轮跑批相同（`$0.0352` 下限计量）。
+
+**key 从哪来（之前卡在这里，记下来）**：compose 的 `environment` 只有 `HARNESS_DEBUG`，
+`/volume1/docker/agentia-harness-rsi/.env` 也不存在。key 在**工作区**：
+`/ws/rsi-subscription/.env` 里的 `ANTHROPIC_API_KEY`，`harness.config.json` 的
+`endpoint.apiKeyEnv` 指向它，dotenv 从 cwd 读。所以批处理容器不需要注入任何凭据 ——
+这也是 12-05 真机跑批能调通的原因。
+
+`deploy/nas/verify-regress.sh` + `deploy/nas/docker-compose.verify-regress.yaml`
+（同样只读挂载看板的 `/app`，读写挂 `/ws`）：
+
+```bash
+unc file mkdir /volume1/docker/agentia-harness-rsi/verify
+unc file upload deploy/nas/verify-regress.sh /volume1/docker/agentia-harness-rsi/verify/ \
+  --on-conflict replace --yes
+unc docker compose up --name agentia-verify-regress \
+  --path /volume1/docker/agentia-harness-rsi/verify \
+  --from-file deploy/nas/docker-compose.verify-regress.yaml --run --yes
+# 轮询到 EXITED → unc docker logs <cid> --format raw → 读 A_rc / B_rc
+unc docker compose delete agentia-verify-regress --yes
+unc file rm /volume1/docker/agentia-harness-rsi/verify/verify-regress.sh --permanent --yes
+unc file rm /volume1/docker/agentia-harness-rsi/verify --permanent --yes
+```
+
+| 段 | 命令 | 真机读数 | 退出码 | 用时 |
+|---|---|---|---|---|
+| A 正常监测 | `rsi regress --agent main --repeat 3` | `监测 p-1796267570860-0（轮次 2026-12-03T03-12-15-103Z）：采纳时通过 3 条，现在通过 3 条` / **没有回归** | `0` | 50s |
+| B 强制全超时 | 同上 + `--timeout 200` | `[rsi.no_baseline] 所有用例都没跑起来（timeout）—— 这不是回归，先检查凭据、端点与网络。拒绝在基础设施故障上判回归（会误回滚正常采纳）` | `2` | 2s |
+
+`journal.jsonl` 的 md5 跑前跑后一致（`728f84b8fb4c9541f69505b0dab7271c`）—— 监测不写账本。
+
+B 段就是修正后的「全崩」判据在真机上的行为：它判的是**有效采样为 0**，不是代表样本的
+`stopReason`。所以「每条都抖一下」（2 过 1 崩）走不到这个分支 —— A 段 3 条用例各 3 次采样
+全绿，走的正是多采样路径，读数与 `--repeat 1` 一致（3/3）。
+
+**还差的一种形状**：「1 过 2 崩」要在真机自然出现，得端点真的抖一下，不可控。这个形状由
+`tests/rsi/regress-readings.test.ts` 的 10 条 + 容器里那 24 条函数级断言覆盖，不靠碰巧遇到。
