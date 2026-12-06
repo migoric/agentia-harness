@@ -474,6 +474,95 @@ describe('checkRegression —— 采纳之后有没有被改坏', () => {
     );
   });
 
+  it('候选没跑到的留出集批次也在监测范围内，基准取自改前基线', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-regress-'));
+    const w = (rel: string, text: string): void => {
+      const p = join(root, rel);
+      mkdirSync(join(p, '..'), { recursive: true });
+      writeFileSync(p, text, 'utf8');
+    };
+    w('agents/main.md', `${AGENT_HEAD}你是执行者。\n`);
+    w('evals/a.md', '---\nname: a\nexpect_contains: 结论\n---\n任务甲\n');
+    w(
+      'evals/h1.md',
+      '---\nname: h1\nsplit: holdout\nphase: 1\nexpect_contains: 结论\n---\n任务乙\n',
+    );
+    // h2 的期望是**基线就已经满足**的：它落在留出集第 2 批，候选一次只用一批，
+    // 所以候选轮根本不会跑它 —— 它只可能作为「改前通过」进基准
+    w(
+      'evals/h2.md',
+      '---\nname: h2\nsplit: holdout\nphase: 2\nexpect_contains: 不合格\n---\n任务丙\n',
+    );
+    const first = setup(root);
+    const step = (params: unknown) => {
+      const p = params as { system?: string | Array<{ text?: string }> };
+      const system =
+        typeof p.system === 'string'
+          ? p.system
+          : (p.system ?? []).map((b) => b.text ?? '').join('\n');
+      if (system.includes('提示词工程师')) return endTurn('你是执行者。结论：开头。');
+      if (system.includes('被改坏')) return endTurn('坏的');
+      return endTurn(system.includes('结论：开头') ? '结论：合格' : '不合格');
+    };
+    await runCycle({
+      config: first.config,
+      assets: first.assets,
+      client: scriptedClient(Array.from({ length: 8 }, () => step)),
+      proposer: new LlmProposer(first.config),
+    });
+
+    writeFileSync(join(root, 'agents', 'main.md'), `${AGENT_HEAD}你是执行者。（被改坏）\n`, 'utf8');
+    const now = setup(root);
+    const report = await checkRegression({
+      config: now.config,
+      assets: now.assets,
+      client: scriptedClient(Array.from({ length: 8 }, () => step)),
+    });
+
+    assert.deepEqual([...report.inherited], ['h2'], 'h2 候选没跑到，基准取改前基线');
+    assert.deepEqual([...report.expected].sort(), ['a', 'h1', 'h2']);
+    const basis = new Map(report.regressed.map((r) => [r.case, r.basis]));
+    assert.equal(basis.get('a'), 'candidate');
+    assert.equal(basis.get('h1'), 'candidate');
+    assert.equal(basis.get('h2'), 'baseline', '别的批次退步同样算回归，只是证据软一档');
+  });
+
+  it('候选跑过但没过的用例不因基线翻案：基准以候选为准', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-regress-'));
+    const w = (rel: string, text: string): void => {
+      const p = join(root, rel);
+      mkdirSync(join(p, '..'), { recursive: true });
+      writeFileSync(p, text, 'utf8');
+    };
+    w('agents/main.md', `${AGENT_HEAD}你是执行者。\n`);
+    w('evals/a.md', '---\nname: a\nexpect_contains: 结论\n---\n任务甲\n');
+    const first = setup(root);
+    const step = (params: unknown) => {
+      const p = params as { system?: string | Array<{ text?: string }> };
+      const system =
+        typeof p.system === 'string'
+          ? p.system
+          : (p.system ?? []).map((b) => b.text ?? '').join('\n');
+      if (system.includes('提示词工程师')) return endTurn('你是执行者。结论：开头。');
+      return endTurn(system.includes('结论：开头') ? '结论：合格' : '不合格');
+    };
+    await runCycle({
+      config: first.config,
+      assets: first.assets,
+      client: scriptedClient(Array.from({ length: 6 }, () => step)),
+      proposer: new LlmProposer(first.config),
+    });
+
+    const now = setup(root);
+    const report = await checkRegression({
+      config: now.config,
+      assets: now.assets,
+      client: scriptedClient(Array.from({ length: 2 }, () => step)),
+    });
+    assert.deepEqual(report.inherited, [], 'a 在候选轮跑过（通过），不是继承来的基准');
+    assert.deepEqual(report.expected, ['a']);
+  });
+
   it('采纳时通过的用例被删掉：算 missingCases，不能因为「找不到失败」就报绿', async () => {
     const root = mkdtempSync(join(tmpdir(), 'harness-regress-'));
     const w = (rel: string, text: string): void => {

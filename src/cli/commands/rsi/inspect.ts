@@ -155,6 +155,7 @@ export async function regress(
       proposalId: report.proposalId,
       cycleId: report.cycleId,
       expected: report.expected,
+      inherited: report.inherited,
       actual: report.actual,
       regressed: report.regressed,
       flaky: report.flaky,
@@ -166,9 +167,15 @@ export async function regress(
       ...(revertError === undefined ? {} : { revertError }),
     });
   } else {
+    // 基准混了两种证据强度：候选实测过的，和「候选没跑到、只看改前基线」的。不写出来，
+    // 人会以为这十几条都验证过 —— 而留出集一次只用一批，那批之外的多半没跑。
+    const scope =
+      report.inherited.length === 0
+        ? ''
+        : `（其中 ${report.inherited.length} 条候选没跑到，基准取改前基线）`;
     say(
       `监测 ${report.proposalId}（轮次 ${report.cycleId}）：` +
-        `采纳时通过 ${report.expected.length} 条，现在通过 ${report.actual.length} 条`,
+        `采纳时通过 ${report.expected.length} 条${scope}，现在通过 ${report.actual.length} 条`,
     );
     // 资产被手改过时，退步未必是这次采纳造成的 —— 报出来，别让人顺着错误的线索查
     if (assetsChanged) {
@@ -176,11 +183,15 @@ export async function regress(
     }
     for (const r of report.regressed) {
       // 抖动与真回归分开说：混在一句里，人会去查一个并不存在的退步
-      const tag = flaky.has(r.case) ? '（已知抖动）' : '';
+      const tags = [
+        ...(flaky.has(r.case) ? ['已知抖动'] : []),
+        ...(r.basis === 'baseline' ? ['基准为改前基线'] : []),
+      ];
+      const tag = tags.length === 0 ? '' : `（${tags.join('，')}）`;
       say(`  回归${tag} ${r.case}：${r.failures.join('；')}`);
     }
     for (const name of report.missingCases) {
-      say(`  缺失 ${name}：采纳时通过，但现在没有这条用例（被删或改名）`);
+      say(`  缺失 ${name}：基准里通过，但现在没有这条用例（被删或改名）`);
     }
     if (!bad) {
       say(

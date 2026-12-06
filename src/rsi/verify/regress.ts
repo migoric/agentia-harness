@@ -34,13 +34,29 @@ export interface Regression {
   readonly case: string;
   /** 现在的失败原因（采纳时它是通过的，所以这里一定有内容） */
   readonly failures: readonly string[];
+  /**
+   * 基准是哪来的，决定这条告警有多硬。
+   *
+   * - `candidate`：候选在那轮验证里**真的跑过**它，且跑过了。这是观测。
+   * - `baseline`：候选没跑到它（留出集分批，一次只用一批），基准取的是**改前基线**
+   *   上的通过。改动没覆盖它，但它和改动在同一套资产上 —— 这是这套系统里能得到的最
+   *   接近的基准，仍值得报，只是「当时通过」是推断而非观测。
+   */
+  readonly basis: 'candidate' | 'baseline';
 }
 
 export interface RegressReport {
   readonly proposalId: string;
   readonly cycleId: string;
-  /** 采纳当时通过的用例（train + holdout 合并） */
+  /** 采纳当时通过的用例（train + holdout 合并；含「候选没跑到、取自改前基线」的那些） */
   readonly expected: readonly string[];
+  /**
+   * `expected` 里**候选没跑到**、基准取自改前基线的那些用例名。
+   *
+   * 单独交出来是为了让人能区分两种证据强度：这些用例的「当时通过」是推断（改动没
+   * 覆盖到它），而不是那轮验证的观测。回归照报，但读者要知道它比实测的那批软一档。
+   */
+  readonly inherited: readonly string[];
   /** 现在通过的用例 */
   readonly actual: readonly string[];
   /** 采纳时通过、现在挂了的用例 */
@@ -112,8 +128,22 @@ export async function checkRegression(opts: RegressOptions): Promise<RegressRepo
     );
   }
 
-  const expected = candidate.cases.filter((c) => passedValid(c)).map((c) => c.name);
-  const { actual, regressed } = verdictsOf(expected, current.cases);
+  // 基准 = 候选**实测**通过的 ＋ 改前基线通过、但候选**没跑到**的。
+  //
+  // 后半句补的是一个真洞：候选只跑 train ＋ 一批留出集（`holdout-batch.ts` 分批），
+  // 留出集的其余批次既不在候选报告里、也不会被复用 —— 采纳一落地，它们就永久退出
+  // 监测，而它们是当初花了钱验过的。`rsi-warehouse` 实测形状：18 条用例里一次采纳
+  // 只看得到 5 条 train ＋ 2~4 条留出，剩下 9~11 条既往不咎。
+  //
+  // 口径是**候选优先**：候选跑过的用例一律以候选为准（跑了没过就是没过，不能借基线
+  // 翻案）；只有候选没跑过的才回退到「改前通过」。
+  const measuredAll = new Set(candidate.cases.map((c) => c.name));
+  const measured = candidate.cases.filter((c) => passedValid(c)).map((c) => c.name);
+  const inherited = (cycle.baseline?.cases ?? [])
+    .filter((c) => passedValid(c) && !measuredAll.has(c.name))
+    .map((c) => c.name);
+  const expected = [...measured, ...inherited];
+  const { actual, regressed } = verdictsOf(expected, current.cases, inherited);
   // 采纳时通过、现在**连用例都不在了**（被删/改名）：监测覆盖不到，不能算绿
   const present = new Set(current.cases.map((c) => c.name));
   const missingCases = expected.filter((n) => !present.has(n));
@@ -127,6 +157,7 @@ export async function checkRegression(opts: RegressOptions): Promise<RegressRepo
     proposalId: last.proposalId,
     cycleId: cycle.cycleId,
     expected,
+    inherited,
     actual,
     regressed,
     flaky,
@@ -167,14 +198,20 @@ export function noReadingsOf(cases: readonly CaseResult[]): boolean {
  *
  * 导出是为了单测能直接造报告：这两个口径只在 `--repeat > 1` 时才分叉，而走完整
  * 链路造一次多采样跑分要起模型。
+ *
+ * `inherited` 是基准里「候选没跑到、取自改前基线」的那些用例名。它们的回归同样成立
+ * —— 改动没覆盖它们，但也不该把它们从通过弄成失败 —— 只是 `basis` 会标出来，让
+ * 读者知道这条告警的证据比候选实测的那批软一档。
  */
 export function verdictsOf(
   expected: readonly string[],
   current: readonly CaseResult[],
+  inherited: readonly string[] = [],
 ): { readonly actual: readonly string[]; readonly regressed: readonly Regression[] } {
   const actual = current.filter((c) => passedValid(c)).map((c) => c.name);
   const passing = new Set(actual);
   const wanted = new Set(expected);
+  const prior = new Set(inherited);
   return {
     actual,
     regressed: current
@@ -182,6 +219,7 @@ export function verdictsOf(
       .map((c) => ({
         case: c.name,
         failures: c.failures.length === 0 ? [`stopReason=${c.stopReason}`] : c.failures,
+        basis: prior.has(c.name) ? ('baseline' as const) : ('candidate' as const),
       })),
   };
 }
