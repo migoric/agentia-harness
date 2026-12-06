@@ -967,3 +967,35 @@ B 段就是修正后的「全崩」判据在真机上的行为：它判的是**�
 
 **还差的一种形状**：「1 过 2 崩」要在真机自然出现，得端点真的抖一下，不可控。这个形状由
 `tests/rsi/regress-readings.test.ts` 的 10 条 + 容器里那 24 条函数级断言覆盖，不靠碰巧遇到。
+### 25972a6：账本 `dropped` 修正的部署与真机验证（2026-12-06）
+
+换包：2,600,550 B / 943 个 `dist` 文件 / 0 个 `.node` / 无 `dist/config-*` 残留。
+`/app/dist/BUILD` 与本地**逐字节相同**：`0.11.3 25972a6 clean agentia@0.11.3
+2026-12-06T04:03:58.838Z`；日志「解开运行时包到 /app」；回填 12 / 14 / 5 未变；
+`rsi/record/ledger.js` 与 `.d.ts` 都 `cmp` 相同；`/health` 200（`assetDrift=false`、
+`maxQueue=8`）、鉴权 401/200/200。
+
+**这条修正的判据是账本，所以重验不用花钱** —— `rsi ledger` 只读，不调模型、不改资产：
+
+```bash
+# 只读挂载看板的 /app，读写 /ws，跑 ledger 与 lessonsOf
+unc docker compose up --name agentia-verify-ledger \
+  --path /volume1/docker/agentia-harness-rsi/verify \
+  --from-file deploy/nas/docker-compose.verify.yaml --run --yes   # 换成 ledger 的 compose
+```
+
+真机读数（`/ws/rsi-warehouse`，13 份轮次记录 → 14 条账本）：
+
+| 项 | 修前（同一份记录、旧判定） | 修后（真机 25972a6） |
+|---|---|---|
+| outcome 分布 | 11 `dropped` / 3 `not_realized` | **9 `not_realized` / 5 `dropped`** |
+| 门拒的 5 条（`gate.ok=false`, `case_regression`） | 全部 `dropped` | **全部 `not_realized`** |
+| `lessonsOf(limit 8)` 里来自门拒的 | 0 / 5 | **5 / 5** |
+
+同一个本地样本（那 13 份记录拷到 `examples/rsi-warehouse` 的副本）跑新旧判定，只有这 5 条
+变化，其余 9 条逐条不变 —— 老账本没被改宽。
+
+**一个观察**：这 5 条教训几乎同形（都是「修好 `wh01-restock`、打坏
+`hold03-xinyuan-same-day`」），占了 `limit=8` 的 5 个名额，挤掉了更早的教训。这是修正的
+**预期副作用**（它们确实是最近、最相关的失败），但如果嫌占预算，下一步可以按
+`(target, gateReason)` 去重而不是直接调大 limit。
