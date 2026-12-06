@@ -62,9 +62,9 @@ export interface LedgerEntry {
   readonly prediction: string | undefined;
   readonly evidence: readonly string[];
   /**
-   * realized = 预测兑现并采纳；not_realized = 验过但没兑现；
-   * dropped = 验过且兑现但因预算/单变量/dry-run 未采纳；reverted = 采纳后回滚；
-   * unverified = 没找到那次验证记录。
+   * realized = 预测兑现并采纳；not_realized = 验过但没兑现（**或门自己拒了**）；
+   * dropped = 验过、兑现、**且门放行**，但因预算/单变量/dry-run 未采纳；
+   * reverted = 采纳后回滚；unverified = 没找到那次验证记录。
    */
   readonly outcome: 'realized' | 'not_realized' | 'dropped' | 'reverted' | 'unverified';
   /**
@@ -145,13 +145,21 @@ function entryOf(
   // 手写的也一样。少一个字段不该让 `rsi ledger` 整条崩掉——它是"把决策史一次摆出来"
   // 的命令，为一条老记录抛异常等于什么都读不到。缺项按"没有这项证据"算。
   const gate = hit?.gate as
-    | { fixedCases?: readonly string[]; passRateDelta?: number; reason?: string }
+    | {
+        ok?: boolean;
+        fixedCases?: readonly string[];
+        passRateDelta?: number;
+        reason?: string;
+      }
     | undefined;
   const fixedCases = gate?.fixedCases ?? [];
   const passRateDelta = gate?.passRateDelta ?? 0;
   const holdoutGate = hit?.holdout?.gate as { ok?: unknown; reason?: string } | undefined;
   const holdoutOk = hit?.holdout === undefined || holdoutGate?.ok === true;
   const realized = hit !== undefined && (fixedCases.length > 0 || passRateDelta > 0) && holdoutOk;
+  // 门自己说「不行」（回归 / 成本超阈值 / 分母变了）。老记录的 `gate.ok` 不保证在盘上，
+  // 缺席按放行算 —— 与 `holdoutOk` 同一写法，不许因为「少个字段」把老账本读成另一回事。
+  const gateRejected = gate?.ok === false;
   // 回滚识别只有 isRevertEntry 一个判法（reverted 标记 + 兼容老记录的 reason 前缀）
   const isRevert = isRevertEntry(entry);
   const outcome: LedgerEntry['outcome'] =
@@ -159,13 +167,17 @@ function entryOf(
       ? 'unverified'
       : isRevert
         ? 'reverted'
-        : // dry-run 的提案兑现了预测，但**刻意**没落盘 —— 归到 dropped（「该采纳却没采纳」）
-          // 而不是 realized（那个词的含义是「已经写进资产了」）
-          dryRun || (entry.status === 'rejected' && realized)
-          ? 'dropped'
-          : realized
-            ? 'realized'
-            : 'not_realized';
+        : realized && !gateRejected
+          ? // 落到这里的都「兑现了预测**且**过了门」，差别只在要不要落盘：
+            // dry-run 刻意不落盘、被预算/单变量拦住 —— 这两种才是 dropped（「该采纳却没采纳」）。
+            // 不写 `realized ? 'realized'` 是因为那个词的含义是「已经写进资产了」。
+            dryRun || entry.status === 'rejected'
+            ? 'dropped'
+            : 'realized'
+          : // 门拒的提案即使修好了预测里的那条，也不进 dropped：它的方向**不纯对**
+            // （修好 A 的同时打坏了 B），而 `lessonsOf` 只取 not_realized/reverted ⇒
+            // 归到 dropped 等于把「这样改会回归」这条最该记住的教训静默丢掉。
+            'not_realized';
   return {
     at: entry.at,
     proposalId: entry.proposalId,
@@ -197,9 +209,10 @@ function entryOf(
 /**
  * 账本 → 提案器的教训清单。
  *
- * 只取 `not_realized`（验过没兑现）与 `reverted`（采纳后回滚）两类：
+ * 只取 `not_realized`（验过没兑现，或门自己拒了）与 `reverted`（采纳后回滚）两类：
  * - `realized` 是成功的，没有「别再试」的含义；
- * - `dropped` 是「兑现了但因为预算/单变量没采纳」，方向本身是对的，排除它会误导；
+ * - `dropped` 是「兑现了、门也放行，但因为预算/单变量没采纳」，方向本身是对的，
+ *   排除它会误导；门拒的不在此列 —— 那是「这样改会打坏别的用例」，必须进教训。
  * - `unverified` 没有验证记录，不能当成「试过」的证据。
  *
  * `limit` 不是性能考虑，是提示词预算：教训段落挤占的是失败证据的篇幅，

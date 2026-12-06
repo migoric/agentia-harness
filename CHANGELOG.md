@@ -24,6 +24,15 @@
   回归监测）此前各抄了一份 `['error','threw','timeout']`。现在都取
   `run/trace/stop-reason.ts` 的 `BROKEN_STOP_REASONS` —— 抄的那份不会报错，只会在
   清单加成员时静默漏掉，而漏掉的那条会把环境故障当成资产缺陷。
+- **门自己拒掉的提案不再算 `dropped`。** 账本把「兑现了预测但没落盘」记成 `dropped`
+  （该采纳却没采纳），可原来的判据只看「`realized` 且状态是 rejected」，分不清
+  **门放行后被预算/单变量拦下** 与 **门自己判它回归**。后者即使修好了预测里那条，
+  方向也不纯对 —— 修好 A 的同时打坏了 B。而 `lessonsOf` 只取 `not_realized` /
+  `reverted`，于是这类最该记住的教训被静默排除。真机证据：`rsi-warehouse` 连续
+  5 轮提案都是「改 `supplier_policy` 修好 `wh01-restock`、同时打坏
+  `hold03-xinyuan-same-day`」，账本全记 `dropped`，教训清单一条没拿到，下一轮照旧
+  再提一次。现在门拒（`gate.ok === false`）一律归 `not_realized`；
+  老记录缺 `gate.ok` 按放行算（与 `holdoutOk` 同一写法），不改宽历史读数。
 
 ## [0.11.3] - 2026-12-05
 
