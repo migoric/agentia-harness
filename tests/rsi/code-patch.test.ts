@@ -358,3 +358,142 @@ describe('L2 的评测门（patch --eval）', () => {
     );
   });
 });
+
+describe('补丁通道的边界：删除 / 重命名 / 路径前缀（2026-12-06 评审）', () => {
+  /**
+   * 这三条的来历是真机评审：`AGENTS.md` 说「删除文件在 `parsePatch` 一律拒绝」，
+   * 而实现里 `parsePatch` 放行、真正的拒绝在 `apply.ts` 取 after 指纹时 ——
+   * 那时 `git apply` **已经把主树文件删了**，journal 没写、也没有回滚路径。
+   * 同一个根的第二种形态更安静：`files` 清单只剥 `a/`·`b/` 前缀，而 `git apply -p1`
+   * 剥**任意**首段，于是干净检查与指纹查的文件和实际写的文件不是同一个。
+   */
+
+  const DELETE = [
+    '--- a/calc.ts',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-export const a = 1;',
+    '',
+  ].join('\n');
+
+  it('删除补丁在解析期就拒（不能等到落盘后）', () => {
+    assert.throws(
+      () => parsePatch(DELETE),
+      (e) => isHarnessError(e) && e.code === 'code.invalid' && /删除/.test(e.message),
+    );
+  });
+
+  it('重命名的两种写法都拒：路径不同、以及 rename from 头', () => {
+    const renameByPaths = [
+      '--- a/old.ts',
+      '+++ b/new.ts',
+      '@@ -1 +1 @@',
+      '-export const a = 1;',
+      '+export const a = 2;',
+      '',
+    ].join('\n');
+    const renameByHeader = [
+      'diff --git a/old.ts b/new.ts',
+      'rename from old.ts',
+      'rename to new.ts',
+      '@@ -1 +1 @@',
+      '-export const a = 1;',
+      '+export const a = 2;',
+      '',
+    ].join('\n');
+    for (const text of [renameByPaths, renameByHeader]) {
+      assert.throws(
+        () => parsePatch(text),
+        (e) =>
+          isHarnessError(e) &&
+          e.code === 'code.invalid' &&
+          /重命名|复制|不同的路径/.test(e.message),
+        `应拒绝：${text.split('\n')[0]}`,
+      );
+    }
+  });
+
+  it('非 a/ b/ 前缀拒（否则 git apply 会剥掉首段、写到另一个路径）', () => {
+    const text = [
+      '--- old/calc.ts',
+      '+++ new/calc.ts',
+      '@@ -1 +1 @@',
+      '-export const a = 1;',
+      '+export const a = 2;',
+      '',
+    ].join('\n');
+    assert.throws(
+      () => parsePatch(text),
+      (e) => isHarnessError(e) && e.code === 'code.invalid' && /前缀/.test(e.message),
+    );
+  });
+
+  it('C 引号路径拒（不解引号，硬解等于猜）', () => {
+    const text = ['--- "a/x\\t.ts"', '+++ "b/x\\t.ts"', '@@ -1 +1 @@', '-a', '+b', ''].join('\n');
+    assert.throws(
+      () => parsePatch(text),
+      (e) => isHarnessError(e) && e.code === 'code.invalid' && /C 引号/.test(e.message),
+    );
+  });
+
+  it('库层手工拼的删除补丁：拒绝，且主树文件一个字节都没动', async () => {
+    const dir = repo();
+    const config = loadConfig(dir);
+    writeFileSync(join(dir, 'gone.ts'), 'export const gone = 1;\n', 'utf8');
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-qm', 'add gone']);
+
+    const diff = [
+      '--- a/gone.ts',
+      '+++ /dev/null',
+      '@@ -1 +0,0 @@',
+      '-export const gone = 1;',
+      '',
+    ].join('\n');
+    // 绕过 parsePatch：这正是「库调用方不受 CLI 约束」的场景
+    assert.throws(
+      () =>
+        applyCodePatch({
+          config,
+          patch: { diff, files: ['gone.ts'] },
+          verify: {
+            ok: true,
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 1,
+            command: OK,
+            outputTail: '',
+          },
+          sandbox: join(dir, '.workspace', 'sandbox', 'x'),
+          approved: true,
+        }),
+      (e) => isHarnessError(e) && e.code === 'code.invalid' && /删除/.test(e.message),
+    );
+    assert.equal(readFileSync(join(dir, 'gone.ts'), 'utf8'), 'export const gone = 1;\n');
+  });
+
+  it('清单与补丁头不一致时拒绝（干净检查不能查错文件）', async () => {
+    const dir = repo();
+    const config = loadConfig(dir);
+    const patch = parsePatch(diffOf('export const sum = (a: number, b: number) => a + b + 1;'));
+    assert.throws(
+      () =>
+        applyCodePatch({
+          config,
+          patch: { diff: patch.diff, files: ['someone-else.ts'] },
+          verify: {
+            ok: true,
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 1,
+            command: OK,
+            outputTail: '',
+          },
+          sandbox: join(dir, '.workspace', 'sandbox', 'x'),
+          approved: true,
+        }),
+      (e) => isHarnessError(e) && e.code === 'code.invalid' && /不一致/.test(e.message),
+    );
+    assert.equal(readFileSync(join(dir, FILE), 'utf8'), ORIGINAL, '拒绝时主树必须没动');
+  });
+});

@@ -8,6 +8,7 @@ import { fingerprint } from '../../util/hash.js';
 import { appendJournal, liveAccepted, readJournal } from '../record/journal.js';
 import { revertNoteOf } from '../record/revert-note.js';
 import type { JournalEntry } from '../types.js';
+import { parsePatch } from './diff.js';
 import type { CodeFileState, CodePatch, CodeVerify } from './types.js';
 
 /**
@@ -44,6 +45,14 @@ export function applyCodePatch(opts: ApplyOptions): JournalEntry {
       '代码补丁必须人工确认后才落盘（CLI 用 --yes，库调用传 approved: true）',
     );
   }
+  // 删除必须在**动文件之前**拒。库调用方可以绕过 `parsePatch` 手工拼一个 CodePatch，
+  // 所以这里用**同一个解析器**再核一次：它会拒删除 / 重命名 / 非 `a/`·`b/` 前缀，并把
+  // diff 头里的真实路径解出来 —— 与 `files` 清单逐项比对，两侧不一致就意味着「干净检查
+  // 与前后指纹查的不是 git 真正要写的那个文件」（`diff -ru old/ new/` 那种形状）。
+  // 「拒绝时主树逐字未动」是 L2 明文的不变量：等到取 after 指纹才发现文件没了，
+  // 删除已经发生、journal 还没写，工作区就留下一个账本上不存在的改动。
+  assertPatchMatchesFiles(opts.patch);
+
   const repo = opts.config.root;
   assertClean(repo, opts.patch.files);
 
@@ -53,9 +62,12 @@ export function applyCodePatch(opts: ApplyOptions): JournalEntry {
   const afterHashes = opts.patch.files.map((path) => {
     const hash = hashOf(repo, path);
     if (hash === null) {
-      // 删除文件不在本层支持范围内：回滚语义会变成「凭空造回一个文件」，
-      // 而 git apply -R 对删除的处理还要依赖 index 状态。先只做增量。
-      throw new HarnessError('code.invalid', `补丁删除了 ${path} —— 本层不支持删除文件`);
+      // 走到这里说明 diff 与 files 清单不自洽（正常路径上面已拦）。说清「文件已经没了」，
+      // 而不是只报一句不支持 —— 人要立刻知道该去看工作区。
+      throw new HarnessError(
+        'code.invalid',
+        `补丁删除了 ${path} —— 本层不支持删除文件（文件已被 git apply 删掉，请 git checkout 恢复）`,
+      );
     }
     return hash;
   });
@@ -144,6 +156,25 @@ export function revertLastCode(config: WorkspacePaths): CodeRevertResult {
   };
   appendJournal(config, reverted);
   return { entry: reverted, files: last.code.files.map((f) => f.path) };
+}
+
+/**
+ * `files` 清单必须与 diff 头逐项相同。
+ *
+ * 这条判据的成本是一次纯文本解析，防的是两类真实事故：
+ * - **删除 / 重命名混进来**（解析器会拒）：落盘后才发现，文件已经动了；
+ * - **清单与 git 实际写路径分叉**（`--- old/x.ts` 这种非 `a/`·`b/` 前缀，git apply
+ *   缺省 `-p1` 会剥掉首段写成 `x.ts`）：干净检查与指纹都查错文件，账本记的也是错路径。
+ */
+function assertPatchMatchesFiles(patch: CodePatch): void {
+  const parsed = parsePatch(patch.diff);
+  if (parsed.files.join('\n') !== patch.files.join('\n')) {
+    throw new HarnessError(
+      'code.invalid',
+      `files 清单与补丁头不一致（清单 ${patch.files.join(', ') || '空'} / 补丁 ` +
+        `${parsed.files.join(', ')}）—— 拒绝落盘`,
+    );
+  }
 }
 
 /** 落盘前的干净检查：只看**补丁要动的文件**，不要求整个工作区干净 */
