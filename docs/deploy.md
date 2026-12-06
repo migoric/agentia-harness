@@ -1050,3 +1050,43 @@ B 的读数（`/ws/rsi-warehouse`，15 份轮次 → 15 条账本）：
    B 次停手写的是「本轮没有可采纳的改动」，这是对的，但它掩盖了根因是**数据用完了**。
 
 复现：脚本与 compose 都在 `deploy/nas/`（`verify-rsi.sh` 传 `accept` 走 C 次那条路）。
+
+### fbf70d2：两处「记录说谎」的修正与真机验证（2026-12-06 12:52–12:57，¥0.13）
+
+上一节跑出来的问题 1 与 2 都修了，包 `0.11.3 fbf70d2 clean`（2,603,618 B / 906 个
+`dist` 文件 / 0 个 `.node` / 无 `dist/config-*` 残留），`/app/dist/BUILD` 与本地逐字节
+相同，`/health` 200（`assetDrift=false`、`store.backend=postgres`）。
+
+一次容器跑两条（`sh verify-rsi.sh fixes`，见 `deploy/nas/verify-rsi.sh`）：
+
+**① 预算闸早退 —— 记录不再谎称「没有失败样本」**（`--max-tokens 1000`，基线 58,127 token）：
+
+```
+失败模式 2 个：
+  [omission] 外部状态没改:supplier [ctx≥1000 tools6]  ×1
+  [struggle] 过程挣扎：重复调用 [ctx≥1000 tools5]  ×1
+预算：累计已花（下界）$0.0000 / 上限 $0.3000，58127 / 1000 token —— token 闸已到，不再开下一轮
+同一个失败模式已经连续出现（这只是建议，不影响本轮判定）：
+  2 轮：omission:db850aac0140（wh01-restock）
+```
+
+三件事同时被证实：轮次记录 `modes=2`（不再是 `[]`）、预算行与收尾行口径一致、
+**连续两轮的同一失败模式被数出来了** —— 修复前 04:12Z 那次超预算的轮次写 `modes: []`，
+正好把这条 streak 截断成 1 轮。
+
+**② 手写提案被门拒 —— 拒绝也留下可审计的痕迹**（`accept --from`，同一条已知会回归的补丁）：
+
+```
+train 验证门未通过，拒绝采纳 manual-hold03-regress：1 条原本通过的用例变失败：hold03-xinyuan-same-day
+最新轮次 2026-12-06T04-55-06-936Z.json
+  modes=2 proposals=1 verified=1 accepted=0 rejected=1
+  gate.ok=false 1 条原本通过的用例变失败：hold03-xinyuan-same-day
+账本 15 → 16：{"not_realized":10,"dropped":6}
+```
+
+修复前同一条命令跑完是 `rc=1` 加一句警告，`cycles/`、`journal.jsonl`、账本三处都没有
+这条尝试（04:22Z 实测）。现在账本多一条 `not_realized`，教训候选 9 → 10 —— 也就是说
+人手试错的方向，下一轮提案器能看到了。
+
+两次合计 **¥0.43 → ¥0.30**（¥0.13）。验证项目已 `compose delete`，工作区记录留着：
+`cycles/` 17 份、`/ws/logs/{bail,accept-bad,ledger-after-fixes}.log|json`。

@@ -31,11 +31,63 @@ ledger_snapshot() {
   ' "/ws/logs/$1" || true
 }
 
+# 最新一份轮次记录的三个读数：模式数 / 预算停手 / 被拒条数
+cycle_tail() {
+  node -e '
+    const fs = require("fs");
+    const dir = process.argv[1] + "/.workspace/rsi/cycles";
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+    const last = files[files.length - 1];
+    if (!last) { console.log("  （没有轮次记录）"); process.exit(0); }
+    const c = JSON.parse(fs.readFileSync(dir + "/" + last, "utf8"));
+    console.log("  最新轮次 " + last);
+    console.log("  modes=" + (c.modes ?? []).length + " proposals=" + (c.proposals ?? []).length
+      + " verified=" + (c.verified ?? []).length + " accepted=" + (c.accepted ?? []).length
+      + " rejected=" + (c.rejected ?? []).length);
+    console.log("  budget=" + JSON.stringify(c.budget ?? null));
+    for (const m of (c.modes ?? []).slice(0, 3)) console.log("    - [" + m.kind + "] " + m.signature + " ×" + m.count + " → " + m.cases.join(","));
+    for (const v of (c.verified ?? [])) console.log("    gate.ok=" + v.gate.ok + " " + String(v.gate.reason).slice(0, 80));
+  ' "$W" || true
+}
+
 echo "===== doctor ====="
 node /app/dist/cli.js rsi doctor --root "$W" 2>&1 || echo "doctor rc=$?"
 
 echo "===== 账本 before ====="
 ledger_snapshot ledger-before.json
+
+# 用法三：`sh verify-rsi.sh fixes` —— 一次验两条修正（2026-12-06 fbf70d2）：
+#   ① 把 token 上限压到 1000，让预算闸在基线之后立刻关闸：记录里应当**有** modes，
+#      收尾行应当说「预算用完」，而不是「没有失败样本」；
+#   ② 再把那条已知会回归的手写提案送进同一条门：门拒之后**必须**留下轮次与账本条目。
+if [ "${1:-}" = "fixes" ]; then
+  echo "===== ① 预算闸早退：--max-tokens 1000 ====="
+  t0=$(date +%s)
+  rc=0
+  node /app/dist/cli.js rsi --root "$W" --agent main --repeat 1 --rounds 1 \
+    --max-tokens 1000 >"/ws/logs/bail.log" 2>&1 || rc=$?
+  echo "bail 结束 rc=$rc 用时 $(( $(date +%s) - t0 ))s"
+  cat "/ws/logs/bail.log" || true
+  echo "----- 这一轮落盘的样子 -----"
+  cycle_tail
+
+  echo "===== ② 手写提案被门拒：accept --from ====="
+  t0=$(date +%s)
+  rc=0
+  node /app/dist/cli.js rsi accept --from /ws/proposal-bad.json --root "$W" --agent main \
+    --repeat 1 >"/ws/logs/accept-bad.log" 2>&1 || rc=$?
+  echo "accept 结束 rc=$rc 用时 $(( $(date +%s) - t0 ))s"
+  cat "/ws/logs/accept-bad.log" || true
+  echo "----- 拒绝也要落轮次 -----"
+  cycle_tail
+
+  echo "===== 账本 after ====="
+  ledger_snapshot ledger-after-fixes.json
+  echo "===== 余额 after ====="
+  node /app/dist/cli.js balance --root "$W" 2>&1 | tail -6 || true
+  echo "全部完成"
+  exit 0
+fi
 
 # 第二种用法：`sh verify-rsi.sh accept` —— 把手写提案送进**同一条**验证门。
 # 目的是在真机上看到「门拒」这一支：循环自己提的案如果刚好不回归，就永远走不到它。
