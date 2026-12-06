@@ -1,0 +1,6 @@
+{
+  "name": "get_ticket",
+  "description": "查一张工单：客户语气、SLA 剩余小时数、当前优先级",
+  "input": { "id": "string" },
+  "returns": "{{args.id}}：SLA 剩余 {{tickets.{{args.id}}.slaHoursLeft}} 小时，客户语气「{{tickets.{{args.id}}.tone}}」，当前优先级 {{tickets.{{args.id}}.priority}}"
+}

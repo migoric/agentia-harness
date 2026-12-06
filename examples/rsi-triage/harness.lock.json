@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "assets": {
+    "agent:main": {
+      "version": "1",
+      "fingerprint": "256bdbafd6e0"
+    },
+    "agent:triage": {
+      "version": "1",
+      "fingerprint": "28f8ff4a94e4"
+    },
+    "skill:sla_policy": {
+      "version": "1",
+      "fingerprint": "81d830276ba7"
+    }
+  }
+}
