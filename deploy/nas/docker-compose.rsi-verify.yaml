@@ -1,0 +1,31 @@
+# 一次性容器：在真机上跑一次**完整** RSI 循环（会花模型钱，按需使用）。
+#
+# 与 docker-compose.rsi.yaml 的区别：那份是「批量跑两个工程」，这份是「只跑一个工程、
+# 只跑两轮」，用来验证判据/账本的改动确实作用在**写路径**上（采集→提案→门→落盘→账本）。
+#
+# 用法：
+#   unc file upload deploy/nas/verify-rsi.sh \
+#     /volume1/docker/agentia-harness-rsi/ws/verify-rsi.sh --on-conflict replace --yes
+#   unc docker compose up --name agentia-rsi-verify \
+#     --path /volume1/docker/agentia-harness-rsi/verify \
+#     --from-file deploy/nas/docker-compose.rsi-verify.yaml --run --yes
+#
+# 跑完是 EXITED，项目记录要 `unc docker compose delete` 掉（坑 2054）。
+# 工作区（/ws）是宿主挂载，容器删了状态还在 —— 这正是「同一份状态、换一份代码再跑」。
+
+name: agentia-rsi-verify
+
+services:
+  rsi:
+    image: node:22-alpine
+    restart: 'no'
+    user: '1000:1000'
+    working_dir: /ws
+    environment:
+      HARNESS_DEBUG: '1'
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/ws:/ws
+    command:
+      - sh
+      - /ws/verify-rsi.sh
