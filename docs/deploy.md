@@ -1253,3 +1253,35 @@ FAIL hold04-yogurt-no-rush  orders.S-207.supplier 是 "晨光乳业"，期望 "�
 
 花费：两轮 ¥0.60（582s）+ regress ¥0.27（240s）+ 全量 ¥0.22（225s）= **¥1.09**，
 余额 ¥9.76 → ¥8.67。`verify-rsi.sh` 新增 `regress`（用法六）与 `allcases`（用法七）。
+
+### 真机验「推断级回归不自动回滚」的判据（2026-12-06，零成本）
+
+上面那个「已消耗批次不被监测」的洞口，在 12-06 的 `5c54626` 补上了（基准 = 候选实测过的
+＋ 改前基线通过但候选没跑到的），随后 `887f5bd` 把回滚判据跟着分开：报照报，**动手只认
+候选实测过又变红的**。这两条都只在真机上验过一次，用的是 `deploy/nas/docker-compose.verify-basis.yaml`
+＋ `verify-revert-basis.sh` 这套一次性容器 —— **不调模型**，所以零成本、可反复跑。
+
+`/app` 挂的是看板正在跑的那份产物（不是本机源码），验的就是「部署出去的那份代码对不对」：
+
+```
+构建身份: 0.11.3 dafd479 clean agentia@0.11.3 2026-12-06T10:36:21.676Z
+ok   只有候选实测过的 ⇒ 动手：act=true skip=null
+ok   只有基准为改前基线的 ⇒ 不动手：act=false skip="只有「基准为改前基线」的回归（h2）：…回滚与否得人看"
+ok   混合 ⇒ 动手（有一条硬的够）：act=true skip=null
+ok   剔完抖动为空 ⇒ 不动手、也不给理由：act=false skip=null
+判据 rc=0（0 = 四条全过）
+```
+
+跑法（`--from-file` 指向仓里的 compose，`--path` 是脚本所在目录）：
+
+```bash
+unc file upload deploy/nas/verify-revert-basis.sh /volume1/docker/agentia-harness-rsi/verify/
+unc docker compose up --name agentia-verify-basis --path /volume1/docker/agentia-harness-rsi/verify \
+  --from-file deploy/nas/docker-compose.verify-basis.yaml --run --yes
+unc docker logs <容器 ID>          # compose logs 对这个一次性项目返回空，直接读容器
+unc docker compose delete agentia-verify-basis --yes
+unc file rm …/verify-revert-basis.sh --permanent --yes   # 该目录没开回收站
+```
+
+脚本里有个容易踩的坑：`echo "rc=$rc（…）"` 在 `sh` 里会把全角括号的字节当成变量名的一部分
+（`unbound variable`），写成 `${rc}` 就没事。

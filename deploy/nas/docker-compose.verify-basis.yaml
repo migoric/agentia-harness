@@ -1,0 +1,27 @@
+# 一次性容器：真机验「推断级回归不自动回滚」的判据（不调模型、零成本）。
+#
+# 与 docker-compose.verify-regress.yaml 同一套挂载：只读 /app（看板正在跑的代码）+
+# 只读 /verify（脚本目录）。不给 /ws：这一验不需要工作区，也就碰不到真实数据。
+#
+#   unc docker compose up --name agentia-verify-basis \
+#     --path /volume1/docker/agentia-harness-rsi/verify \
+#     --from-file deploy/nas/docker-compose.verify-basis.yaml --run --yes
+
+name: agentia-verify-basis
+
+services:
+  verify:
+    image: node:22-alpine
+    restart: 'no'
+    user: '1000:1000'
+    working_dir: /app
+    environment:
+      # 出错要能展开原因链
+      HARNESS_DEBUG: '1'
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/verify:/verify:ro
+    # 命令写文件不内联：compose 会把 $rc 之类当自己的变量插值成空串
+    command:
+      - sh
+      - /verify/verify-revert-basis.sh
