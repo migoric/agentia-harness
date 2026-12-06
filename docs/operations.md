@@ -110,7 +110,7 @@ L1 改的是提示词，能修的是「模型理解错了」。有些失败改�
 
 **提案环节刻意不用 LLM**：本层只接受外部给的 diff（人或别的 agent 写的），负责验证、审批、留痕、回滚这四件真正需要机器纪律的事。让模型直接写 TS 的失败率远高于它写提示词，而一次坏补丁的代价大得多 —— 这个不对称决定了分工。
 
-沙箱是 `git worktree`（缺省在 `.workspace/sandbox/`，用完即删）。放在**仓库里面**是有意的：worktree 里没有 `node_modules`，而 Node/npm 解析依赖会沿目录上溯，放在仓库里才能找到主仓的依赖；搬到 `/tmp` 会让 `npm test` 以「模块找不到」失败，那是与补丁无关的假阴性。
+沙箱是 `git worktree`（缺省在 `.workspace/sandbox/`，用完即删）。**删不掉会出声**：`git worktree remove` 失败时 CLI 在 stderr 上给出原因与留下的路径，而不是静默 prune —— 静默的后果是验证每次都能跑、只有磁盘在慢慢少，没有任何一次失败可供发现。放在**仓库里面**是有意的：worktree 里没有 `node_modules`，而 Node/npm 解析依赖会沿目录上溯，放在仓库里才能找到主仓的依赖；搬到 `/tmp` 会让 `npm test` 以「模块找不到」失败，那是与补丁无关的假阴性。
 
 配置（`harness.config.json`，都可省）：
 

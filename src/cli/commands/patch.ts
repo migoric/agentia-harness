@@ -9,7 +9,7 @@ import { verifyInSandbox } from '../../rsi/code/sandbox.js';
 import type { EvalSummary } from '../../rsi/code/types.js';
 import { boolFlag, numFlag, strFlag } from '../args.js';
 import type { CliContext } from '../context.js';
-import { json, say } from '../render/output.js';
+import { json, say, warn } from '../render/output.js';
 
 /**
  * `harness patch <diff>` —— L2 的唯一入口。
@@ -50,6 +50,12 @@ export async function patchCommand(ctx: CliContext, file: string | undefined): P
     command,
     timeoutMs,
   });
+  // 清理失败要说出来，且要在这里说 —— 不能等到正常收尾：验证没过的那条路径会提前
+  // return，`--json` 那条会在 stdout 上写一整段 JSON，两处都不是「人还会看一句话」的地方。
+  // 走 stderr 也顺带保住了 `--json` 的「stdout 只有一行 JSON」。
+  if (sandbox.cleanup !== undefined) {
+    warn(`沙箱没清掉：${sandbox.cleanup}`);
+  }
   // 评测摘要从报告文件读回来：沙箱只回输出尾部（40 行），靠解析 stdout 会拿到半截 JSON
   const summary = evalReport !== undefined ? readEvalSummary(evalReport) : undefined;
   const verify = summary !== undefined ? { ...sandbox.verify, eval: summary } : sandbox.verify;
