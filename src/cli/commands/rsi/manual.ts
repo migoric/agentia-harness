@@ -11,11 +11,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
 import { describeError, HarnessError } from '../../../errors.js';
-import { splitReport } from '../../../evals/report/split.js';
+import { splitReport, subsetReport } from '../../../evals/report/split.js';
 import { runSuite } from '../../../evals/run/run.js';
 import { acceptManually, acceptProposal, revertLast } from '../../../rsi/accept/accept.js';
 import { fileHash, readApproval, removeApproval } from '../../../rsi/accept/approval.js';
-import { readProposal, writeProposal } from '../../../rsi/accept/manual.js';
+import { assertBeforeMatches, readProposal, writeProposal } from '../../../rsi/accept/manual.js';
 import { Budget } from '../../../rsi/budget/budget.js';
 import { attribute, collectFailures } from '../../../rsi/detect/attribute.js';
 import { makeCycleId } from '../../../rsi/loop.js';
@@ -27,6 +27,7 @@ import {
   holdoutProgress,
   pickHoldoutBatch,
 } from '../../../rsi/verify/holdout-batch.js';
+import { promoteHoldoutCases, withPromotion } from '../../../rsi/verify/promote.js';
 import { isWorthAccepting, verifyProposal } from '../../../rsi/verify/verify.js';
 import { boolFlag, strFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
@@ -85,6 +86,9 @@ function fromFlag(ctx: CliContext, sub: string): string {
 /** 登记一份手写的 L1 提案。只校验与落盘，不调模型、不改源文件 */
 export function proposeFrom(ctx: CliContext): number {
   const proposal = readProposal(fromFlag(ctx, 'propose'));
+  // 早失败：`accept --from` 要跑完全量基线（十几分钟、真金）才轮到 `applyPatch` 判
+  // `before`。人手写正文最常见的错是多/少一个空行 —— 在这里说清，别用一轮基线换一条错话
+  assertBeforeMatches(proposal, assetsOf(ctx));
   const path = writeProposal(ctx.config, proposal);
   if (boolFlag(ctx.flags, 'json')) json({ id: proposal.id, path });
   else say(`已登记手写提案 ${proposal.id} → ${path}`);
@@ -148,6 +152,13 @@ export async function acceptFrom(
    * 反方向的风险是「手工实验污染教训」，但账本只把 `not_realized` 收进提示词，
    * 而一次门拒恰好就是「这样改会打坏别的用例」—— 那正是该被记住的那一条。
    */
+  /**
+   * 这一轮用掉的留出集批次。
+   *
+   * 声明在 `reject` 之前：否决也要把它写进轮次记录 —— 它记录的是「这一批被看过」，
+   * 与结论无关（见 `holdout-batch.ts` 的第 1 条纪律）。
+   */
+  let holdoutBatch: CycleReport['holdoutBatch'];
   const reject = (reason: string): number => {
     try {
       writeCycle(
@@ -164,6 +175,7 @@ export async function acceptFrom(
           costKnown: budget.costKnown,
           tokens: budget.spentTokens,
           budget: undefined,
+          ...(holdoutBatch === undefined ? {} : { holdoutBatch }),
         },
         cycleId,
       );
@@ -183,7 +195,7 @@ export async function acceptFrom(
     warn(`提案 ${proposal.id} 没有任何用例变好（仅"没变差"），拒绝采纳`);
     return reject(outcome.gate.reason);
   }
-  let holdoutBatch: CycleReport['holdoutBatch'];
+  const dryRun = boolFlag(ctx.flags, 'dry-run');
   if (views.holdout !== undefined) {
     // 与自动 RSI **同一条**分批规则：手写提案不是绕开消耗账的后门。
     // 否则「自动路径的留出集用完了」只对自动路径成立，人对同一条门就免费了
@@ -193,12 +205,16 @@ export async function acceptFrom(
       warn(`留出集不可用，拒绝采纳 ${proposal.id}：${pick.reason}`);
       return reject(pick.reason);
     }
-    let holdout: HoldoutResult | undefined;
+    let holdout: HoldoutResult;
     try {
       holdout = await validateHoldout({
         ...shared,
         proposal,
-        baseline: views.holdout,
+        // 基线**跟着批次一起收窄** —— 与 `runHoldoutStage` 同口径（那里的注释写过原因）。
+        // 不这么做，门会先报 `case_set_changed`（「仅基线有 hold01、hold04…」）：那不是
+        // 判定标准变了，是两边比的不是同一批。真机 2026-12-06：手写路径在分批留出集上
+        // 因此**永远过不了**，而自动路径一直是好的。
+        baseline: subsetReport(views.holdout, pick.batch.cases),
         cases: pick.batch.cases,
       });
     } catch (e) {
@@ -208,12 +224,15 @@ export async function acceptFrom(
       return reject(why);
     }
     budget.charge(holdout.candidate.costUsd, holdout.candidate.costKnown, holdout.candidate.tokens);
+    // 抓到的用例回流成 train —— 与自动路径（`holdout-stage.ts`）共用同一个函数：
+    // 手工提案不是绕开「否决也要留下资产」的后门，否则同一批留出集可以被人反复撞
+    const catching = holdout.gate.ok ? [] : holdout.gate.regressedCases;
+    const promote = promoteHoldoutCases(ctx.config, catching, { write: !dryRun });
+    holdout = { ...holdout, gate: withPromotion(holdout.gate, promote, dryRun) };
     outcome = { ...outcome, holdout };
-    if (!isWorthAccepting(outcome)) {
-      warn(`留出集未通过，拒绝采纳 ${proposal.id}：${holdout.gate.reason}`);
-      return reject(holdout.gate.reason);
-    }
-    // 消耗与结果无关：这一次观测已经发生，即使结论是"不通过"
+    // 消耗记账**与结果无关**：这次观测已经发生。此前这一句排在 `isWorthAccepting`
+    // 之后，于是一条被留出集否决的手工提案不消耗批次 —— 同一批能被无限次复用，
+    // 而那正是分批要挡的「免费重复抽样」（真机 2026-12-06 撞上：否决之后账本没动）
     appendHoldoutUse(ctx.config, {
       at: Date.now(),
       cycleId,
@@ -228,10 +247,14 @@ export async function acceptFrom(
       cases: pick.batch.cases,
       priorUses: pick.batch.used,
       enforced: progress.enforced,
+      ...(promote.promoted.length === 0 ? {} : { promoted: promote.promoted.map((c) => c.name) }),
     };
+    if (!isWorthAccepting(outcome)) {
+      warn(`留出集未通过，拒绝采纳 ${proposal.id}：${holdout.gate.reason}`);
+      return reject(holdout.gate.reason);
+    }
     say(`留出集验证通过：${holdout.gate.reason}`);
   }
-  const dryRun = boolFlag(ctx.flags, 'dry-run');
   if (dryRun) {
     say(`dry-run：${proposal.id} 过了门，未落盘（${outcome.gate.reason}）`);
   } else {

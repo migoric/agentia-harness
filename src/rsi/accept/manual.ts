@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { type AssetSet, findAsset } from '../../assets/types.js';
 import type { WorkspacePaths } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { atomicWrite } from '../../util/atomic.js';
@@ -38,6 +39,41 @@ export function writeProposal(
   mkdirSync(dirname(path), { recursive: true });
   atomicWrite(path, `${JSON.stringify(proposal, null, 2)}\n`);
   return path;
+}
+
+/**
+ * 手写提案的 `before` 必须**逐字**等于资产当前正文。
+ *
+ * `applyPatch` 里那道检查在 `accept --from` 要等**重跑完全量基线**才轮到 —— 十几分钟
+ * 与真金白银，换来一句「有人改过它」。真机 2026-12-06 就是这样浪费了一轮：`before`
+ * 比 `asset.body` 多了一个前导空行（正文是剥掉 frontmatter 的，且不带前导换行）。
+ *
+ * 所以登记时先判一次，并把差异位置说出来。`accept` 那道仍然保留 —— 提案可能在登记
+ * 之后才失效，那一次才是权威。
+ */
+export function assertBeforeMatches(proposal: Proposal, assets: AssetSet): void {
+  const asset = findAsset(assets, proposal.patch.target);
+  if (asset === undefined) {
+    throw new HarnessError('asset.missing', `提案指向不存在的资产 "${proposal.patch.target}"`);
+  }
+  if (asset.body === proposal.patch.before) return;
+  throw new HarnessError(
+    'asset.invalid',
+    `${proposal.patch.target} 的正文与 patch.before 不一致：${firstDiff(
+      proposal.patch.before,
+      asset.body,
+    )}（patch.before 要写剥掉 frontmatter 后的正文，不带前导空行）`,
+  );
+}
+
+/** 第一处不同 —— 只报位置与两侧片段，够人一眼看出是多了一个空行还是整段变了 */
+function firstDiff(given: string, actual: string): string {
+  const n = Math.min(given.length, actual.length);
+  for (let i = 0; i < n; i += 1) {
+    if (given[i] === actual[i]) continue;
+    return `第 ${i} 个字符起不同（给的是 ${JSON.stringify(given.slice(i, i + 24))}，实际是 ${JSON.stringify(actual.slice(i, i + 24))}）`;
+  }
+  return `前 ${n} 个字符相同、长度不同（给的 ${given.length}，实际 ${actual.length}）`;
 }
 
 function validate(raw: unknown, source: string): Proposal {
