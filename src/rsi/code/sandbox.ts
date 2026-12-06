@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { HarnessError } from '../../errors.js';
+import { fingerprint } from '../../util/hash.js';
 import type { CodePatch, CodeVerify } from './types.js';
 
 const run = promisify(execFile);
@@ -83,6 +84,7 @@ export async function verifyInSandbox(opts: SandboxOptions): Promise<SandboxResu
           durationMs: Date.now() - started,
           command: opts.command,
           outputTail: tail(`补丁应用失败（git apply 拒绝了它）：\n${applyOut}`),
+          diffHash: fingerprint(opts.patch.diff),
         },
       };
     }
@@ -97,6 +99,9 @@ export async function verifyInSandbox(opts: SandboxOptions): Promise<SandboxResu
         durationMs: Date.now() - started,
         command: opts.command,
         outputTail: tail(outcome.output),
+        // 验的是**这个** diff —— 落盘时 applyCodePatch 会拿它核对，
+        // 防止「沙箱跑 A、主树落 B」（见 types.ts 的 CodeVerify.diffHash）
+        diffHash: fingerprint(opts.patch.diff),
       },
     };
   } finally {

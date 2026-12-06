@@ -33,6 +33,10 @@ export interface ApplyOptions {
 }
 
 export function applyCodePatch(opts: ApplyOptions): JournalEntry {
+  // 先问「验的是不是这个补丁」：`verify.ok` 只说「跑过了」，不说「跑的是它」。
+  // 顺序刻意在最前 —— 拿 A 的 PASS 给 B 落盘时，`ok` 是真的，但结论不成立，
+  // 后面每道门都会放行。
+  assertVerifyBound(opts.verify, opts.patch);
   if (!opts.verify.ok) {
     throw new HarnessError(
       'code.verify_failed',
@@ -173,6 +177,29 @@ function assertPatchMatchesFiles(patch: CodePatch): void {
       'code.invalid',
       `files 清单与补丁头不一致（清单 ${patch.files.join(', ') || '空'} / 补丁 ` +
         `${parsed.files.join(', ')}）—— 拒绝落盘`,
+    );
+  }
+}
+
+/**
+ * 验证结果必须属于**这个** diff。
+ *
+ * `CodeVerify` 里只有「跑过了、退出码 0」，没有「跑的是什么」—— 沙箱验的是 A、主树
+ * 落的是 B，在结构上一直是合法的。真机形态不难想象：同一次运行里两个补丁，或复用
+ * 循环里的 `verify` 变量，甚至只是把 `r.verify` 从上一轮留下来。
+ *
+ * 判据是**指纹相等**。缺席（老 journal 记录 / 库调用方手工拼的 `CodeVerify`）不拒：
+ * 那种落盘由 `approved` 那一道人负责，而凭空要求一个旧结构里没有的字段只会让调用方
+ * 塞一个假值进来 —— 那比缺席更糟。CLI 路径一定带值（`verifyInSandbox` 填）。
+ */
+function assertVerifyBound(verify: CodeVerify, patch: CodePatch): void {
+  if (verify.diffHash === undefined) return;
+  const want = fingerprint(patch.diff);
+  if (verify.diffHash !== want) {
+    throw new HarnessError(
+      'code.invalid',
+      `验证结果不是这个补丁的（验的 ${verify.diffHash.slice(0, 12)} / 这份 ` +
+        `${want.slice(0, 12)}）—— 拒绝落盘：沙箱里跑的是另一个 diff，结论不能搬过来用`,
     );
   }
 }

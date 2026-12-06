@@ -213,6 +213,38 @@ describe('落盘与回滚', () => {
     assert.equal(readFileSync(join(dir, FILE), 'utf8'), ORIGINAL, '两条拒绝路径都不能改文件');
   });
 
+  it('验证结果绑在 diff 上：拿 A 的 PASS 给 B 落盘 ⇒ 拒', async () => {
+    const dir = repo();
+    const config = loadConfig(dir);
+    // 两个补丁改同一行、目标不同：A 验过，B 从来没进过沙箱
+    const a = parsePatch(diffOf('export const sum = (a: number, b: number) => a + b + 1;'));
+    const b = parsePatch(diffOf('export const sum = (a: number, b: number) => a + b + 2;'));
+    const r = await verifyInSandbox({ repoRoot: dir, patch: a, command: OK, timeoutMs: 20_000 });
+
+    assert.equal(r.verify.ok, true);
+    assert.ok(r.verify.diffHash !== undefined, '沙箱必须说清验的是哪个 diff');
+
+    assert.throws(
+      () =>
+        applyCodePatch({
+          config,
+          patch: b,
+          verify: r.verify,
+          sandbox: r.sandbox,
+          approved: true,
+        }),
+      (e) => isHarnessError(e) && e.code === 'code.invalid' && /不是这个补丁/.test(e.message),
+    );
+    assert.equal(readFileSync(join(dir, FILE), 'utf8'), ORIGINAL, '拒绝时主树必须没动');
+
+    // 换回 A 就能落盘：拦的是「张冠李戴」，不是「这份验证用过了」
+    applyCodePatch({ config, patch: a, verify: r.verify, sandbox: r.sandbox, approved: true });
+    assert.equal(
+      readFileSync(join(dir, FILE), 'utf8'),
+      'export const sum = (a: number, b: number) => a + b + 1;\n',
+    );
+  });
+
   it('审批后落盘：文件变了、journal 有逐文件指纹、回滚能逐字恢复', async () => {
     const dir = repo();
     const config = loadConfig(dir);
