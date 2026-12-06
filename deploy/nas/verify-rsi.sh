@@ -27,7 +27,7 @@ ledger_snapshot() {
     console.log("  条数=" + entries.length + " " + JSON.stringify(by));
     const lessons = entries.filter((e) => e.outcome === "not_realized" || e.outcome === "reverted");
     console.log("  教训候选(not_realized+reverted)=" + lessons.length);
-    for (const e of lessons.slice(-3)) console.log("    - " + e.target + " | " + (e.gateReason ?? e.journalReason ?? "").slice(0, 60));
+    for (const e of lessons.slice(-3)) console.log("    - " + e.target + " | " + (e.holdoutReason ?? e.gateReason ?? e.journalReason ?? "").slice(0, 60));
   ' "/ws/logs/$1" || true
 }
 
@@ -49,6 +49,66 @@ cycle_tail() {
     for (const v of (c.verified ?? [])) console.log("    gate.ok=" + v.gate.ok + " " + String(v.gate.reason).slice(0, 80));
   ' "$W" || true
 }
+
+# 用法四：`sh verify-rsi.sh status` —— 零成本看留出集的批次账。
+# 用例文件的 `split`/`phase` 与消耗账（holdout-uses.jsonl）是两份数据，各自的
+# 读写口子不同：一个是人写的 frontmatter，一个是跑出来的记录。**它们错位了不会报错**，
+# 只会让「这一批用过没有」算错 —— 所以每次动用例之后，先在这里把它们对上再跑花钱的。
+if [ "${1:-}" = "status" ]; then
+  node /app/dist/cli.js rsi doctor --root "$W" 2>&1 || echo "doctor rc=$?"
+  echo "===== 用例的 split / phase ====="
+  node -e '
+    const { loadConfig, loadEvalCases } = require("/app/dist/index.js");
+    const cfg = loadConfig(process.argv[1]);
+    for (const c of loadEvalCases(cfg.evalsDir)) {
+      console.log("  " + c.name.padEnd(28) + " split=" + (c.split ?? "train").padEnd(8) + " phase=" + (c.phase ?? "-"));
+    }
+  ' "$W" || true
+  echo "===== 下一轮会喂进提示词的教训（lessonsOf 前 3 条） ====="
+  node -e '
+    const h = require("/app/dist/index.js");
+    const cfg = h.loadConfig(process.argv[1]);
+    const lessons = h.lessonsOf(cfg);
+    console.log("  教训条数=" + lessons.length);
+    for (const l of lessons.slice(0, 3)) {
+      console.log("  - " + l.target + " [" + l.outcome + "] " + String(l.reason).slice(0, 110));
+    }
+  ' "$W" || true
+  echo "===== 留出集批次账 ====="
+  node -e '
+    const h = require("/app/dist/index.js");
+    const cfg = h.loadConfig(process.argv[1]);
+    const all = h.loadEvalCases(cfg.evalsDir);
+    const holdout = all.filter((c) => (c.split ?? "train") === "holdout");
+    const p = h.holdoutProgress(cfg, holdout.map((c) => ({ name: c.name, phase: c.phase })));
+    console.log("  " + h.describeProgress(p));
+    for (const b of p.batches) {
+      console.log("  第 " + b.phase + " 批 used=" + b.used + " 条数=" + b.cases.length
+        + " [" + b.cases.join(", ") + "]"
+        + (b.lastProposalId ? " 上次=" + b.lastProposalId : ""));
+    }
+    const pick = h.pickHoldoutBatch(p);
+    console.log("  本轮会挑：" + (pick.ok ? "第 " + pick.batch.phase + " 批（" + pick.batch.cases.join(", ") + "）" : "拒绝 —— " + pick.reason));
+  ' "$W" || true
+  exit 0
+fi
+
+# 用法五：`sh verify-rsi.sh newcases` —— 新一批留出用例上真机跑一次，确认它们**本来就绿**。
+# 不绿就提升进留出集，等于把门直接焊死：候选再好也会在「这一批」上撞出一条原本就存在的红。
+if [ "${1:-}" = "newcases" ]; then
+  echo "===== 只跑新增的 phase 3 用例（repeat 1） ====="
+  t0=$(date +%s)
+  rc=0
+  node /app/dist/cli.js eval --root "$W" --agent main --repeat 1 \
+    --only hold05-stock-enough,hold06-exact-crate,hold07-large-lot \
+    >"/ws/logs/newcases.log" 2>&1 || rc=$?
+  echo "eval 结束 rc=$rc 用时 $(( $(date +%s) - t0 ))s"
+  cat "/ws/logs/newcases.log" || true
+  echo "===== 余额 after ====="
+  node /app/dist/cli.js balance --root "$W" 2>&1 | tail -6 || true
+  echo "全部完成"
+  exit 0
+fi
 
 echo "===== doctor ====="
 node /app/dist/cli.js rsi doctor --root "$W" 2>&1 || echo "doctor rc=$?"
