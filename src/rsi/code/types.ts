@@ -35,6 +35,21 @@ export interface CodeVerify {
   /** 输出尾部（最后 40 行 / 4000 字），失败时人要看的就是这一段 */
   readonly outputTail: string;
   /**
+   * **验的是哪个补丁** —— `diff` 的指纹（`fingerprint(patch.diff)`）。
+   *
+   * 存在理由：`CodeVerify` 原本只是一句「跑过了、退出码 0」，与它验的 diff 之间没有
+   * 任何绑定。于是把 A 的验证结果传给 B 落盘在结构上是合法的 —— 沙箱里跑的是 A，
+   * 落到主树的却是 B。这不是假想的误用：复用同一个 `verify` 变量是最省事的写法，
+   * 而它恰好绕过整道门（门看的是 `ok`，不是「验了什么」）。
+   *
+   * **允许缺席**（`?:`），两个场景：
+   * - 老 journal 记录读回来时没有这个字段（读侧必须容忍）；
+   * - 库调用方手工拼 `CodeVerify`，没走过 `verifyInSandbox`。
+   * 缺席 = 这笔账上没有「验了什么」的证据；`applyCodePatch` 只在不符时拒，不因缺席拒
+   * ——缺席的落盘已经由 `approved` 那一道人负责。CLI 路径 100% 有值。
+   */
+  readonly diffHash?: string;
+  /**
    * `--eval` 时带上的评测摘要 —— L2 的评测证据。
    *
    * 存在理由：`patch` 原来只跑单测，于是「这个代码补丁值得采纳吗」与 harness 的评测集

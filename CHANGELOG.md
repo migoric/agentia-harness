@@ -93,6 +93,12 @@
   错误信息把人指向错的文件。现在路径必须是 `a/` / `b/` 前缀（别的写法在解析期拒，
   并说清怎么改），重命名 / 复制（路径不同或 `rename from` 头）也前置拒绝，C 引号路径
   直接拒（本层不解引号）。落盘前还多一道「`files` 清单 = 补丁头」的比对。
+- **验证结果绑在它验的那个 diff 上。** `CodeVerify` 此前只是一句「跑过了、退出码 0」，
+  与它验的补丁之间没有任何绑定 —— 拿 A 的 PASS 给 B 落盘在结构上是合法的：沙箱里跑的是
+  A，落到主树的却是 B，而门看的是 `ok`、不是「验了什么」。现在 `verifyInSandbox` 在结果里
+  记 `diffHash`（`fingerprint(patch.diff)`），`applyCodePatch` 落盘前核对，不符即拒并给出
+  两侧指纹前缀。缺席（老 journal 记录、库调用方手工拼的 `CodeVerify`）不拒 —— 那种落盘
+  已由 `approved` 那一道人负责，凭空要求旧结构里没有的字段只会诱使调用方塞假值。
 - **`eval --remote-world` 不再是死旗标。** 它一直在 `eval` 的参数白名单里，HELP 与
   `docs/cli.md` 都说它会放行 `expect_effects` 用例，而 `remoteRunnerOf` 从不往
   `createRemoteRunner` 传 `world` —— 配了等于没配，带副作用的远程用例照旧被预检拒。
