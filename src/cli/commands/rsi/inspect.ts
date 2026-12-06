@@ -12,7 +12,7 @@ import {
   holdoutProgress,
   readHoldoutUses,
 } from '../../../rsi/verify/holdout-batch.js';
-import { checkRegression } from '../../../rsi/verify/regress.js';
+import { checkRegression, revertPlan } from '../../../rsi/verify/regress.js';
 import { boolFlag } from '../../args.js';
 import { assetsOf, type CliContext } from '../../context.js';
 import type { RemoteStage } from '../../remote/remote-stage.js';
@@ -130,23 +130,28 @@ export async function regress(
   });
   const assetsChanged = report.assetsNow !== report.assetsAtAccept;
   // 已知抖动的那些不算失败（与回归门 `case_regression_flaky` 同一口径）：
-  // 单次观测挂掉不能证明「采纳让它变差了」，而按它回滚会冤枉一条真修好东西的改动
+  // 单次观测挂掉不能证明「采纳让它变差了」，而按它回滚会冤枉一条真修好东西的改动。
+  // 抖动过滤与「哪条够得上回滚」现在都在 `revertPlan` 里，一处算完，`bad` 与回滚共用
+  const plan = revertPlan(report.regressed, report.flaky);
   const flaky = new Set(report.flaky);
-  const realRegressions = report.regressed.filter((r) => !flaky.has(r.case));
-  const regressed = realRegressions.length > 0;
   // 用例被删/改名同样「监测不到」—— 不能因为「找不到失败」就报绿
-  const bad = regressed || report.missingCases.length > 0;
+  const bad = plan.real.length > 0 || report.missingCases.length > 0;
 
   // 回滚**在输出之后**做（但错误要捕获）：资产被人手改过时 revertLast 会拒绝，
   // 而那正是最需要看回归报告的场景 —— 先回滚再打印会把报告整个吞掉。
-  // 只有抖动迹象时不回滚：那是把噪声当判决。
+  // 只有抖动迹象时不回滚：那是把噪声当判决。推断级的也不回滚（见 `revertPlan`）。
   let reverted: string | undefined;
   let revertError: string | undefined;
-  if (regressed && boolFlag(ctx.flags, 'revert')) {
-    try {
-      reverted = revertLast(ctx.config, report.proposalId).entry.proposalId;
-    } catch (e) {
-      revertError = describeError(e);
+  let revertSkipped: string | undefined;
+  if (plan.real.length > 0 && boolFlag(ctx.flags, 'revert')) {
+    if (!plan.act) {
+      revertSkipped = plan.skip;
+    } else {
+      try {
+        reverted = revertLast(ctx.config, report.proposalId).entry.proposalId;
+      } catch (e) {
+        revertError = describeError(e);
+      }
     }
   }
 
@@ -165,6 +170,7 @@ export async function regress(
       passRate: report.current.passRate,
       ...(reverted === undefined ? {} : { reverted }),
       ...(revertError === undefined ? {} : { revertError }),
+      ...(revertSkipped === undefined ? {} : { revertSkipped }),
     });
   } else {
     // 基准混了两种证据强度：候选实测过的，和「候选没跑到、只看改前基线」的。不写出来，
@@ -203,6 +209,8 @@ export async function regress(
       say(`已回滚 ${reverted} —— 回滚依据是 journal 里的 before`);
     } else if (revertError !== undefined) {
       warn(`回滚失败：${revertError}（回归仍然存在，请手动处理）`);
+    } else if (revertSkipped !== undefined) {
+      warn(`没有回滚：${revertSkipped}`);
     } else {
       say('加 --revert 才会自动回滚');
     }

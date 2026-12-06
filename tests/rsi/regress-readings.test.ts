@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CaseResult, StopReason } from '../../src/evals/types.ts';
-import { noReadingsOf, verdictsOf } from '../../src/rsi/verify/regress.ts';
+import {
+  noReadingsOf,
+  type Regression,
+  revertPlan,
+  verdictsOf,
+} from '../../src/rsi/verify/regress.ts';
 
 /**
  * 回归监测的口径 —— 与回归门共用 `evals/run/broken.ts` 那把尺子。
@@ -165,5 +170,46 @@ describe('「全都没跑起来」的守卫：不能把端点抖动读成基础�
 
   it('空集合不算「全都没跑起来」（没有任何用例时该由调用方另说）', () => {
     assert.equal(noReadingsOf([]), false);
+  });
+});
+
+/**
+ * 回滚的判据 —— 与「报不报」分开。
+ *
+ * `inherited` 那批让监测看得见了，但看得见不等于该让机器动手：它们的「当时通过」
+ * 是推断（采纳那轮没跑过它们），而回滚改资产是不可逆的。这里钉住那条线。
+ */
+describe('revertPlan：推断级的回归不自动回滚', () => {
+  function reg(name: string, basis: 'candidate' | 'baseline'): Regression {
+    return { case: name, failures: ['正文缺 "结论"'], basis };
+  }
+
+  it('候选实测过的回归 ⇒ 动手', () => {
+    const plan = revertPlan([reg('a', 'candidate')], []);
+    assert.equal(plan.act, true);
+    assert.deepEqual(
+      plan.real.map((r) => r.case),
+      ['a'],
+    );
+  });
+
+  it('只有「基准为改前基线」的回归 ⇒ 不动手，并说清为什么', () => {
+    const plan = revertPlan([reg('h2', 'baseline')], []);
+    assert.equal(plan.act, false);
+    assert.match(plan.skip ?? '', /h2/, '要点名是哪几条');
+    assert.match(plan.skip ?? '', /回滚与否得人看/, '要说明这是留给人判的');
+  });
+
+  it('一条实测的加一条推断的 ⇒ 动手（有一条硬的够）', () => {
+    const plan = revertPlan([reg('a', 'candidate'), reg('h2', 'baseline')], []);
+    assert.equal(plan.act, true);
+    assert.equal(plan.real.length, 2, '两条都要进 real：报的时候一视同仁');
+  });
+
+  it('已知抖动先剔掉：剔完没有真回归时不给理由，免得让人以为还有事要做', () => {
+    const plan = revertPlan([reg('a', 'candidate')], ['a']);
+    assert.deepEqual(plan.real, []);
+    assert.equal(plan.act, false);
+    assert.equal(plan.skip, undefined);
   });
 });
