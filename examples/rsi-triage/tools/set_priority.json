@@ -1,0 +1,7 @@
+{
+  "name": "set_priority",
+  "description": "把一张工单的优先级落定为 P0/P1/P2/P3（立即生效）",
+  "input": { "ticketId": "string", "priority": "string" },
+  "returns": "{{args.ticketId}} 优先级已设为 {{args.priority}}",
+  "effects": [{ "set": "tickets.{{args.ticketId}}.priority", "to": "{{args.priority}}" }]
+}
