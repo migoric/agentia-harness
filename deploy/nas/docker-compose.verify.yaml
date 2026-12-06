@@ -1,0 +1,27 @@
+# 一次性容器：只读挂载看板正在跑的那份 /app，跑判据验证脚本后退出。
+# 不是为了跑 RSI 批次（那会花模型钱），只验「换了判据之后，真机上这层逻辑对不对」。
+#
+# 用法：
+#   unc docker compose up --name agentia-verify-readings \
+#     --path /volume1/docker/agentia-harness-rsi/verify \
+#     --from-file /tmp/verify-bundle/docker-compose.verify.yaml --run --yes
+#
+# 跑完是 EXITED，项目记录要 `unc docker compose delete` 掉才不影响下次同名 up（坑 2054）。
+
+name: agentia-verify-readings
+
+services:
+  verify:
+    image: node:22-alpine
+    # 一次性：跑完就退出，别被重启策略反复拉起
+    restart: 'no'
+    # 与宿主目录同一个 uid（unc file mkdir 建出来是 1000）
+    user: '1000:1000'
+    working_dir: /app
+    volumes:
+      # 只读：这份代码属于看板项目，本容器只验不改
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/verify:/verify:ro
+    command:
+      - node
+      - /verify/verify-readings.mjs
