@@ -143,6 +143,46 @@ if [ "${1:-}" = "allcases" ]; then
   exit 0
 fi
 
+# 用法八：`sh verify-rsi.sh watch` —— 项目自带的**全自动模式**（`rsi --watch`）。
+#
+# 前七种都是「人敲一条命令、它做一件事」；这一种是人只敲一次，它自己一轮一改地推进：
+# 检测失败 → 提案 → train 门 → 留出集门 → 采纳 → 重扫资产 → 再检测 …… 直到它自己
+# 判停（跑满轮数 / 到点 / 没有失败 / 没有进展 / 预算用完 / 连续出错），最后落一条
+# `.workspace/rsi/stops.jsonl`。调度语义在 `rsi/cycle/watch.ts`，与模型无关。
+#
+# 为什么要先 revert：上一轮已经把这个状态下的 train 失败全修完了，直接开 watch 会
+# 立刻以「没有失败样本」停手 —— 那验的只是「它知道没活干」，不是「它会自己干活」。
+# 回滚一次则让 train 真实地回到有失败的状态，于是这次能看到**自动**提案、自动过门、
+# 自动采纳、以及第二轮是否自己判停。
+if [ "${1:-}" = "watch" ]; then
+  echo "===== 账本 before ====="
+  ledger_snapshot ledger-watch-before.json
+  # 回滚只在第一次用：后续重跑时 train 已经在「有失败」的状态，再 revert 会报没得回滚
+  if [ "${2:-}" = "revert" ]; then
+    echo "===== 回滚上一次采纳（让 train 回到有真失败的状态）====="
+    node /app/dist/cli.js rsi revert --root "$W" 2>&1 | tail -12 || true
+  fi
+  echo "===== 自动推进开始 $(date -u +%H:%M:%SZ) ====="
+  t0=$(date +%s)
+  rc=0
+  # --max-cost 必须显式给：缺省落在 config 的 $0.30，而这个闸按**24h 窗口累计**判
+  # （跨进程、重启不清零）。当天已经在真机上跑过几轮的话，第 1 轮基线一跑完就被
+  # 判超 —— 记录里只有「失败模式 3 个、验证 0 个」，看起来像提案器坏了，其实是闸关了。
+  node /app/dist/cli.js rsi --root "$W" --agent main --repeat 3 \
+    --watch --max-rounds 2 --every 0 --max-cost 3 --max-tokens 900000 \
+    >"/ws/logs/watch.log" 2>&1 || rc=$?
+  echo "===== 自动推进结束 rc=$rc 用时 $(( $(date +%s) - t0 ))s ====="
+  cat "/ws/logs/watch.log" || true
+  echo "===== 停手记录 stops.jsonl（末 3 条）====="
+  tail -3 "$W/.workspace/rsi/stops.jsonl" 2>/dev/null || echo "  （没有）"
+  echo "===== 账本 after ====="
+  ledger_snapshot ledger-watch-after.json
+  echo "===== 余额 after ====="
+  node /app/dist/cli.js balance --root "$W" 2>&1 | tail -6 || true
+  echo "全部完成"
+  exit 0
+fi
+
 echo "===== doctor ====="
 node /app/dist/cli.js rsi doctor --root "$W" 2>&1 || echo "doctor rc=$?"
 
