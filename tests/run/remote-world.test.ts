@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverAssets } from '../../src/assets/discover.ts';
+import type { Flags } from '../../src/cli/args.ts';
+import { evalCommand } from '../../src/cli/commands/run.ts';
 import { loadConfig } from '../../src/config/index.ts';
 import { runSuite } from '../../src/evals/run/run.ts';
 import { createRemoteRunner } from '../../src/run/remote/remote.ts';
@@ -170,5 +172,93 @@ describe('远程副作用断言的三条口径', () => {
     const report = await suite(root, runner);
     assert.equal(report.passed, 0);
     assert.match(String(report.cases[0]?.failures.join(' ')), /没有报回世界快照/);
+  });
+});
+
+describe('CLI：--remote-world 必须真的接进 eval（2026-12-06 评审）', () => {
+  /**
+   * 这条补的是「旗标解析得到、跑起来被忽略」：`--remote-world` 一直在 `eval` 的白名单里，
+   * 而 `remoteRunnerOf` 不往 `createRemoteRunner` 传 `world`，于是预检永远说「没声明」。
+   * 上面那几条只测「直传构造参数」，正好绕开了这条缝 —— 所以这里从 `evalCommand` 进。
+   */
+  const project0 = () =>
+    project({
+      'agents/main.md': '---\ndescription: 主 agent\n---\n你是执行者。\n',
+      'evals/refund.md': EFFECT_CASE,
+    });
+
+  /** 让 remoteRunnerOf 拿得到凭据；fetches 记下真正的请求次数 */
+  async function withFetch<T>(bodies: readonly unknown[], fn: (calls: string[]) => Promise<T>) {
+    const real = globalThis.fetch;
+    const calls: string[] = [];
+    const fake = fakeFetch(bodies);
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      calls.push(String(url));
+      return fake(String(url), init);
+    }) as unknown as typeof fetch;
+    process.env.HARNESS_REMOTE_TOKEN = 'k';
+    try {
+      return await fn(calls);
+    } finally {
+      globalThis.fetch = real;
+    }
+  }
+
+  it('无 --remote-world ⇒ 预检拒绝（声明与用例不匹配时不能跑）', async () => {
+    const root = project0();
+    const config = loadConfig(root);
+    const ctx = {
+      root: config.root,
+      config,
+      flags: { remote: 'http://svc' } as Flags,
+      agent: undefined,
+      needsModel: false,
+    };
+    process.env.HARNESS_REMOTE_TOKEN = 'k';
+    try {
+      await assert.rejects(
+        () => evalCommand(ctx),
+        (e) => e instanceof Error && /--remote-world/.test(e.message),
+      );
+    } finally {
+      delete process.env.HARNESS_REMOTE_TOKEN;
+    }
+  });
+
+  it('带 --remote-world ⇒ 放行、真发请求、副作用判通过', async () => {
+    const root = project0();
+    const config = loadConfig(root);
+    const ctx = {
+      root: config.root,
+      config,
+      flags: { remote: 'http://svc', 'remote-world': true } as Flags,
+      agent: undefined,
+      needsModel: false,
+    };
+    const code = await withFetch(
+      [a2a({ world: { orders: { '42': { status: 'refunded' } } } })],
+      async (calls) => {
+        const out = await evalCommand(ctx);
+        assert.equal(calls.length, 1, '声明了却没走到远程通道 = 旗标又是死的');
+        return out;
+      },
+    );
+    assert.equal(code, 0);
+  });
+
+  it('--remote-world 单独出现就报错（不静默忽略一个「以为生效了」的旗标）', async () => {
+    const root = project0();
+    const config = loadConfig(root);
+    const ctx = {
+      root: config.root,
+      config,
+      flags: { 'remote-world': true } as Flags,
+      agent: undefined,
+      needsModel: false,
+    };
+    await assert.rejects(
+      () => evalCommand(ctx),
+      (e) => e instanceof Error && /只与 --remote 一起用/.test(e.message),
+    );
   });
 });

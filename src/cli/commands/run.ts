@@ -44,7 +44,8 @@ function judgeOf(ctx: CliContext, assets: AssetSet): JudgeSettings | undefined {
 /** `harness run "<task>"` —— 跑一次，打印结果与 traceId */
 export async function runCommand(ctx: CliContext, task: string): Promise<number> {
   if (task.trim() === '') {
-    throw new HarnessError('run.failed', 'run 需要任务描述：harness run "..."');
+    // 用法错，不是「跑了但没达标」：用 run.failed 会让 CI 把「漏了参数」读成「评测失败」
+    throw new HarnessError('config.invalid', 'run 需要任务描述：harness run "..."');
   }
   requireModel(ctx);
   const runner = createRunner(ctx.config, assetsOf(ctx), ctx.agent);
@@ -194,6 +195,11 @@ function remoteRunnerOf(ctx: CliContext): CaseRunner | undefined {
     if (strFlag(ctx.flags, 'token-env') !== undefined) {
       throw new HarnessError('config.invalid', '--token-env 只与 --remote 一起用');
     }
+    // 同一条纪律：`--remote-world` 单独出现时什么都没发生，而它要放行的正是
+    // 「带 expect_effects 的远程用例」—— 静默忽略等于让人以为已经放行了
+    if (boolFlag(ctx.flags, 'remote-world')) {
+      throw new HarnessError('config.invalid', '--remote-world 只与 --remote 一起用');
+    }
     return undefined;
   }
   // 优先级：命令行 > 配置里的 `remote.tokenEnv` > 约定名。
@@ -220,6 +226,9 @@ function remoteRunnerOf(ctx: CliContext): CaseRunner | undefined {
     token: token.trim(),
     ...(ctx.agent !== undefined ? { agentId: ctx.agent } : {}),
     skillNames,
+    // 声明对方会带回世界快照。不传的后果不是「少一个优化」，而是预检**结构性**拒绝
+    // 带 expect_effects 的用例 —— 旗标收下了、跑起来被忽略，正是本仓最恨的那种形状
+    ...(boolFlag(ctx.flags, 'remote-world') ? { world: true } : {}),
   });
 }
 

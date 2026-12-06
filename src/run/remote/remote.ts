@@ -24,8 +24,9 @@ import { EMPTY_TRACE, runTurn } from './turn.js';
  *    绝不用本地估算补一个数，那会让「远程这条用例很贵」变成看不见的事。
  * 3. **`iterations` 报 0 而不是猜**。轮次不是 A2A 的字段；服务若在 metadata 里给了
  *    `iterations` 就用它，没给就 0（报告里「0 轮」是一个明确的缺失信号，不是一个读数）。
- * 4. **多轮直接拒绝**（`runTurns` 抛错）。静默按单轮跑会让多轮用例只测了第一轮，
- *    而报告里看不出任何异常 —— 那种"绿"比红更危险。
+ * 4. **多轮必须共用 `contextId`**（`runTurns`）。换 id 就是换会话，历史接不上、多轮用例
+ *    只测到第一轮；中途某轮非正常收尾就中止，别在真实会话里不会出现的上下文上继续作答。
+ *    （此前这里是「多轮直接拒绝」—— 那已过期：`runTurns` 支持多轮，`contextId` 固定。）
  * 5. **重试必须幂等**。每次 `message/send` 都带 `messageId`（同一逻辑请求重试时不变），
  *    429/502/503/504 才退避重发；blocking 回了 `working` / `submitted` 不代表失败，
  *    要拿 taskId 走 `tasks/get` 等到终态（见 `remote-a2a.ts`）。

@@ -173,11 +173,11 @@ describe('用法错误', () => {
     assert.match(r.out, /未知命令/);
   });
 
-  it('run 缺任务描述时给出用法', () => {
+  it('run 缺任务描述时给出用法（退出码 2：用法错，不是「跑了没达标」）', () => {
     const dir = tmp();
     run(['init'], dir);
     const r = run(['run'], dir);
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 2, '1 会让 CI 把「漏了参数」读成「评测失败」');
     assert.match(r.out, /run 需要任务描述/);
   });
 });
@@ -239,6 +239,21 @@ describe('harness patch（L2）', () => {
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /BLOCK/);
     assert.equal(readFileSync(join(dir, 'calc.ts'), 'utf8'), original);
+  });
+
+  it('删除补丁：退出码 2（用法错）且文件一个字都没动', () => {
+    const dir = gitRepo();
+    const original = readFileSync(join(dir, 'calc.ts'), 'utf8');
+    writeFileSync(
+      join(dir, 'del.diff'),
+      `--- a/calc.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-${original.trimEnd()}\n`,
+      'utf8',
+    );
+    const r = run(['patch', 'del.diff'], dir);
+
+    assert.equal(r.code, 2, `补丁不合规是用法错，不是「跑了没达标」：\n${r.out}`);
+    assert.match(r.out, /不支持删除/);
+    assert.equal(readFileSync(join(dir, 'calc.ts'), 'utf8'), original, '拒绝时文件不能被动过');
   });
 });
 
