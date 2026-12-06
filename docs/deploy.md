@@ -1090,3 +1090,75 @@ train 验证门未通过，拒绝采纳 manual-hold03-regress：1 条原本通�
 
 两次合计 **¥0.43 → ¥0.30**（¥0.13）。验证项目已 `compose delete`，工作区记录留着：
 `cycles/` 17 份、`/ws/logs/{bail,accept-bad,ledger-after-fixes}.log|json`。
+
+### 补第 3 批留出用例，让 RSI 从「批次耗尽」重新转起来（2026-12-06 13:11–13:24Z，¥0.07）
+
+上一节最后留了第三个问题：留出集的 2 批（12-02、12-03）全部用尽，此后**任何**提案都卡在
+「留出集不可用」。补用例之前先核了两件事，都改变了做法：
+
+1. **`rsi case draft` 在这个工程上用不了** —— 它从「最近一次仍生效的采纳」起草断言，而这个
+   工程从来没采纳成功过（`journal.jsonl` 根本没被创建，`rsi doctor` 的「账本」行一直是
+   「还没有采纳记录」）。所以只能手写用例，不是「懒得起草」。
+2. **真机的 `hold03-xinyuan-same-day` 丢了 `split: holdout` 与 `phase: 2` 两个字段**（仓库
+   `examples/rsi-warehouse/evals/` 里是齐的，2026-12-03 的 `348f996` 加进来时就带着）。
+   缺 `split` = 默认 `train`，于是这条留出用例悄悄变成了训练用例，同时把「第 1 批」撑成 3 条
+   （消耗账上那批只验过 2 条）。已按仓库副本传回，三批与消耗账此后**逐条对齐**：
+
+```
+第 1 批 used=1 条数=2 [hold01-price-first, hold02-supplier-outage]  上次=p-1796229870512-0
+第 2 批 used=1 条数=2 [hold03-xinyuan-same-day, hold04-yogurt-no-rush] 上次=p-1796270972023-0
+第 3 批 used=0 条数=3 [hold05-stock-enough, hold06-exact-crate, hold07-large-lot]
+```
+
+**补哪三条**：按「现有 5 条用例零覆盖的分支」选，不是按「多凑几条」（`stock_policy` 的三条
+规则里，「已高于安全库存 ⇒ 不补」此前一条用例都没测）：
+
+| 用例 | 场景 | 断言 | 覆盖的分支 |
+|---|---|---|---|
+| `hold05-stock-enough` | S-402 30 件 / 日均 5 | `expect_tool_counts: [create_po:0]` | 「不补」（此前 5 条全是「要补」） |
+| `hold06-exact-crate` | S-505 0 件 / 日均 8 | 新元、24 件 | 补货量**正好**整箱（现有全是向上取整） |
+| `hold07-large-lot` | S-610 2 件 / 日均 20 | 新元、60 件 | 大数量级向上取整（58 → 60，现有最大 27 → 36） |
+
+三条的供应商场景都写成「两家都现货」，任何合理的取舍规则下都选新元 —— 这样下一轮改
+`supplier_policy` 时它们只测数量，不会被时效规则误伤。
+
+**先验绿再进留出集**（不绿就提升 = 把门焊死：候选再好也会在「这一批」上撞出一条原本就有的红）：
+
+```
+eval --only hold05-stock-enough,hold06-exact-crate,hold07-large-lot --repeat 1
+PASS  hold05-stock-enough  (5089 token, 3 轮, 2 工具)
+PASS  hold06-exact-crate  (15497 token, 3 轮, 6 工具)
+PASS  hold07-large-lot    (10377 token, 3 轮, 5 工具)
+3/3 通过（100.0%）· 30963 token · 42s
+```
+
+**然后跑完整一轮**（`--repeat 1 --rounds 2 --max-tokens 320000`，与 04:19Z 那轮同口径）。
+这是这个工程第一次有提案真的走到留出集验证 —— `holdoutBatch` 以前从没被写过值：
+
+```
+失败模式 1 个：[omission] 外部状态没改:supplier（wh01-restock）→ 提案目标 skill:supplier_policy
+PASS   p-1796534549218-0：修好 1 条（wh01-restock），通过率 +100.0pt，token +11.8%
+留出集第 3 批 3 条
+  拒绝 p-1796534549218-0：留出集未通过：通过率没变（100.0%）但 token 涨了 14.4%（阈值 10%）
+账本 16 → 17：{"not_realized":11,"dropped":6}
+```
+
+留出集**被真的消耗了**（第 3 批 `used=0 → 1`，`上次=p-1796534549218-0`），三处写入一致：
+
+- `cycles/2026-12-06T05-20-38-935Z.json`：`holdoutBatch={"phase":3,"cases":[3 条],"priorUses":0,"enforced":true}`；
+- `holdout-uses.jsonl`：新增一行，`phase=3 passed=false`，`reason` 与门判定逐字相同；
+- 账本：`outcome=not_realized`，`gateReason` 是**训练门通过**的理由（+100pt / token +11.8%），
+  `holdoutReason` 才是拒的理由（token +14.4%）。`lessonsOf` 取后者（`holdoutReason ?? gateReason`），
+  真机读数：教训条数 8，第一条就是 `通过率没变（100.0%）但 token 涨了 14.4%` ——
+  **不是**「修好了 1 条」那种会把失败讲成成功的措辞。
+
+这一轮被拒是**判据正常工作**，不是缺陷：留出集 3 条全绿没有上升空间，`passRateDelta=0`，
+于是只剩 token 一个维度；而「按到货时效取舍」这个改法让模型多解释了两句，涨 14.4%。
+
+顺带核实的一条事实：**RSI 这条门上的 token 阈值写死在 10%，没有开关** ——
+`maxTokenGrowth` 全仓只有 `src/cli/commands/observe.ts:102`（`report` 命令）传得进去，
+`rsi` 的 `verifyProposal` / `validateHoldout` 不传，`gate.ts:153` 落到 `?? 0.1`。
+
+余额 **¥10.10 → ¥10.03**（¥0.07，含三条新用例那次 42s）。第 3 批现已用完，下一轮要采纳
+还得再补第 4 批（新的 `phase: 4`）。验证项目已 `compose delete`，`verify-rsi.sh` 新增
+`status`（零成本看批次账 + 喂进提示词的教训）与 `newcases`（新用例先验绿）两个用法。
