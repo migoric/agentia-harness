@@ -110,6 +110,39 @@ if [ "${1:-}" = "newcases" ]; then
   exit 0
 fi
 
+# 用法六：`sh verify-rsi.sh regress` —— 采纳之后那几条用例还过不过。
+# 在第一次成功采纳之前，这条命令一直只会报「找不到基准」；采纳之后它才有事可做，
+# 所以「能跑出读数」本身就是「journal 真的写对了」的证据。
+if [ "${1:-}" = "regress" ]; then
+  t0=$(date +%s)
+  rc=0
+  node /app/dist/cli.js rsi regress --root "$W" --agent main --repeat 1 \
+    >"/ws/logs/regress.log" 2>&1 || rc=$?
+  echo "regress 结束 rc=$rc 用时 $(( $(date +%s) - t0 ))s"
+  cat "/ws/logs/regress.log" || true
+  echo "===== 余额 after ====="
+  node /app/dist/cli.js balance --root "$W" 2>&1 | tail -6 || true
+  echo "全部完成"
+  exit 0
+fi
+
+# 用法七：`sh verify-rsi.sh allcases` —— 全量跑一遍，看「采纳之后整份用例集」什么样。
+# 存在的理由：`rsi regress` 只监测「采纳时候化验过的那几条」（train + 一个留出批次），
+# 其余用例变了它也不会报。想回答「整体还剩几条红」只能自己跑全量。
+if [ "${1:-}" = "allcases" ]; then
+  t0=$(date +%s)
+  rc=0
+  node /app/dist/cli.js eval --root "$W" --agent main --repeat 1 \
+    >"/ws/logs/allcases.log" 2>&1 || rc=$?
+  echo "eval 结束 rc=$rc 用时 $(( $(date +%s) - t0 ))s"
+  grep -E "^(PASS|FAIL)|^ +-" "/ws/logs/allcases.log" || true
+  grep -E "通过（" "/ws/logs/allcases.log" || true
+  echo "===== 余额 after ====="
+  node /app/dist/cli.js balance --root "$W" 2>&1 | tail -6 || true
+  echo "全部完成"
+  exit 0
+fi
+
 echo "===== doctor ====="
 node /app/dist/cli.js rsi doctor --root "$W" 2>&1 || echo "doctor rc=$?"
 
