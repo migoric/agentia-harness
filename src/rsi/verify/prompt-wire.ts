@@ -67,20 +67,33 @@ export interface PromptsResponse {
  * 文件」，因为那条路跨机时必然静默失效 —— 给一句「去升级服务」比给一个假成功有用。
  */
 export async function putPrompt(wire: PromptWire, target: string, text: string): Promise<void> {
-  const path = `${wire.remote.promptsPath.replace(/\/+$/, '')}/${encodeURIComponent(agentOf(target))}`;
+  const path = `${wire.remote.promptsPath.replace(/\/+$/, '')}/${encodeURIComponent(agentOf(target))}${variantQuery(wire.remote)}`;
   try {
     await wire.call<{ ok?: boolean }>(path, { method: 'PUT', body: { text } });
   } catch (err) {
     if (err instanceof RemoteStatusError && err.status === 404) {
       throw new HarnessError(
         'rsi.no_signal',
-        `服务端没有写提示词的接口（PUT ${path} → 404）：需要 agentia-service ≥ 0.2.3。` +
+        `服务端没有写提示词的接口（PUT ${path} → 404）：需要 agentia-service ≥ 0.2.3；` +
+          `配了 remote.variant 时还需要服务支持变体（≥ 0.4.0），且该变体名要在 service.json 的 variants 里。` +
           '只有老服务时，harness 能改的只有本地那份文件 —— 而远端读的是它自己那份，' +
           '于是验证会测到旧提示词，「涨了」是噪声',
       );
     }
     throw err;
   }
+}
+
+/**
+ * 变体槽的 query（`?variant=<name>`）；没配变体时是空串。
+ *
+ * 路径里已经有 `?` 时用 `&`：`promptsPath` 是配置项，有人会把它写成
+ * `/admin/prompts?tenant=ops` 这种带参形式，直接拼 `?` 会得到一个坏 URL。
+ */
+export function variantQuery(remote: RemoteConfig): string {
+  if (remote.variant === undefined) return '';
+  const sep = remote.promptsPath.includes('?') ? '&' : '?';
+  return `${sep}variant=${encodeURIComponent(remote.variant)}`;
 }
 
 /**
@@ -94,10 +107,12 @@ export async function assertLive(
   target: string,
   expected: string | undefined,
 ): Promise<void> {
-  const res = await wire.call<PromptsResponse>(wire.remote.promptsPath, {
-    method: 'GET',
-    retries: wire.retries,
-  });
+  // 读哪张表要跟着写哪张表：配了变体时服务把两套 digest 都报得出来，读错了就会
+  // 「写入影子、核对线上」—— 于是每次断言都失败，或者更糟：线上碰巧等于候选时假通过
+  const res = await wire.call<PromptsResponse>(
+    `${wire.remote.promptsPath}${variantQuery(wire.remote)}`,
+    { method: 'GET', retries: wire.retries },
+  );
   const agent = agentOf(target);
   const actual = (res.agents ?? []).find((a) => a.agent === agent)?.prompt?.digest;
   if (expected !== undefined && actual === expected) return;

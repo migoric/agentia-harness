@@ -29,6 +29,7 @@ import {
   putPrompt,
   readBody,
   remoteToken,
+  variantQuery,
 } from './prompt-wire.js';
 import { callRemote, type FetchLike, type RemoteCallInit } from './remote-call.js';
 import { renderFile } from './verify.js';
@@ -124,10 +125,15 @@ export class RemoteStager {
    */
   async preflight(assets?: AssetSet): Promise<PreflightResult> {
     // GET 是幂等的：一次 502 / 连接重置不该让整轮 RSI 直接失败
-    const res = await this.#call<PromptsResponse>(this.#remote.promptsPath, {
-      method: 'GET',
-      retries: DEFAULT_RETRIES,
-    });
+    // 配了变体时读的是**那一套**：三方对账的三方是「服务报的 = 映射文件 = harness 资产」，
+    // 而配了变体之后服务此时跑着的（对影子租户而言）就是变体表
+    const res = await this.#call<PromptsResponse>(
+      `${this.#remote.promptsPath}${variantQuery(this.#remote)}`,
+      {
+        method: 'GET',
+        retries: DEFAULT_RETRIES,
+      },
+    );
     const remoteDigests = new Map<string, string | undefined>();
     for (const item of res.agents ?? []) {
       if (item.agent !== undefined) remoteDigests.set(item.agent, item.prompt?.digest);

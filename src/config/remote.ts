@@ -43,6 +43,18 @@ export interface RemoteConfig {
    * 不默认开启，是为了让「在线上服务上跑 RSI」变成一个有人签字的动作。
    */
   readonly allowStaging: boolean;
+  /**
+   * 候选写到服务的哪个**变体槽**（service 的 `variants.<name>`；不给 = 已发布那份）。
+   *
+   * 给了它就换了一套语义：候选不再覆盖线上唯一那份提示词，只落到
+   * `<promptsDir>/variants/<name>/…`，而**只有命中该变体租户前缀的请求**会跑到它。
+   * 线上租户读到的还是已发布那份 —— 这正是 `docs/rsi-online.md` 里「影子租户」的
+   * 在线形态，也是「整轮 RSI 期间线上不受影响」这条判据能成立的前提。
+   *
+   * `allowStaging` 仍然要开：变体隔离是**服务端**的保证，harness 不能假设它配对了
+   * （租户前缀写错就会一路落到线上），所以「在别人机器上写东西」还是要有一次签字。
+   */
+  readonly variant?: string;
   readonly reloadPath: string;
   readonly promptsPath: string;
 }
@@ -57,7 +69,7 @@ export function readRemote(v: unknown, root: string): { remote?: RemoteConfig } 
   onlyKeys(
     o,
     '配置字段 "remote"',
-    ['url', 'tokenEnv', 'agent', 'prompts', 'allowStaging', 'reloadPath', 'promptsPath'],
+    ['url', 'tokenEnv', 'agent', 'prompts', 'allowStaging', 'variant', 'reloadPath', 'promptsPath'],
     fail,
   );
 
@@ -114,6 +126,16 @@ export function readRemote(v: unknown, root: string): { remote?: RemoteConfig } 
     throw new HarnessError('config.invalid', '配置字段 "remote.allowStaging" 应为布尔值');
   }
 
+  const variant = readString(o.variant, 'remote.variant');
+  if (variant !== undefined && !/^[a-z][a-z0-9_-]{0,31}$/i.test(variant.trim())) {
+    // 与服务侧 `parseVariants` 同一套字符集：它会进文件路径
+    throw new HarnessError(
+      'config.invalid',
+      `配置字段 "remote.variant" 应是字母开头的字母/数字/下划线/连字符（收到 "${variant}"）—— ` +
+        '它会进服务端的 `<promptsDir>/variants/<名字>/` 路径',
+    );
+  }
+
   const readPath = (value: unknown, key: string, fallback: string): string => {
     const s2 = readString(value, key) ?? fallback;
     if (!s2.startsWith('/')) {
@@ -129,6 +151,7 @@ export function readRemote(v: unknown, root: string): { remote?: RemoteConfig } 
       ...(agent !== undefined ? { agent: agent.trim() } : {}),
       prompts,
       allowStaging: allowStaging === true,
+      ...(variant !== undefined ? { variant: variant.trim() } : {}),
       reloadPath: readPath(o.reloadPath, 'remote.reloadPath', '/admin/reload'),
       promptsPath: readPath(o.promptsPath, 'remote.promptsPath', '/admin/prompts'),
     },

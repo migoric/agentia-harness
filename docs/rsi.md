@@ -952,6 +952,26 @@ RSI 的一轮是「改资产 → 用改过的资产重跑 → 比较」。本地
   「远程模式的两条入口」。
 - `allowStaging` 默认 **false**。远程只有一份活的提示词，验证期间服务对外提供的就是
   候选 —— 这个暴露面是机制固有的。打开它等于签字确认「这是一台评测/预发机」。
+- `variant`（可选）：候选写到服务的哪个**变体槽**（对应 service 的
+  `variants.<name>`）。给了它，`allowStaging` 的暴露面就从「线上唯一那份」缩到
+  「命中该变体租户前缀的请求」—— 线上租户读到的仍是已发布那份：
+
+  ```json
+  {
+    "remote": {
+      "url": "http://127.0.0.1:18090",
+      "tokenEnv": "RSI_ADMIN_TOKEN",
+      "allowStaging": true,
+      "variant": "shadow",
+      "prompts": { "agent:report": "../service-prompts/report.md" }
+    }
+  }
+  ```
+
+  变的只有三条接线：写（`PUT …?variant=shadow`）、核对（`GET …?variant=shadow`）、
+  预检（同上）。**预检比的是变体那一张表** —— 配了变体还去比线上那份，等于要求
+  「影子槽先等于候选」，而那是 stage 之后才成立的事，于是每轮都判「线上没生效」。
+  服务侧没配这个变体名时 `PUT` 回 404，报错会直接说「要么加映射、要么排除这类提案」。
 
 ### 一轮里的顺序（顺序本身就是安全性）
 

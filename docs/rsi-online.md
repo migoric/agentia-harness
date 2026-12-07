@@ -107,6 +107,13 @@ harness 里叫路由塌陷（探针 `route-collapse` 就是这条），线上表
 | 4 | **发布闸**：版本记录 + 金丝雀（按租户比例）+ 指标回归 | 判据 4 + 「线上成功率不降」 | harness 账本 + service 版本槽 |
 | 5 | **多 agent 分域**：一轮一个作用域 + 跨 agent 回归集 | 派单分布不塌陷（复用探针判据） | harness |
 
+**阶段 1 已落地（2026-12-08）**：service 侧 `variants.<name>.tenants` + `PUT/GET
+/admin/prompts?variant=`（commit `b1264cd`），harness 侧 `remote.variant` 接线
+（写/核对/预检三处都带 `?variant=`）。判据 2 的可观测形态已经有测试钉住：
+影子租户请求的 trace `promptVersion` = 候选 digest，普通租户 = 已发布 digest。
+**判据 1 还没有自动核对** —— 每轮前后读一次线上 digest 并断言没变，是下一步要做进
+`runCycle` 的那一小段（现在只能人工看 `/admin/prompts` 的两套 digest）。
+
 阶段 1 是分水岭：在那之前，`rsi --remote` 只能当「有人在旁边盯着的在线实验」；之后才谈得上
 「持续改进」。阶段 2 决定闭环有没有原料 —— **没有标签回流，线上 RSI 就是拿九条手写用例
 反复过拟合**。
