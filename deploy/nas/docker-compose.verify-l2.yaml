@@ -1,0 +1,26 @@
+# 一次性容器：真机验 L2 补丁通道的判据（不调模型、零成本）。
+#
+# 与 docker-compose.verify-basis.yaml 同一套挂载：只读 /app（看板正在跑的代码）+
+# 只读 /verify（脚本目录）。不给 /ws：这一验不需要工作区，也就碰不到真实数据。
+#
+#   unc docker compose up --name agentia-verify-l2 \
+#     --path /volume1/docker/agentia-harness-rsi/verify \
+#     --from-file deploy/nas/docker-compose.verify-l2.yaml --run --yes
+
+name: agentia-verify-l2
+
+services:
+  verify:
+    image: node:22-alpine
+    restart: 'no'
+    user: '1000:1000'
+    working_dir: /app
+    environment:
+      HARNESS_DEBUG: '1'
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/verify:/verify:ro
+    # 命令写文件不内联：compose 会把 $rc 之类当自己的变量插值成空串
+    command:
+      - sh
+      - /verify/verify-l2.sh
