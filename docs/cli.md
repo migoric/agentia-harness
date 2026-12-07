@@ -98,6 +98,13 @@ harness rsi doctor      开跑前体检：锁 / 采纳中间态 / 待批队列 /
                         （有阻塞项 exit 1；不花一分钱、不需要模型凭据）
 harness rsi status      采纳历史
 harness rsi ledger      决策账本：预测 vs 实际结果（--json 输出）
+harness rsi evidence    历次改动的成本与产出排成一张表：每轮失败数 / 验了几条 / 采纳 /
+                        翻转几条 / 留出集结论 / token / 美元，外加「每美元翻转数」
+                        （只按**读数完整**的轮次算比值；下界标 `~`。只读，不需要凭据）
+harness rsi probe       把判定链在一组固定输入上跑一遍，逐条核对结论（7 条：5 条必须拒、
+                        2 条必须放行 —— 后者防「什么都拒」的退化）。零成本、不调模型，
+                        所以能在**部署产物**上重跑：不一致就说明打包/编译出了问题
+                        退出码：有一条不符就是 1
 harness rsi journal     采纳日志（--json 输出）；中途崩过留下的半截末行会指出
   --repair              截掉半截末行（先备份；截完必须能读通，中间行坏了不修）
 harness rsi --watch     常驻推进轮次（单实例锁 + 心跳 + 节流；写权限只在进程里）
@@ -122,6 +129,10 @@ harness rsi case draft --mode <模式id>          对**某个失败模式下的�
                         红跑那一行、绿跑全部数据行（见 rsi.md「参数化模板」）
                         退出码：至少一条 verified 才是 0
 harness rsi case list                           看草稿与它们的红绿结论
+harness rsi case audit                          现有用例靠什么判对错：按「环境观测 / 可执行观测 /
+                                                软判据 / 只判没崩」分级，给出硬判据覆盖率
+                                                （低于 60% 会说清「剩下多少条在假绿」；
+                                                一条硬判据都没有时退出码 1）
 harness rsi case promote <名字>                  把 verified 的草稿提升成留出集（分配下一批 phase）
 harness rsi propose --from <json>  登记手写 L1 提案（不调模型）
 harness rsi accept --from <json>   手写提案也过完整验证门才采纳
