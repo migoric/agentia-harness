@@ -1,0 +1,28 @@
+# 一次性容器：在真机上读真实工作区（策略与 verify-probe 一样，只读挂载）。
+#
+#   unc docker compose up --name agentia-real-read \
+#     --path /volume1/docker/agentia-harness-nas/real-read \
+#     --from-file deploy/nas/docker-compose.real-read.yaml --run --yes
+#
+# 单次：重跑先 `compose delete agentia-real-read --yes`（`up` 不接受同名项目）。
+#
+# `/workspace` 挂 **ro**：这两条命令按契约只读，挂只读就是让契约在真机上受检验
+# （真要写的话会 EROFS 立刻炸，而不是悄悄改动运营数据）。
+
+name: agentia-real-read
+
+services:
+  read:
+    image: node:22-alpine
+    restart: 'no'
+    user: '1000:1000'
+    working_dir: /app
+    environment:
+      HARNESS_WORKSPACE: /workspace
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-nas/workspace:/workspace:ro
+      - /volume1/docker/agentia-harness-rsi/verify:/verify:ro
+    command:
+      - sh
+      - /verify/verify-real.sh

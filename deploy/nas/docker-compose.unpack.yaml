@@ -1,0 +1,44 @@
+# 一次性容器：在宿主侧把运行时包解到 ./app（**保留容器里那段判据脚本**的等价动作）。
+#
+# 为什么需要它（2026-12-07 实测，写进 docs/deploy.md）：
+#   宿主上的 `app.tar.gz` 是**单文件** bind mount。上传工具是「写新文件再改名」的
+#   原子替换 ⇒ inode 变了，但已存在的 harness 容器仍指着旧 inode：
+#   `docker compose restart` 只重启进程、不重建容器（container_id 不变），
+#   于是容器里 `/tmp/app.tar.gz -nt /app/.bundle-stamp` 一直判假，
+#   重启多少次都跑旧代码。上一次 0.8.x 能「restart 就生效」是因为那次上传没换 inode。
+#
+# 修法（两条都要）：先把 dist 换成新包，再 touch 戳；戳比容器内那份旧包新，
+# 容器就不会用旧包把新 dist 覆盖回去。真要修根因得把包放进**目录挂载**
+# （`./bundles:/bundles:ro`），那需要在 NAS 上重建该项目（compose up 不接受同名项目）。
+#
+#   unc docker compose up --name agentia-unpack \
+#     --path /volume1/docker/agentia-harness-nas/unpack \
+#     --from-file deploy/nas/docker-compose.unpack.yaml --run --yes
+#
+# 顺序：先 `unc docker stop <harness 容器>`（dist 被 rm -rf 时不能有进程在用）→ 跑本容器
+# → `unc docker start`。名字是**单次**的：下次要用先 `compose delete agentia-unpack --yes`
+# （只删项目与容器，宿主目录不动），否则 `up` 报 2054。
+
+name: agentia-unpack
+
+services:
+  unpack:
+    image: node:22-alpine
+    restart: 'no'
+    # 与 harness 同一个 uid，解出来的文件所有权才不会被换成 root
+    user: '1000:1000'
+    working_dir: /app
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app
+      - /volume1/docker/agentia-harness-nas/app.tar.gz:/tmp/app.tar.gz:ro
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        echo "包：$(stat -c '%s bytes · %y' /tmp/app.tar.gz)"
+        echo "旧：$(cat /app/dist/BUILD)"
+        rm -rf /app/dist
+        tar -xzf /tmp/app.tar.gz -C /app
+        touch /app/.bundle-stamp
+        echo "新：$(cat /app/dist/BUILD)"
