@@ -12,7 +12,7 @@ import { attribute, collectFailures } from './detect/attribute.js';
 import { audienceFrom } from './propose/audience.js';
 import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from './types.js';
 import { DEFAULT_ABLATE_GAIN } from './verify/ablate.js';
-import { whyNotWorthAccepting } from './verify/verify.js';
+import { attributionNoteOf, whyNotWorthAccepting } from './verify/verify.js';
 
 /**
  * 一轮 RSI —— 五步编排。
@@ -188,9 +188,14 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     spending,
     whyReject,
     dryRun,
-    shrinkNote: shrink.required
-      ? `简化轮（${shrink.reason ?? '配额到期'}）—— 采纳标准是"更小"，不是"变好"`
-      : undefined,
+    // 两条「不是靠变好换来的」收益各自带一句话进 journal：简化轮换的是「更小」，
+    // 可诊断性换的是「下一轮能定位」。合起来写是因为 `acceptProposal` 只有一个后缀位
+    shrinkNote: suffixOf([
+      shrink.required
+        ? `简化轮（${shrink.reason ?? '配额到期'}）—— 采纳标准是"更小"，不是"变好"`
+        : undefined,
+      run.winner === undefined ? undefined : attributionNoteOf(run.winner),
+    ]),
   });
 
   return sink.finish(() =>
@@ -230,3 +235,9 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
 // 轮次记录的读写都在 `cycles.ts`（那一侧是「记录长什么样」的唯一定义处，
 // 读写分家时 schema 与版本迁移迟早会对不上）。这里 re-export 保持既有导入面不变。
 export { makeCycleId, writeCycle } from './record/cycles.js';
+
+/** 把几条可能缺席的理由拼成一句；全缺席就是 `undefined`（不是空串） */
+function suffixOf(parts: readonly (string | undefined)[]): string | undefined {
+  const kept = parts.filter((s): s is string => s !== undefined && s !== '');
+  return kept.length === 0 ? undefined : kept.join('；');
+}

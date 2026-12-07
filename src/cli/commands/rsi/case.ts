@@ -1,4 +1,5 @@
 import { HarnessError } from '../../../errors.js';
+import { auditCases } from '../../../rsi/case/audit.js';
 import {
   type CaseDraftOutcome,
   type DraftBlame,
@@ -33,13 +34,15 @@ export async function rsiCaseCommand(
   if (action === undefined) {
     throw new HarnessError(
       'config.invalid',
-      '用法：harness rsi case <draft|list|promote>\n' +
+      '用法：harness rsi case <draft|list|promote|audit>\n' +
         '  draft --case <名字>[,<名字>]   从最近一次采纳起草断言（红绿双跑，不通过不留下）\n' +
         '  draft --mode <模式id>          对某个失败模式下的**所有**失败用例一次起草\n' +
         '  list                            看草稿与它们的红绿结论\n' +
+        '  audit                           看现有用例靠什么判对错（硬判据 / 文本匹配 / 只判没崩）\n' +
         '  promote <名字>                  把 verified 的草稿提升进 evals/（留出集+批次）',
     );
   }
+  if (action === 'audit') return auditCommand(ctx);
   if (action === 'list') return listCommand(ctx);
   if (action === 'promote') {
     if (name === undefined) {
@@ -215,4 +218,40 @@ function renderOutcome(o: CaseDraftOutcome): void {
   for (const a of o.assertions) say(`    + ${a}`);
   if (o.rationale !== undefined && o.rationale !== '') say(`    理由：${o.rationale}`);
   if (o.path !== undefined) say(`    → ${o.path}`);
+}
+
+/**
+ * `rsi case audit` —— 现有用例靠什么判对错。
+ *
+ * 只读、零成本，且**不判用例的对错**：它回答的是「这份用例集有多少条能在改措辞时
+ * 还抓得住错」。`-` 前缀标出软判据（文本匹配 / 只判没崩），因为那两类正是假绿的来源。
+ */
+function auditCommand(ctx: CliContext): number {
+  const report = auditCases(ctx.config.evalsDir);
+  if (boolFlag(ctx.flags, 'json')) {
+    json(report);
+    return report.hardRate > 0 ? 0 : 1;
+  }
+  if (report.total === 0) {
+    say(report.verdict);
+    return 1;
+  }
+  for (const c of report.cases) {
+    const soft = c.strength === '软判据' || c.strength === '只判没崩';
+    say(
+      `${soft ? '-' : '+'} ${c.name.padEnd(24)} ${c.strength.padEnd(6)} [${c.split}]  ` +
+        c.basis.join(' + '),
+    );
+    if (c.note !== undefined) say(`    ${c.note}`);
+  }
+  say('');
+  say(
+    ['环境观测', '可执行观测', '软判据', '只判没崩']
+      .map((s) => `${s} ${report.counts[s as keyof typeof report.counts]}`)
+      .join(' · '),
+  );
+  say(report.verdict);
+  // 退出码：有硬判据就算过。全软判据的工程不该看起来「一切正常」——
+  // 它的通过率撑不起 RSI 的采纳判据，而那件事只有在这里才会被明说
+  return report.hardRate > 0 ? 0 : 1;
 }

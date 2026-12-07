@@ -3,6 +3,7 @@ import type { StruggleSummary } from '../evals/run/struggle.js';
 import type { EvalReport } from '../evals/types.js';
 import type { CodeJournal } from './code/types.js';
 import type { ChangeManifest } from './record/change-manifest.js';
+import type { AttributionGain } from './verify/attribution.js';
 
 // CycleReport 在 cycle-report.ts（同一先例：400 行守卫 + 它是全仓注释密度最高的类型）
 export type { CycleReport } from './cycle/cycle-report.js';
@@ -312,6 +313,16 @@ export interface VerifyOutcome {
    * 同一件事两处维护，而对判据来说「有没有这个字段」才是全部信息。
    */
   readonly holdoutSkipped?: string | undefined;
+  /**
+   * 可归因率的读数（见 `verify/attribution.ts`）—— 只在这一轮**基线存在失败用例**时给。
+   *
+   * 它是唯一一条「不修好任何用例也算收益」的采纳依据，所以必须随记录落盘：三个月后
+   * 回看一条「无变化」的采纳，只看 journal 的理由无法判断当时的依据是什么，而这条
+   * 读数会把「哪些失败由定位不到变成定位到」原样留下。
+   *
+   * 缺席 = 那一轮没有失败用例（没什么可归因的），不是「没算」。
+   */
+  readonly attribution?: AttributionGain | undefined;
 }
 
 export type ProposalStatus = 'accepted' | 'rejected';

@@ -60,7 +60,14 @@ import {
  * 只增字段，读侧不必迁移：缺席 = 这一轮没有工程故障（或旧记录）。bump 的意义是
  * **写入侧自证** —— 凭版本号能判断「这份记录分得清『修不了』与『没失败』」。
  */
-export const CYCLE_SCHEMA = 6;
+/**
+ * 7 = 2026-12-07：`verified[]` 里多了一个可选 `attribution`（可归因率读数）。
+ *
+ * 只增字段，读侧不必迁移：`verifyAt` 原样透传，缺席 = 那一轮没有失败用例（没什么
+ * 可归因的），而不是「没算」。bump 的意义仍是**写入侧自证** —— 凭版本号能判断
+ * 「这份记录知道『可诊断性也是一种收益』这件事」。
+ */
+export const CYCLE_SCHEMA = 7;
 
 /**
  * 简化轮记录 —— 这一轮只接受净简化提案时的排期状态。
@@ -102,6 +109,14 @@ export interface CycleRecord {
    */
   readonly tokens?: number | undefined;
   readonly costUsd?: number | undefined;
+  /**
+   * 这个 `costUsd` 是不是**完整**读数（`false` = 下界：至少有一条用例没定价）。
+   *
+   * 读侧此前丢了这个字段，于是「花了 0.007 美元」与「花了 0.007 美元、但还有一条
+   * 用例没定价」在证据表里长得一模一样。比值（每美元翻转数）拿一个下界当分母会
+   * **高估**效率 —— 与报告侧 `costKnown` 是同一条纪律，缺席按「不知道」读。
+   */
+  readonly costKnown?: boolean | undefined;
   readonly shrink?: ShrinkRecord | undefined;
   /** 这一轮用了哪批留出集；缺席 = 没配 / 没走到 / 没验成（三者靠 `holdoutSkipped` 区分） */
   readonly holdoutBatch?: HoldoutBatchRecord | undefined;
@@ -233,6 +248,7 @@ function readCycle(path: string): CycleRecord {
     accepted,
     ...(typeof raw.tokens === 'number' ? { tokens: raw.tokens } : {}),
     ...(typeof raw.costUsd === 'number' ? { costUsd: raw.costUsd } : {}),
+    ...(typeof raw.costKnown === 'boolean' ? { costKnown: raw.costKnown } : {}),
     ...(() => {
       const shrink = shrinkRecordOf(raw.shrink);
       return shrink === undefined ? {} : { shrink };

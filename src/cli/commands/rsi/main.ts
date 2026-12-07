@@ -26,8 +26,10 @@ import { rsiCaseCommand } from './case.js';
 // 回执排版搬到了 `cycle-render.ts`（行数守卫），调用方不用改
 import { renderCycle } from './cycle-render.js';
 import { doctor } from './doctor.js';
+import { rsiEvidenceCommand } from './evidence.js';
 import { journal, ledger, regress, status } from './inspect.js';
 import { acceptFrom, acceptPending, proposeFrom, revert } from './manual.js';
+import { probeCommand } from './probe.js';
 import { announceRecovery } from './recover.js';
 import { watchCommand } from './watch.js';
 
@@ -60,6 +62,10 @@ export async function rsiCommand(
   // 体检不需要模型凭据：它回答的正是「为什么现在跑不起来」，而最常见的原因之一
   // 就是凭据没配 —— 让它卡在同一道闸后面，等于把诊断工具锁在故障里
   if (sub === 'doctor') return doctor(ctx);
+  // 判定链探针同样不需要凭据、也不需要工程：它判的是「给定两份报告，放不放行」。
+  // 排在 `requireModel` 之前的理由与 doctor 一致 —— 一条零成本的判据不该被它要
+  // 检查的那件事锁在门外（而且它要能在部署产物上重跑，见 `probe/probe.ts`）
+  if (sub === 'probe') return probeCommand(ctx);
   // 用法错误先于凭据错误。`--rounds 0` 与「没配 key」都是退出码 2，但先看到哪个
   // 决定人下一步去改什么：报凭据 ⇒ 他去配一个用完才发现参数还是错的 key。
   // 这三条与 `runRounds` 内部那份一致（那里是库 API 直调时的兜底），只是提前一次。
@@ -67,6 +73,9 @@ export async function rsiCommand(
   requireModel(ctx);
   if (sub === 'status') return status(ctx);
   if (sub === 'ledger') return ledger(ctx);
+  // 证据表也只读、也不要凭据：它读的是已经落盘的轮次记录。与 `doctor` 同理 ——
+  // 「这套改动到底值不值」这个问题不该被一个没配 key 的机器挡住
+  if (sub === 'evidence') return rsiEvidenceCommand(ctx);
   if (sub === 'regress') {
     // 只读：不写候选，所以不需要 allowStaging 那道签字。但 `--revert` 会写资产，
     // 所以整条命令还是进锁 —— 与常驻 worker 并发回滚会把它的归因基础拆掉
@@ -90,7 +99,7 @@ export async function rsiCommand(
   if (sub !== undefined) {
     throw new HarnessError(
       'config.invalid',
-      `rsi 没有子命令 "${sub}"（可用: doctor, revert, status, ledger, regress, journal, propose, accept, case）`,
+      `rsi 没有子命令 "${sub}"（可用: doctor, probe, evidence, revert, status, ledger, regress, journal, propose, accept, case）`,
     );
   }
   return cycle(ctx, () => maybeRemoteStage(ctx));
