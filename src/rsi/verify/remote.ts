@@ -21,15 +21,15 @@ import { HarnessError } from '../../errors.js';
 import { atomicWrite } from '../../util/atomic.js';
 import { beginPending, finishPending, readPending, restoreFromPending } from '../record/pending.js';
 import type { Proposal } from '../types.js';
+import { PublishedGuard } from './online-guard.js';
 import {
   assertLive,
   bodyDigest,
-  type PromptsResponse,
   type PromptWire,
   putPrompt,
   readBody,
+  readTable,
   remoteToken,
-  variantQuery,
 } from './prompt-wire.js';
 import { callRemote, type FetchLike, type RemoteCallInit } from './remote-call.js';
 import { renderFile } from './verify.js';
@@ -95,6 +95,8 @@ export class RemoteStager {
   readonly #env: NodeJS.ProcessEnv;
   readonly #timeoutMs: number;
   readonly #signal: AbortSignal | undefined;
+  /** 判据 1（影子期线上不变）。**只在配了变体时存在** —— 单槽模式下改线上就是它的工作 */
+  readonly #guard: PublishedGuard | undefined;
 
   constructor(opts: RemoteStagerOptions) {
     this.#config = opts.config;
@@ -103,8 +105,17 @@ export class RemoteStager {
     this.#env = opts.env ?? process.env;
     this.#timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.#signal = opts.signal;
+    this.#guard =
+      opts.remote.variant === undefined
+        ? undefined
+        : new PublishedGuard(() => readTable(this.#wire(), undefined));
     // 凭据**惰性取**：构造时就要 token 的话，「allowStaging 没开」的用户会先看到
     // 「缺少凭据」—— 于是他去配 token，配完才被告知这条路本来就不许走
+  }
+
+  /** 判据 1 的读写出口。`undefined` = 没配变体，这条判据不适用 */
+  get online(): PublishedGuard | undefined {
+    return this.#guard;
   }
 
   get remote(): RemoteConfig {
@@ -127,17 +138,9 @@ export class RemoteStager {
     // GET 是幂等的：一次 502 / 连接重置不该让整轮 RSI 直接失败
     // 配了变体时读的是**那一套**：三方对账的三方是「服务报的 = 映射文件 = harness 资产」，
     // 而配了变体之后服务此时跑着的（对影子租户而言）就是变体表
-    const res = await this.#call<PromptsResponse>(
-      `${this.#remote.promptsPath}${variantQuery(this.#remote)}`,
-      {
-        method: 'GET',
-        retries: DEFAULT_RETRIES,
-      },
-    );
-    const remoteDigests = new Map<string, string | undefined>();
-    for (const item of res.agents ?? []) {
-      if (item.agent !== undefined) remoteDigests.set(item.agent, item.prompt?.digest);
-    }
+    const remoteDigests = await readTable(this.#wire(), this.#remote.variant);
+    // 判据 1 的基线在**任何写之前**钉住；幂等，stage 起手还会再调一次
+    await this.#guard?.pin();
 
     const rows: PreflightRow[] = [];
     for (const [target, file] of Object.entries(this.#remote.prompts)) {
@@ -202,6 +205,8 @@ export class RemoteStager {
     }
     const body = bodyOf(patched, target);
     const before = bodyDigest(readBody(file));
+    // 判据 1 的基线：必须在**写之前**（幂等，预检已经钉过就只读一次）
+    await this.#guard?.pin();
     const stage = beginPending(this.#config, {
       proposalId: proposal.id,
       target,
@@ -218,6 +223,9 @@ export class RemoteStager {
       remoteWritten = true;
       await this.#reload();
       await this.#assertLive(target, bodyDigest(body));
+      // 判据 1 必须紧跟每一次写：变体名/前缀配错时 assertLive 依然会通过
+      // （它读的就是被写坏的那张表），只有这一条能把「线上被顺带改掉」抓出来
+      await this.#guard?.check();
     } catch (err) {
       await this.#abortStage(stage, remoteWritten);
       throw err;
@@ -234,6 +242,7 @@ export class RemoteStager {
         await this.#putPrompt(target, readFileSync(file, 'utf8'));
         await this.#reload();
         await this.#assertLive(target, before);
+        await this.#guard?.check();
         finishPending(this.#config, stage);
       },
     };
@@ -255,6 +264,8 @@ export class RemoteStager {
     }
     if (plans.length === 0) return;
 
+    // 配了变体时 push 写的是影子槽，线上同样不该动 —— 基线同样要在写之前钉住
+    await this.#guard?.pin();
     const written: typeof plans = [];
     try {
       for (const plan of plans) {
@@ -284,6 +295,7 @@ export class RemoteStager {
     for (const plan of plans) {
       await this.#assertLive(plan.target, bodyDigest(bodyOf(assets, plan.target)));
     }
+    await this.#guard?.check();
   }
 
   /**
@@ -376,16 +388,9 @@ export class RemoteStager {
   }
 }
 
-/** 从资产集里取某个 target 的正文 */
+/** 从资产集里取正文 —— `findAsset`，与预检同一个查找（键：`agent:<名>` / `skill:<名>`） */
 function bodyOf(assets: AssetSet, target: string): string {
-  const [kind, name] = target.split(':', 2);
-  const list = kind === 'agent' ? assets.agents : kind === 'skill' ? assets.skills : undefined;
-  if (list === undefined) {
-    throw new HarnessError('asset.invalid', `不认识的资产目标 "${target}"`);
-  }
-  const found = list.find((a) => a.name === name);
-  if (found === undefined) {
-    throw new HarnessError('asset.missing', `资产集里没有 "${target}"`);
-  }
+  const found = findAsset(assets, target);
+  if (!found) throw new HarnessError('asset.missing', `资产集里没有 "${target}"`);
   return found.body;
 }

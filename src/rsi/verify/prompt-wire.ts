@@ -91,9 +91,43 @@ export async function putPrompt(wire: PromptWire, target: string, text: string):
  * `/admin/prompts?tenant=ops` 这种带参形式，直接拼 `?` 会得到一个坏 URL。
  */
 export function variantQuery(remote: RemoteConfig): string {
-  if (remote.variant === undefined) return '';
-  const sep = remote.promptsPath.includes('?') ? '&' : '?';
-  return `${sep}variant=${encodeURIComponent(remote.variant)}`;
+  return queryOf(remote.promptsPath, remote.variant);
+}
+
+/** `variant === undefined` 就是**已发布那张表**（线上服务真正跑的那份） */
+function queryOf(promptsPath: string, variant: string | undefined): string {
+  if (variant === undefined) return '';
+  const sep = promptsPath.includes('?') ? '&' : '?';
+  return `${sep}variant=${encodeURIComponent(variant)}`;
+}
+
+/**
+ * 整张表的路径。**变体必须显式传**：不传就是已发布那张 —— 判据 1（线上不变）要读的
+ * 正是它，而当时的 `remote` 里 `variant` 是有值的，所以不能从配置推。
+ */
+export function tablePath(remote: RemoteConfig, variant?: string): string {
+  return `${remote.promptsPath}${queryOf(remote.promptsPath, variant)}`;
+}
+
+/** 一张表的快照：agent → 正文 digest（`undefined` = 服务报了这个 agent 但没有文件提示词） */
+export type TableSnapshot = ReadonlyMap<string, string | undefined>;
+
+/**
+ * 读一整张表。
+ *
+ * 与 `assertLive` 分开是因为用途不同：那个问「候选生效了吗」（对单个 agent 断言），
+ * 这个问「这张表和刚才比变了吗」（要整张，否则新增/消失的 agent 会被漏掉）。
+ */
+export async function readTable(wire: PromptWire, variant?: string): Promise<TableSnapshot> {
+  const res = await wire.call<PromptsResponse>(tablePath(wire.remote, variant), {
+    method: 'GET',
+    retries: wire.retries,
+  });
+  const out = new Map<string, string | undefined>();
+  for (const item of res.agents ?? []) {
+    if (item.agent !== undefined) out.set(item.agent, item.prompt?.digest);
+  }
+  return out;
 }
 
 /**
@@ -109,12 +143,7 @@ export async function assertLive(
 ): Promise<void> {
   // 读哪张表要跟着写哪张表：配了变体时服务把两套 digest 都报得出来，读错了就会
   // 「写入影子、核对线上」—— 于是每次断言都失败，或者更糟：线上碰巧等于候选时假通过
-  const res = await wire.call<PromptsResponse>(
-    `${wire.remote.promptsPath}${variantQuery(wire.remote)}`,
-    { method: 'GET', retries: wire.retries },
-  );
-  const agent = agentOf(target);
-  const actual = (res.agents ?? []).find((a) => a.agent === agent)?.prompt?.digest;
+  const actual = (await readTable(wire, wire.remote.variant)).get(agentOf(target));
   if (expected !== undefined && actual === expected) return;
   throw new HarnessError(
     'rsi.no_signal',

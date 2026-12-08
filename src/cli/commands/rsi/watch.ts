@@ -99,6 +99,10 @@ export async function watchCommand(
     // 与磁盘不一致的账本去跑基线，而基线结果看起来完全正常
     announceRecovery(ctx.config);
     const remote = await makeRemote();
+    // 判据 1 的起手读数（没配变体时是 undefined）。常驻形态更需要它：这个进程会连跑
+    // 许多轮，「线上全程未变」只有在开跑前钉住过一次才有意义
+    const onlinePinned = remote?.onlineNote();
+    if (onlinePinned !== undefined) say(onlinePinned);
 
     const controller = new AbortController();
     const stop = (sig: string): void => {
@@ -199,6 +203,11 @@ export async function watchCommand(
         return tick;
       },
     });
+
+    // 判据 1 的收工核对：变体隔离没生效时它会抛 —— 一个跑了一夜的 worker 若把线上
+    // 改成了候选，停手时必须让这件事出现在退出路径上，而不是只留在某一轮的回执里
+    const onlineDone = remote === undefined ? undefined : await remote.verifyOnline();
+    if (onlineDone !== undefined) say(onlineDone);
 
     say(
       `\nworker 停止：${stopReasonText(report.stopReason)}；共 ${report.rounds} 轮，有推进 ${report.acceptedRounds} 轮` +

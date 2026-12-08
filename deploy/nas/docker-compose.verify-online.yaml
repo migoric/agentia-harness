@@ -1,0 +1,24 @@
+# 一次性容器：在真机产物上验**判据 1**（影子期线上摘要不变）。
+#
+# 与 verify-probe 同一套只读挂载：`/app` 是看板正在跑的那份产物，`/verify` 是脚本目录。
+# 与它不同的是这一验要在容器里**起一个小 HTTP 服务**冒充 `/admin/prompts`（判据 1 只在
+# 「真有一次写」时才看得出真假，纯判定命令碰不到网络），所以给了一个可写的 /tmp。
+#
+#   unc docker compose up --name agentia-verify-online \
+#     --path /volume1/docker/agentia-harness-rsi/verify \
+#     --from-file deploy/nas/docker-compose.verify-online.yaml --run --yes
+
+name: agentia-verify-online
+
+services:
+  verify:
+    image: node:22-alpine
+    restart: 'no'
+    user: '1000:1000'
+    working_dir: /app
+    volumes:
+      - /volume1/docker/agentia-harness-nas/app:/app:ro
+      - /volume1/docker/agentia-harness-rsi/verify:/verify:ro
+    command:
+      - node
+      - /verify/verify-online.mjs

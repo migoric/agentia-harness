@@ -35,6 +35,13 @@ export interface RemoteStage {
    * 才发现 stage 抛「没为它指定文件」，钱已经花了，而通过率是假的。
    */
   canStage(target: string): boolean;
+  /**
+   * 判据 1 的读数（影子期线上不受影响）：起手「已钉住」与收工「全程未变」各一行。
+   * 没配 `remote.variant` 时是 `undefined` —— 那时改线上就是这条路的工作，这条判据不适用。
+   */
+  onlineNote(): string | undefined;
+  /** 收工核对：线上摘要变了就抛，没变返回那一行读数 */
+  verifyOnline(): Promise<string | undefined>;
 }
 
 /**
@@ -117,6 +124,8 @@ export async function maybeRemoteStage(
     stage: async ({ proposal, patched }) => (await stager.stage(proposal, patched)).restore,
     push: (assets) => stager.push(assets),
     canStage: (target) => remote.prompts[target] !== undefined,
+    onlineNote: () => stager.online?.pinnedNote(),
+    verifyOnline: () => stager.online?.verify() ?? Promise.resolve(undefined),
   };
 }
 

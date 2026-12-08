@@ -126,6 +126,11 @@ async function runCycleCommand(
   // 锁在手上、还没开始花钱：先修上一次的中间态（资产已改但账本缺条目）
   announceRecovery(ctx.config);
   const remote = await makeRemote();
+  const asJson = boolFlag(ctx.flags, 'json');
+  // 判据 1 的起手读数：钉住的时点在预检（任何写之前）。开跑前就把它印出来，是因为
+  // 人需要先看到「钉的是哪几个 digest」—— 只有事后那句「全程未变」时，读者无从核对
+  const onlinePinned = remote?.onlineNote();
+  if (!asJson && onlinePinned !== undefined) say(onlinePinned);
   const rounds = roundsFlag(ctx);
   const maxModes = numFlag(ctx.flags, 'max-modes');
   const maxVerify = numFlag(ctx.flags, 'max-verify');
@@ -173,7 +178,6 @@ async function runCycleCommand(
       if (low !== undefined) warn(low);
     }
   }
-  const asJson = boolFlag(ctx.flags, 'json');
 
   const result = await runRounds({
     config: ctx.config,
@@ -225,6 +229,10 @@ async function runCycleCommand(
         }),
   });
 
+  // 判据 1 的收工核对：每次 stage/restore 之后都核过，这一次补的是「最后一轮还原 → 收工」
+  // 那段窗口（含采纳后的 push）。影子期线上被改了这一轮就不能算数，所以它抛错而不是只警告
+  const onlineDone = remote === undefined ? undefined : await remote.verifyOnline();
+
   if (asJson) {
     json(rounds === 1 ? result.rounds[0] : result);
   } else if (rounds > 1) {
@@ -244,6 +252,8 @@ async function runCycleCommand(
       say(`累计 token ${result.tokens} / ${maxTokens}`);
     }
   }
+
+  if (!asJson && onlineDone !== undefined) say(`\n${onlineDone}`);
 
   // 「没有失败样本」是正常状态（资产已经够了），不能算失败 —— 否则全绿的仓
   // 跑一次 RSI 就红，CI 会教人忽略这个退出码。
