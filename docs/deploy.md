@@ -1379,3 +1379,85 @@ ok   样板用例被算成软判据，退出码 1
 
 一次性项目用完就删（`compose delete <name> --yes`，只删项目与容器，不碰宿主目录）；
 `agentia-verify-probe` 也一并删掉，下次 `up` 才不会撞 `2054`。
+
+### 判据 1 的产物侧复核（0.11.4 · 2026-12-08 01:27Z，零成本）
+
+这一轮补的是**影子期线上不受影响**那条判据（`src/rsi/verify/online-guard.ts`）。它只在
+「真有一次写」时才看得出真假，而 `rsi probe` 那类纯判定命令碰不到网络，所以另开了一个
+一次性容器：里面起一个小 HTTP 服务冒充 `/admin/prompts` + `/admin/reload`，用 `/app/dist`
+里**部署出去的那份** `RemoteStager` 走一遍 stage / restore。
+
+包：`app.tar.gz` 2,666,193 B（2.5 MB）· 1,586 条目 · 992 个 `dist/` 文件 · 591 个
+`node_modules/` 条目（只有 `@migor/agentia@0.11.3`、`@migor/agentia-pg@0.11.3`、`pg*`，
+4.6 MB，无 `.node`）。工作区不动。
+
+```
+旧：0.11.4 81de824 clean agentia@0.11.3 2026-12-07T15:10:38.770Z
+新：0.11.4 0c3a076 clean agentia@0.11.3 2026-12-08T01:27:39.219Z
+```
+
+#### 两条新坑
+
+**① 同名 compose 项目没删，`up` 会静默复用旧容器。** 这一步返回 `success: false`，但
+`docker ps` 里那个同名容器还在（EXITED），于是 `docker logs <名字>` 读到的是**上一轮的
+输出** —— 日志开头的构建身份还是 `81de824`，差点把旧读数当成新读数。判据很简单：
+**先看日志第一行的构建身份**，它对不上就是读错了容器；顺序上永远先
+`compose delete <名字> --yes` 再 `up`。
+
+**② NAS 上的 `agentia-service` 是 `prompts:ro` 挂载**，所以那边的 staging 只能走到
+「写本地 + 重载」为止（`PUT /admin/prompts` 会 EROFS）。影子租户那条路要求可写，因此
+**本轮的跨仓契约是在本机用 service 源码 + 可写 prompts 验的**（`npm run e2e:variant`），
+不是 NAS。NAS 那一套是「只验读与重载」的验证机，这一点以前写在 service 的 compose 注释里，
+这里再记一次，免得下次误以为可以在那儿跑 `rsi --remote`。
+
+#### 三条读数（全过）
+
+```
+# 回归：四条口子（判据/证据表/盘点）在 0c3a076 上仍然全过
+构建身份: 0.11.4 0c3a076 clean agentia@0.11.3 2026-12-08T01:27:39.219Z
+ok 7 条语料 / 全部相符 / 必须放行的对照 >= 2 / 无异常 / CLI 退出码 0
+ok 空工程 => 「先跑一轮」，退出码 0
+ok 样板用例被算成软判据，退出码 1
+
+# 新增：判据 1（deploy/nas/verify-online.mjs）
+ok 预检就把线上摘要钉住
+ok stage + restore 后线上未变
+ok 线上文件字节不变（影子槽才是被写的那个）
+ok 影子槽已被 restore 还原
+ok 候选落到线上时 stage 抛错（结论作废）
+ok 报错明说这一轮不能算数
+ok 中止路径把线上写回原字节
+结论: 全部通过（rc=0）
+```
+
+两个模式缺一不可：只验「正常模式」，把守卫整段删掉也全绿；只验「服务忽略 `?variant=`」，
+一个「永远抛错」的实现同样满分。
+
+`/health`（内网直连）：
+
+```
+200 {"ok":true,"agent":"main@1","assets":"219f21636d3e","assetsOnDisk":"219f21636d3e",
+     "assetDrift":false,"queued":0,"maxQueue":8,"auth":"key",
+     "store":{"backend":"postgres"},"uptimeMs":67928}
+```
+
+`uptimeMs` 约 68 s，与这次 `start` 相符；`assetDrift: false` 说明资产指纹与盘上一致
+（这一轮没动工作区，符合预期）。
+
+一次性项目都删了（`agentia-unpack` / `agentia-verify-probe` / `agentia-verify-online`）。
+
+#### 跨仓契约（本机，`npm run e2e:variant`）
+
+真起一个 `agentia-service`（tsx 跑源码、`variants.shadow.tenants=["eval-"]`），产物侧
+`RemoteStager` 打真 HTTP：
+
+```
+ok 预检三方一致（服务影子表 = 映射文件 = harness 资产）
+ok 判据 1：基线已钉住线上那张表
+ok 判据 2：影子表 digest = 候选（服务真的换表了）
+ok 判据 1：stage 期间线上 digest 未变
+ok 还原后线上仍是基线 / 影子槽回到基线
+ok 线上那份文件字节不变（写的是 variants/shadow 下那份）
+```
+
+它守的是两个仓**之间**那条缝：正文指纹算法差一位，预检就永远报漂移，而两边的测试全绿。
