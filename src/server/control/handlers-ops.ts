@@ -11,6 +11,7 @@ import { readAudit, recordAudit } from './audit.js';
 import { clearCookie } from './auth.js';
 import { goldView, saveGold } from './gold.js';
 import { handleBenchRoute } from './handlers-bench.js';
+import { handleDatasetRoute } from './handlers-datasets.js';
 import { handleLoopRoute } from './handlers-loop.js';
 import { type Call, ok, type Reply } from './runtime.js';
 
@@ -21,6 +22,9 @@ export async function handleOpsRoute(route: RouteDef, call: Call): Promise<Reply
   if (path === '/api/loop' || path.startsWith('/api/loop/')) return handleLoopRoute(route, call);
   if (path === '/api/benchmark' || path.startsWith('/api/benchmark/')) {
     return handleBenchRoute(route, call);
+  }
+  if (path === '/api/datasets' || path.startsWith('/api/datasets/')) {
+    return handleDatasetRoute(route, call);
   }
   if (path.startsWith('/api/jobs')) return jobsRoute(route, call);
   if (path.startsWith('/api/approvals')) return approvalsRoute(route, call);
@@ -64,7 +68,7 @@ function jobsRoute(route: RouteDef, call: Call): Reply {
     if (kind === '')
       throw new HarnessError(
         'control.invalid',
-        '需要 kind（eval / rsi / regress / draft / benchmark）',
+        '需要 kind（eval / rsi / regress / draft / benchmark / dataset）',
       );
     const raw = (body.params ?? {}) as Record<string, unknown>;
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {

@@ -129,11 +129,22 @@ export interface EvalCase {
    */
   readonly variants?: string | undefined;
   /**
-   * 模板身份（只有 `variants` 展开的行有）：草案要改模板，`key` 用来对上失败的那一行。
+   * 仓库级数据集名（frontmatter `dataset: refunds`）：按 `evals/datasets/refunds/rows.csv`
+   * 的行展开，语义与 `variants` 相同（名字带主键、占位符替换），但数据源是共享资产。
+   * 与 `variants` 互斥；行值变化经展开进入用例集指纹。
+   */
+  readonly dataset?: string | undefined;
+  /**
+   * 模板身份（只有 `variants` / `dataset` 展开的行有）：草案要改模板，`key` 用来对上失败的那一行。
    * 展开对下游透明是刻意的，唯一例外是自动产生判据 —— 见 `case/draft-variants.ts`。
    */
   readonly template?:
-    | { readonly name: string; readonly path: string; readonly key: string }
+    | {
+        readonly name: string;
+        readonly path: string;
+        readonly key: string;
+        readonly dataset?: string | undefined;
+      }
     | undefined;
   /**
    * 评分清单（frontmatter `judge: rubrics/refund.md`，加载期读成 `Rubric`）。

@@ -15,6 +15,8 @@ import { reportsDir } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import { runBenchmark } from '../../evals/bench/run.js';
 import type { BenchParams } from '../../evals/bench/types.js';
+import { runDataset } from '../../evals/dataset/run.js';
+import type { DatasetRunParams } from '../../evals/dataset/types.js';
 import type { JudgeSettings } from '../../evals/judge/judge-gate.js';
 import { appendRun } from '../../evals/report/history.js';
 import { assertCasesExist, runSuite } from '../../evals/run/run.js';
@@ -334,6 +336,53 @@ export async function runBenchmarkJob(base: RunBase, p: BenchParams): Promise<Jo
         ...(r.p95Ms !== undefined ? { p95Ms: r.p95Ms } : {}),
         ...(r.error !== undefined ? { error: r.error } : {}),
       })),
+    },
+  };
+}
+
+export interface DatasetJobParams extends DatasetRunParams {
+  readonly name: string;
+}
+
+/**
+ * 数据集采集任务：按行跑 agent 收集输出，落 `.workspace/datasets/<name>/runs/`。
+ * `ok` = 整次采集完成（至少一行正常收尾）；回答对不对由人工标注另判。
+ */
+export async function runDatasetJob(base: RunBase, p: DatasetJobParams): Promise<JobResult> {
+  const runId = `ds-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+  const { name, ...params } = p;
+  const run = await runDataset({
+    config: base.config,
+    assets: base.assets,
+    name,
+    params,
+    requestedBy: base.requestedBy ?? 'web',
+    runId,
+    ...(base.jobId !== undefined ? { jobId: base.jobId } : {}),
+    ...(base.agent !== undefined ? { agent: base.agent } : {}),
+    ...(base.client !== undefined ? { client: base.client } : {}),
+    ...(base.signal !== undefined ? { signal: base.signal } : {}),
+    ...(base.onProgress !== undefined ? { onProgress: base.onProgress } : {}),
+  });
+  const okRows = run.rows.filter((r) => r.status === 'ok').length;
+  const costKnown = run.rows.every((r) => r.costKnown);
+  const costUsd = run.rows.reduce((n, r) => n + (r.costUsd ?? 0), 0);
+  return {
+    ok: run.status === 'done',
+    summary: {
+      runId: run.id,
+      dataset: run.dataset,
+      status: run.status,
+      stopReason: run.stopReason ?? 'completed',
+      planned: run.rowKeys.length,
+      rows: run.rows.length,
+      ok: okRows,
+      failed: run.rows.filter((r) => r.status === 'failed').length,
+      cancelled: run.rows.filter((r) => r.status === 'cancelled').length,
+      tokens: run.rows.reduce((n, r) => n + r.tokens, 0),
+      costUsd: costKnown ? costUsd : null,
+      costKnown,
+      ...(run.error !== undefined ? { error: run.error } : {}),
     },
   };
 }

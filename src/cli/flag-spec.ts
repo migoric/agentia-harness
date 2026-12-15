@@ -29,6 +29,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'judge',
   ],
   benchmark: ['models', 'agents', 'only', 'repeat', 'concurrency', 'timeout', 'retries', 'judge'],
+  dataset: ['only', 'concurrency', 'timeout', 'retries'],
   report: ['max-token-growth', 'max-cost-growth', 'allow-case-set-change', 'no-history'],
   trace: ['tail'],
   diff: ['tail'],

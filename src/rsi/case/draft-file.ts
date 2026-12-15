@@ -175,8 +175,11 @@ export function renderDraft(
   }
   // 参数化模板（C2）：草稿住在 `_drafts/` 下，而 CSV 在模板旁边 —— 照抄模板里的相对
   // 路径会从草稿目录解析、指向一个不存在的文件。先写绝对路径；`promoteDraft` 把文件
-  // 搬进 `evals/` 时会改回相对写法（那份是要进仓库的，不该带本机绝对路径）
-  if (base.variants !== undefined) {
+  // 搬进 `evals/` 时会改回相对写法（那份是要进仓库的，不该带本机绝对路径）。
+  // `dataset` 按名字引用仓库级资产，草稿与正式用例按同一路径解析，照写名字即可
+  if (base.dataset !== undefined) {
+    head.push(`dataset: ${base.dataset}`);
+  } else if (base.variants !== undefined) {
     head.push(`variants: ${resolve(dirname(base.path), base.variants)}`);
   }
   for (const [key, values] of Object.entries(assertions)) {

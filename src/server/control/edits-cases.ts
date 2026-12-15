@@ -15,6 +15,7 @@ import { discoverAssets } from '../../assets/discover.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { reportsDir } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { datasetsDirOf } from '../../evals/case/dataset.js';
 import { harvestCase } from '../../evals/case/harvest.js';
 import { loadCaseTextExpanded, loadEvalCases } from '../../evals/case/load.js';
 import type { EvalCase } from '../../evals/types.js';
@@ -116,7 +117,7 @@ function checkCaseText(
   const errors: string[] = [];
   let cases: EvalCase[] = [];
   try {
-    cases = loadCaseTextExpanded(text, target);
+    cases = loadCaseTextExpanded(text, target, datasetsDirOf(config.evalsDir));
   } catch (e) {
     errors.push(e instanceof Error ? e.message : String(e));
     return { errors, cases };

@@ -55,6 +55,7 @@ evals/types.ts              ← 共享词汇：一条用例、一份报告的形
   report/   跑完说了什么：聚合、路由分片、train/holdout 拆分、历史账本
   run/      怎么跑：装配一轮、单次运行、重复采样、断言、挣扎信号
   bench/    多臂同台：同一套冻结用例上多模型 × 多 agent 的跑分榜（复用 runSuite，不碰 gate）
+  dataset/  按行采集：数据集跑输出 → 人工 pass/fail 标注 → 失败行回流成用例（只产读数，不碰 gate）
   gate/     该不该否决：判据表、显著性与样本视图、按历史改写的那一条
 ```
 
@@ -62,11 +63,16 @@ evals/types.ts              ← 共享词汇：一条用例、一份报告的形
 `report/` 的 `summarize()`，不是因为报告比运行早发生。八条断言在
 `tests/architecture.test.ts`，越界即红。
 
-- `evals/` 根目录只放 `types.ts`。新模块落到上面六个之一。
+- `evals/` 根目录只放 `types.ts`（源数据集的解析/展开/指纹住在 `case/dataset.ts` + `case/expand.ts`：
+  用例的 `dataset:` 引用在加载期展开，数据行变化因此进入 `caseSetFingerprint`）。新模块落到上面七个之一。
 - 子域之间**只许向下依赖**。要共用形状就写进 `evals/types.ts`，不要新开一个横切文件——
   横切文件一旦出现，子域会各自与它耦合，等于没分。
 - `bench/` 排在 `run/` 之上、`gate/` 之下：它编排多臂 `runSuite`（要读用例与报告形状），
   但**不许** import `gate/` —— 跑分是读数，不是判据；它也不写资产，RSI 的写权限碰不到它。
+- `dataset/` 与 `bench/` 同级：它在 `case/`（数据集解析与 `dataset:` 展开）、`run/`（逐行跑
+  `createRunner`）、`report/` 之上，同样**不许** import `gate/` —— 采集只记「agent 正常收尾 /
+  失败 / 取消」，答对没有由人工标注（`labels/`）与回流（`server/control/dataset-ops.ts`）
+  另判，不另立第二套判据。
 - `run/` **不许** import `evals/`。执行层产出 `RunOutcome`/`Trace`，评测台在它之上做判定；
   反过来的症状是「改评测口径，`run/` 跟着编译失败」。两边都要读的 trace 事实
   （`tool-events`、`stop-reason`）住 `run/`。

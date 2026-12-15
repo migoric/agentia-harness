@@ -241,6 +241,13 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
     link: '#/benchmark',
     cta: '看跑分榜',
   });
+  steps.push({
+    kind: '',
+    label: '样本集',
+    text: '行式样本资产（dataset）：按行采集输出 → 人工标注 pass/fail → 失败行回流成用例',
+    link: '#/datasets',
+    cta: '看数据集',
+  });
   return steps;
 }
 

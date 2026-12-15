@@ -5,6 +5,7 @@ import { assertKnownFlags, parseArgs, strFlag } from './cli/args.js';
 import { lockCommand } from './cli/commands/assets.js';
 import { balanceCommand } from './cli/commands/balance.js';
 import { benchmarkCommand } from './cli/commands/benchmark.js';
+import { datasetCommand } from './cli/commands/dataset.js';
 import { dbCommand } from './cli/commands/db.js';
 import { evidenceCommand } from './cli/commands/evidence.js';
 import { harvestCommand } from './cli/commands/harvest.js';
@@ -45,6 +46,14 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --timeout <ms>        单条用例超时（超时按失败记）
     --retries <n>         只对「跑崩了」重试几次
     --judge <模型名>      判官模型（所有 arm 共用同一个；不开就省略）
+  dataset                 数据集：行式样本资产（evals/datasets/<name>/），按行采集输出供标注/回流
+    dataset list          列出现有数据集与最近采集
+    dataset show <name>   看列、行、引用它的用例模板与历史采集
+    dataset run <name>    按数据集的行逐条跑 agent 收集输出（不做断言）
+    --only <a,b>          只采集这些行（行主键）
+    --concurrency <n>     并发采集几行（缺省 1：串行）
+    --timeout <ms>        单行采集超时（超时记失败，不重试）
+    --retries <n>         只对「抛错 / 收尾异常」的行重试几次
   eval                    跑评测集；有失败用例则退出码 1
     --save <文件>         把报告写成 JSON（供 report 命令对比）
     --only <a,b>          只跑这些用例
@@ -206,6 +215,8 @@ async function main(): Promise<number> {
       return runCommand(ctx, args._.join(' ').trim());
     case 'benchmark':
       return benchmarkCommand(ctx);
+    case 'dataset':
+      return datasetCommand(ctx, args._[0], args._[1]);
     case 'eval':
       return evalCommand(ctx);
     case 'report':
@@ -263,6 +274,8 @@ function isUsageError(e: unknown): boolean {
  */
 function needsModel(cmd: string, sub: string | undefined): boolean {
   if (cmd === 'run' || cmd === 'eval' || cmd === 'benchmark' || cmd === 'serve') return true;
+  // `dataset list|show` 只读资产与采集记录；只有 `dataset run` 逐行调模型
+  if (cmd === 'dataset') return sub === 'run';
   // `rsi propose` 只是校验+落盘一份 JSON，不调模型。
   // `accept` 要跑两遍评测；`regress` 要重跑当前全集 —— 漏掉它就会在缺凭据时
   // 把一排 stopReason=error 当成「用例退步」，`--revert` 还会回滚一条正常采纳

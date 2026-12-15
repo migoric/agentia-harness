@@ -5,6 +5,7 @@ const PATHS: Readonly<Record<string, readonly string[]>> = {
   overview: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M3 14h7v7H3z', 'M14 14h7v7h-7z'],
   loop: ['M17 1l4 4-4 4', 'M3 11V9a4 4 0 0 1 4-4h14', 'M7 23l-4-4 4-4', 'M21 13v2a4 4 0 0 1-4 4H3'],
   bench: ['M3 21h18', 'M8 21V9h8v12', 'M4 21v-5h4', 'M16 21v-6h4'],
+  dataset: ['M3 4h18v16H3z', 'M3 9h18', 'M3 15h18', 'M9 4v16'],
   runs: [
     'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
     'M14 2v6h6',

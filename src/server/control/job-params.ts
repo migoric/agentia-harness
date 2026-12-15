@@ -4,11 +4,19 @@
  */
 import { HarnessError } from '../../errors.js';
 import { normalizeBenchParams } from '../../evals/bench/params.js';
+import { normalizeDatasetParams } from '../../evals/dataset/params.js';
 import { parseApprovalLevel, parseKnobLevel } from '../../rsi/propose/knobs.js';
 
-export type JobKind = 'eval' | 'rsi' | 'regress' | 'draft' | 'benchmark';
+export type JobKind = 'eval' | 'rsi' | 'regress' | 'draft' | 'benchmark' | 'dataset';
 
-export const JOB_KINDS: readonly JobKind[] = ['eval', 'rsi', 'regress', 'draft', 'benchmark'];
+export const JOB_KINDS: readonly JobKind[] = [
+  'eval',
+  'rsi',
+  'regress',
+  'draft',
+  'benchmark',
+  'dataset',
+];
 
 export function asKind(kind: string): JobKind {
   if ((JOB_KINDS as readonly string[]).includes(kind)) return kind as JobKind;
@@ -199,6 +207,26 @@ export function normalizeJobParams(
       // control.invalid，让 HTTP 面回 400 而不是当成内部错
       try {
         return { ...normalizeBenchParams(r) };
+      } catch (e) {
+        if (e instanceof HarnessError) throw new HarnessError('control.invalid', e.message);
+        throw e;
+      }
+    }
+    case 'dataset': {
+      // 数据集采集：name 指定数据集，其余走采集参数白名单（与 CLI 同一份口径）；
+      // config.invalid 归一成 control.invalid，让 HTTP 面回 400 而不是 500
+      const allowed = ['name', 'only', 'concurrency', 'timeoutMs', 'retries', 'agent'] as const;
+      onlyKeysOf(r, allowed, kind);
+      const name = strOf(r.name, 'name');
+      if (name === undefined) {
+        throw new HarnessError('control.invalid', 'dataset 任务需要 name（数据集名）');
+      }
+      const raw: Record<string, unknown> = {};
+      for (const k of ['only', 'concurrency', 'timeoutMs', 'retries', 'agent'] as const) {
+        if (r[k] !== undefined) raw[k] = r[k];
+      }
+      try {
+        return { name, ...normalizeDatasetParams(raw) };
       } catch (e) {
         if (e instanceof HarnessError) throw new HarnessError('control.invalid', e.message);
         throw e;

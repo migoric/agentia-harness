@@ -611,6 +611,9 @@ describe('架构守卫', () => {
     // bench 在 run 之上、gate 之下：它编排多臂 runSuite（要读用例与报告形状），
     // 但**不许**碰 gate 的否决权 —— 跑分是读数，不是判据
     bench: 5,
+    // dataset 与 bench 同级：它在 case/run/report 之上（按行跑 agent 收集输出、
+    // 记住采集时的数据集指纹），也只产读数、不碰 gate 的否决权
+    dataset: 5,
     gate: 6,
   };
 

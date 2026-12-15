@@ -337,4 +337,9 @@ body.light .palette{background:rgba(20,26,36,.24)}
 a.chip{text-decoration:none}
 /* 基准跑分：榜里不折行的读数（窄屏让表格横向滚动，不把 label 拆行） */
 .nowrap{white-space:nowrap}
+/* 数据集：逐行结果卡里的任务/输出块复用 taskbox/block；标注按钮沿用 chip 的按下态 */
+.ops-approval .taskbox{margin-top:10px}
+.ops-approval .block{margin-top:10px}
+.ops-approval .ops-form{margin-top:10px}
+.ops-approval .ops-form .chips{margin-top:2px}
 `;

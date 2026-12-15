@@ -4,6 +4,7 @@ import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { datasetsDirOf } from '../../evals/case/dataset.js';
 import { loadCaseFile, loadCaseFileExpanded, loadEvalCases } from '../../evals/case/load.js';
 import type { SuiteTuning } from '../../evals/run/run.js';
 import type { EvalCase } from '../../evals/types.js';
@@ -206,7 +207,8 @@ async function draftOne(args: {
   // 失败类目：`--mode` 给的最准（它来自归因），没给就地规则式推一次。
   // 它只影响提示词给哪一类断言模板（C4），不参与红绿判定 —— 判定永远是事实
   const kind = args.opts.kind ?? inferKind(base, before);
-  const facts = tpl === undefined ? undefined : variantFacts(target);
+  const datasetsDir = datasetsDirOf(opts.config.evalsDir);
+  const facts = tpl === undefined ? undefined : variantFacts(target, datasetsDir);
   // ② 起草。格式跑偏（把解释写进断言行、写了不在白名单里的键）算这一条被拒，
   //    不拖垮整批 —— 同一次运行里其它用例的起草仍然有价值
   let drafted: Awaited<ReturnType<typeof compose>>;
@@ -265,8 +267,8 @@ async function draftOne(args: {
   atomicWrite(draftPath, renderDraft(target, assertions, { split: false }));
   const redCases =
     tpl === undefined
-      ? loadCaseFileExpanded(draftPath)
-      : keyedRow(loadCaseFileExpanded(draftPath), tpl, target.name);
+      ? loadCaseFileExpanded(draftPath, datasetsDir)
+      : keyedRow(loadCaseFileExpanded(draftPath, datasetsDir), tpl, target.name);
   // 评测期抛错（例如断言声明了 `expect_effects` 但工程没有工具桩）不能中断整批起草：
   // 那是一次「这份草稿不可判定」，不是「这次起草跑了」。转成 rejected 并保留原因。
   let red: RunReading;
@@ -280,7 +282,7 @@ async function draftOne(args: {
   // 原断言若在新资产上仍不成立，提升后的用例立刻红，而账本会把这次写成「已验证」。
   // 差别只在绿跑这一侧：红跑的判别力仍由新断言自己承担（那是刻意的）
   atomicWrite(draftPath, renderDraft(target, assertions, { split: true }));
-  const greenCases = loadCaseFileExpanded(draftPath);
+  const greenCases = loadCaseFileExpanded(draftPath, datasetsDir);
   let green: RunReading;
   try {
     green = await runCases(opts, opts.assets, greenCases, true);

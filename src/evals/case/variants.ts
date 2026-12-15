@@ -34,10 +34,20 @@ export function expandVariants(c: EvalCase, readText: (path: string) => string):
   }
   const csvPath = resolve(dirname(c.path), c.variants);
   const rows = parseCsv(readText(csvPath), `${c.path}: variants=${c.variants}`);
+  return expandRows(c, rows, `variants 指向的 ${c.variants}`);
+}
+
+/**
+ * 把「模板 × 行」展开成独立用例 —— `variants` 与 `dataset` 两条数据源共用这一份展开/报错。
+ *
+ * `source` 只进报错文案与占位符缺失提示（`variants 指向的 x.csv` / `dataset "y" 的
+ * rows.csv`），展开语义完全相同：名字带主键、路径带 `#key`、`template` 记模板身份。
+ */
+export function expandRows(c: EvalCase, rows: readonly VariantRow[], source: string): EvalCase[] {
   if (rows.length === 0) {
     throw new HarnessError(
       'eval.invalid',
-      `${c.path}: variants 指向的 ${c.variants} 里只有表头没有数据行 —— 这条用例展开后一条都不剩`,
+      `${c.path}: ${source} 里只有表头没有数据行 —— 这条用例展开后一条都不剩`,
     );
   }
   const seen = new Set<string>();
@@ -45,26 +55,26 @@ export function expandVariants(c: EvalCase, readText: (path: string) => string):
     if (seen.has(row.key)) {
       throw new HarnessError(
         'eval.invalid',
-        `${c.path}: 第一列的值 "${row.key}" 在 ${c.variants} 里重复 —— 展开后会变成两条同名用例`,
+        `${c.path}: 第一列的值 "${row.key}" 在 ${source} 里重复 —— 展开后会变成两条同名用例`,
       );
     }
     seen.add(row.key);
-    return substitute(c, row);
+    return substitute(c, row, source);
   });
 }
 
 /**
- * 没有 `variants` 却写了占位符 ⇒ 报错。
+ * 没有 `variants` / `dataset` 却写了占位符 ⇒ 报错。
  *
  * 这是最容易静默的一种写法：`expect_contains: 订单 {{orderId}}` 在没展开时是一句
  * 字面量断言，它永远失败（正文里不会出现双花括号），而人只会以为「模型又没答对」。
  */
-function checkNoPlaceholder(c: EvalCase): void {
+export function checkNoPlaceholder(c: EvalCase): void {
   const hit = firstPlaceholder(c);
   if (hit !== undefined) {
     throw new HarnessError(
       'eval.invalid',
-      `${c.path}: 出现了占位符 "${hit}" 但没有写 variants —— ` +
+      `${c.path}: 出现了占位符 "${hit}" 但没有写 variants 或 dataset —— ` +
         '它会被当成字面量去匹配，于是这条用例永远失败。要么删掉占位符，要么加 variants: <csv>',
     );
   }
@@ -87,14 +97,14 @@ function firstPlaceholder(c: EvalCase): string | undefined {
   return undefined;
 }
 
-function substitute(c: EvalCase, row: VariantRow): EvalCase {
+function substitute(c: EvalCase, row: VariantRow, source: string): EvalCase {
   const fill = (s: string): string =>
     s.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_m, name: string) => {
       const v = row.cells[name];
       if (v === undefined) {
         throw new HarnessError(
           'eval.invalid',
-          `${c.path}: 占位符 "{{${name}}}" 在 variants 的列里不存在（列有：${Object.keys(row.cells).join(', ')}）`,
+          `${c.path}: 占位符 "{{${name}}}" 在 ${source} 的列里不存在（列有：${Object.keys(row.cells).join(', ')}）`,
         );
       }
       return v;
@@ -118,8 +128,14 @@ function substitute(c: EvalCase, row: VariantRow): EvalCase {
     name: `${c.name}[${row.key}]`,
     // 路径带主键：报错定位要能指回「是哪一行」，否则 20 条用例报同一个文件同一行
     path: `${c.path}#${row.key}`,
-    // 模板身份：下游一律不看它（透明），只有起草器需要 —— 断言要写回模板而不是某一行
-    template: { name: c.name, path: c.path, key: row.key },
+    // 模板身份：下游一律不看它（透明），只有起草器需要 —— 断言要写回模板而不是某一行。
+    // dataset 模板带上数据集名，起草时能照写 `dataset: <name>` 而不是拷一份 CSV 路径
+    template: {
+      name: c.name,
+      path: c.path,
+      key: row.key,
+      ...(c.dataset !== undefined ? { dataset: c.dataset } : {}),
+    },
     task: fill(c.task),
     ...(c.followUps === undefined ? {} : { followUps: c.followUps.map(fill) }),
     ...(c.seed === undefined ? {} : { seed: c.seed.map((a) => fillAssign(a, fill)) }),

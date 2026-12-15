@@ -24,6 +24,7 @@ const NAV: readonly {
   { href: '#/overview', route: 'overview', label: '总览', icon: 'overview' },
   { href: '#/loop', route: 'loop', label: '在线闭环', icon: 'loop' },
   { href: '#/benchmark', route: 'benchmark', label: '基准跑分', icon: 'bench' },
+  { href: '#/datasets', route: 'datasets', label: '数据集', icon: 'dataset' },
   { href: '#/runs', route: 'evidence', label: '证据', icon: 'runs' },
   { href: '#/ops', route: 'ops', label: '操作台', icon: 'ops' },
   { href: '#/system', route: 'system', label: '系统信息', icon: 'system' },

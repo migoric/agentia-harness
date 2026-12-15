@@ -154,6 +154,48 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 `POST /api/benchmark` 走 `benchmark` job（同一条队列 / 工作区锁 / 可取消）。服务重启后记录
 若停在 `running` 而关联 job 已终态或不在内存，读侧按 `failed` 展示而不改文件。
 
+## 数据集（dataset）：行式样本资产 → 采集 → 标注 → 回流
+
+有些能力不是用一条用例钉死，而是用**一批行式样本**反复看模型表现：一份问题清单、
+一批订单、一组输入变体。`dataset` 就是这类数据资产：源数据在 `evals/datasets/<name>/`
+（由人写，`DATASET.md` + `rows.csv`），运行时产物在 `.workspace/datasets/<name>/`
+（`runs/<runId>.json` 与 `labels/<runId>.json`）。
+
+**四条边界**（都是刻意的）：
+
+1. **数据集只存行**（列 + 值），不断言。`DATASET.md` 只认 `name` / `description` / `task`
+   三个 frontmatter 键（`task` 必填，占位符 `{{列}}` 必须都在 `rows.csv` 的列里）；
+   `rows.csv` 第一列是**行主键**（批内唯一），其余列是样本。正文写备注。
+2. **用例用 `dataset: <name>` 引用数据集**：加载期按「模板 × 行」展开，复用 variants 的
+   `{{占位符}}` 语义（`variants` 与 `dataset` 互斥）；展开后的用例名带主键
+   （`模板名[主键]`），模板身份带 `dataset`。**数据行变化进入 `caseSetFingerprint`** ——
+   改一行数据等于换了一份评测集，历史对比与回归门会如实看到差异。
+3. **采集（dataset run）只执行、不判分**：按行逐条跑 agent（每行新建 Runner，避免工具桩
+   世界在并发下串扰），每行区分 `ok`（agent 正常收尾）/ `failed`（抛错、超时、收尾异常）/
+   `cancelled`。行级失败不拖垮整次采集；全部行都没跑成才判整次 `failed`。`ok` 只表示
+   「正常结束」，**不等于答对** —— 回答对不对由人工标注判定，采集器不做断言，否则它就成了
+   第二套判据。跑完一行就整份原子重写 run 文件，页面能看到中间态。
+4. **人工标注与回流**：人给每行标 `pass` / `fail` / `unlabeled` 与可选备注（整份替换 +
+   标注文件指纹乐观锁，两人同时改后保存的那个被 `409` 拦下）；回流把「已标 fail 的行」
+   或显式 `keys` 指定的行写成 `evals/<name>-<key>.md` 用例（`expect_ok: true` + 来源注释，
+   只在文件名不撞车时写入，撞车带 run 后缀、再撞 `409`，**绝不覆盖已有用例**）。回流出的
+   用例只钉住「这行得能正常收尾且包含原任务」；真正的结果类断言（`expect_contains` /
+   `expect_effects` 等）留给人补，别把采集器的沉默当断言。
+
+**落盘与读侧降级**：采集记录与标注分两个文件（采集器每跑完一行重写 run，人随时保存标注；
+放同一个文件只会互相覆盖）。坏文件不炸整页：读侧进 `invalid` / `invalidRuns`；记录仍停在
+`running` 而关联 job 已终态或不在内存（服务重启标 `job.interrupted`）时按 `failed` 展示，
+不改文件。
+
+**入口**：`harness dataset list | show <name> | run <name> [--only a,b] [--concurrency n]
+[--timeout ms] [--retries n] [--json]`（退出码：`0` 整次完成、`1` 全行失败、`2` 参数/数据集错，
+且先于凭据检查）；web 看板 `#/datasets`（列表 + 新建 + 最近采集）、`#/datasets/:name`
+（行表 / 引用模板 / 发起采集 / 源资产编辑）、`#/datasets/:name/runs/:runId`（逐行输出 +
+标注 + 回流 + 取消）；HTTP 面 `GET/POST /api/datasets`、`GET/PUT /api/datasets/:name`、
+`POST /api/datasets/:name/runs`（走 `dataset` job）、`GET /api/datasets/:name/runs/:runId`、
+`PUT /api/datasets/:name/runs/:runId/labels`、`POST /api/datasets/:name/runs/:runId/harvest`
+（细节见 `docs/operations.md`）。
+
 ## 历史与抖动：同一条用例以前是怎么走的
 
 报告是**孤立文件**。两份报告能回答「这次比上次好不好」，回答不了「这条用例本来就是抖的

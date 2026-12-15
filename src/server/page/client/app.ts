@@ -8,6 +8,9 @@ import { BenchView } from './views/bench.js';
 import { BenchDetailView } from './views/bench-detail.js';
 import { CompareView } from './views/compare.js';
 import { CyclesView, CycleView } from './views/cycles.js';
+import { DatasetDetailView } from './views/dataset-detail.js';
+import { DatasetRunView } from './views/dataset-run.js';
+import { DatasetsView } from './views/datasets.js';
 import { LedgerView } from './views/ledger.js';
 import { LoopView } from './views/loop.js';
 import { LoopDetailView } from './views/loop-detail.js';
@@ -46,6 +49,15 @@ function RouteView({ route }: { route: RouteState }) {
       return detail ? html`<${LoopDetailView} id=${detail} />` : html`<${LoopView} />`;
     case 'benchmark':
       return detail ? html`<${BenchDetailView} id=${detail} />` : html`<${BenchView} />`;
+    case 'datasets': {
+      const runId = route.parts[3];
+      if (detail !== undefined && route.parts[2] === 'runs' && runId !== undefined) {
+        return html`<${DatasetRunView} name=${detail} runId=${runId} />`;
+      }
+      return detail !== undefined
+        ? html`<${DatasetDetailView} name=${detail} />`
+        : html`<${DatasetsView} />`;
+    }
     case 'system':
       return html`<${SystemView} />`;
     default:

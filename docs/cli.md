@@ -55,6 +55,14 @@ harness benchmark       基准跑分：同一套冻结用例上多模型 × 多 
   --timeout <ms>        单条用例超时（超时按失败记）
   --retries <n>         只对「跑崩了」重试几次
   --judge <模型名>      判官模型（所有 arm 共用同一个；不给值会报错）
+harness dataset         数据集资产（evals/datasets/<name>/：DATASET.md + rows.csv）
+  harness dataset list  列出现有数据集、无效目录与最近采集
+  harness dataset show <name>   看列、行、引用它的用例模板与历史采集
+  harness dataset run <name>    按数据集的行逐条跑 agent 收集输出（不做断言，落 .workspace/datasets/）
+  --only <a,b>          只采集这些行（行主键）
+  --concurrency <n>     并发采集几行（缺省 1：串行）
+  --timeout <ms>        单行采集超时（超时记失败，不重试）
+  --retries <n>         只对「抛错 / 收尾异常」的行重试几次
 harness report <基线.json> <候选.json>   两份报告比一次并过门；门不过退出码 1
   --max-token-growth <r> / --max-cost-growth <r>   两种门阈值
   --allow-case-set-change  用例集不同时不拒绝，只比对同名用例（缺省拒绝）

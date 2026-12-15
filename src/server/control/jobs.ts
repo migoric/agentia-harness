@@ -1,5 +1,5 @@
 /**
- * Web 操作面的**执行队列**：eval / rsi / regress / draft / benchmark 都以 job 形式排队执行。
+ * Web 操作面的**执行队列**：eval / rsi / regress / draft / benchmark / dataset 都以 job 形式排队执行。
  *
  * 三条边界（与 `serve.ts` 的 `/v1/run` 同源）：
  * 1. **共享串行队列与上限**：任务也走 serve 那条 `queue()`，不与 `/run` 并发抢成本归因；
@@ -24,6 +24,7 @@ import { withRsiLockAsync } from '../../rsi/record/lock-guard.js';
 import { readWorkerLock } from '../../rsi/record/worker-lock.js';
 import { asKind, type JobKind, normalizeJobParams, tuningOf } from './job-params.js';
 import {
+  type DatasetJobParams,
   type DraftJobParams,
   type EvalJobParams,
   type JobResult,
@@ -31,6 +32,7 @@ import {
   type RsiJobParams,
   type RunBase,
   runBenchmarkJob,
+  runDatasetJob,
   runDraftJob,
   runEvalJob,
   runRegressJob,
@@ -129,6 +131,8 @@ function dispatchJob(base: RunBase, kind: JobKind, p: Record<string, unknown>): 
       return runDraftJob(base, p as unknown as DraftJobParams);
     case 'benchmark':
       return runBenchmarkJob(base, p as unknown as BenchParams);
+    case 'dataset':
+      return runDatasetJob(base, p as unknown as DatasetJobParams);
   }
 }
 

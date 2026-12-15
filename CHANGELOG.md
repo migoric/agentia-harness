@@ -8,6 +8,27 @@
 
 ### 新增
 
+- **数据集（dataset）：行式样本资产 + 按行采集输出 + 人工标注 + 失败行回流成用例。**
+  此前 benchmark 回答「谁更强」，但「一批行式样本逐条跑 agent 看输出、人工判对错、把失败样本
+  沉淀成回归用例」这条闭环只能手工做。现在：
+  1. **源资产 `evals/datasets/<name>/`**（`DATASET.md` + `rows.csv`，人写）：`parseDataset`
+     校验三键白名单、`task` 占位符 `{{列}}` 必须在列里、行主键唯一；用例 frontmatter 写
+     `dataset: <name>` 即按「模板 × 行」展开（与 variants 互斥、复用占位符语义），数据行
+     变化进入 `caseSetFingerprint`；RSI 用例起草 / 校验对 dataset 模板同步兼容（草稿写
+     `dataset:` 而不是把 CSV 路径写死）。`evals/dataset/` 子域在依赖序里与 `bench/` 同级。
+  2. **采集 `dataset run`**：按行逐条执行 agent（每行独立 Runner），行级状态 `ok`（正常收尾）/
+     `failed`（抛错 / 超时 / 收尾异常）/ `cancelled`，支持 `only` / `concurrency` / `timeoutMs` /
+     `retries` 与取消；行级失败不拖垮整次，每跑完一行原子重写 `.workspace/datasets/<name>/runs/`；
+     整次 `ok` 只表示采集完成 —— **不做断言**，答对没有由人工标注判定。
+  3. **人工标注 + 回流**：`labels/<runId>.json` 存 pass/fail/unlabeled + 备注（整份替换 +
+     指纹乐观锁，冲突 `409`）；失败行（或显式 `keys`）回流成 `evals/<name>-<key>.md`
+     用例（`expect_ok: true` + 来源注释，只生成新名、绝不覆盖已有用例）。
+  4. **CLI / API / web**：`harness dataset list | show <name> | run <name>`（参数/数据集错
+     退出码 2 且先于凭据检查，全行失败退出码 1）；HTTP 面 8 条路由（列表 / 详情 / 新建 /
+     保存 / 发起 `dataset` job / 运行详情 / 标注 / 回流，权限点 `case-edit` / `job` / `label`，
+     审计 5 个动作，读侧对「running 但 job 已终态」降级报 failed）；看板新增 `#/datasets`
+     （列表 + 新建 + 最近采集）、`#/datasets/:name`（行表 / 引用模板 / 发起采集 / 源资产
+     编辑）、`#/datasets/:name/runs/:runId`（逐行输出 / 标注 / 回流 / 取消），总览加「样本集」入口。
 - **基准跑分（benchmark）：同一套冻结用例上，多模型 × 多 agent 同台跑分。**
   此前只有单份 `eval` 报告与两份 `compare`，回答不了「同一套用例上这几个候选谁更强」。现在：
   1. **`evals/bench/` 子域**：`runBenchmark` 逐臂串行调 `runSuite`（判定口径一字不改），

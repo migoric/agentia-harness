@@ -4,6 +4,8 @@ import { HarnessError } from '../../errors.js';
 import { list, parseFrontmatter, scalar } from '../../util/frontmatter.js';
 import { readRubric } from '../judge/judge.js';
 import type { EvalCase, EvalExpect } from '../types.js';
+import { DATASET_NAME_RE, datasetsDirForCase } from './dataset.js';
+import { expandCase } from './expand.js';
 import {
   assignmentsOf,
   judgeGateOf,
@@ -18,7 +20,6 @@ import {
   tagsOf,
 } from './load-fields.js';
 import { readMemorySeed } from './memory-seed.js';
-import { expandVariants } from './variants.js';
 
 /** 用例 frontmatter 白名单：多写一个断言键就静默少一道门，比配置拼错更难发现 */
 const CASE_KEYS: readonly string[] = [
@@ -45,6 +46,7 @@ const CASE_KEYS: readonly string[] = [
   'expect_effects',
   'seed',
   'variants',
+  'dataset',
   'judge',
   'judge_min',
   'judge_gate',
@@ -81,8 +83,9 @@ const CASE_KEYS: readonly string[] = [
 export function loadEvalCases(dir: string): EvalCase[] {
   if (!existsSync(dir)) return [];
   const files = collect(join(dir));
+  const datasetsDir = join(dir, 'datasets');
   // 展开参数化用例：一条模板 × N 行 = N 条独立用例，下游看不到「模板」这个概念
-  const cases = files.flatMap((f) => expandVariants(parseCase(f), readText));
+  const cases = files.flatMap((f) => expandCase(parseCase(f), readText, datasetsDir));
   // 留出集不是「附加题」：全是 holdout 时没有优化信号，RSI 会拿着零条 train 失败
   // 去做归因，然后声称「没有失败无需改进」。这是配置错，必须在加载期炸。
   if (cases.length > 0 && cases.every((c) => c.split === 'holdout')) {
@@ -120,8 +123,8 @@ export function loadCaseFile(path: string): EvalCase {
  * 而展开后会变成 N 条（名字带主键）。把两种形状塞进一个函数，调用方就得记「这次
  * 拿到的是模板还是行」，而那正是这个仓最不想让下游知道的事。
  */
-export function loadCaseFileExpanded(path: string): EvalCase[] {
-  return expandVariants(parseCase(path), readText);
+export function loadCaseFileExpanded(path: string, datasetsDir?: string): EvalCase[] {
+  return expandCase(parseCase(path), readText, datasetsDir ?? datasetsDirForCase(path));
 }
 
 /** 校验一段用例文本（不写盘）：path 用目标路径，相对引用（memory_seed / judge / variants）才解析得对 */
@@ -129,8 +132,8 @@ export function loadCaseText(text: string, path: string): EvalCase {
   return parseCaseText(text, path);
 }
 
-export function loadCaseTextExpanded(text: string, path: string): EvalCase[] {
-  return expandVariants(parseCaseText(text, path), readText);
+export function loadCaseTextExpanded(text: string, path: string, datasetsDir?: string): EvalCase[] {
+  return expandCase(parseCaseText(text, path), readText, datasetsDir ?? datasetsDirForCase(path));
 }
 
 /** 一目录一用例，或直接 `<name>.md`（与资产同一套布局口径） */ function collect(
@@ -211,6 +214,23 @@ function parseCaseText(text: string, path: string): EvalCase {
   const seed = assignmentsOf(list(fm, 'seed'), `${path}: seed`);
   const effects = assignmentsOf(list(fm, 'expect_effects'), `${path}: expect_effects`);
   const variants = scalar(fm, 'variants', path);
+  const datasetRaw = scalar(fm, 'dataset', path);
+  const dataset =
+    datasetRaw === undefined || datasetRaw.trim() === '' ? undefined : datasetRaw.trim();
+  if (dataset !== undefined) {
+    if (!DATASET_NAME_RE.test(dataset)) {
+      throw new HarnessError(
+        'eval.invalid',
+        `${path}: dataset 只能是 evals/datasets/ 下的数据集名（字母/数字/下划线/连字符；收到 "${dataset}"）`,
+      );
+    }
+    if (variants !== undefined && variants.trim() !== '') {
+      throw new HarnessError(
+        'eval.invalid',
+        `${path}: variants 与 dataset 只能写一个 —— 两条数据源不知道按哪个展开`,
+      );
+    }
+  }
   const judgeFile = scalar(fm, 'judge', path);
   const judgeRubric =
     judgeFile === undefined || judgeFile.trim() === ''
@@ -318,6 +338,7 @@ function parseCaseText(text: string, path: string): EvalCase {
     ...(tags.length > 0 ? { tags } : {}),
     ...(seed.length > 0 ? { seed } : {}),
     ...(variants !== undefined && variants.trim() !== '' ? { variants: variants.trim() } : {}),
+    ...(dataset !== undefined ? { dataset } : {}),
     ...(judgeRubric === undefined ? {} : { judgeRubric }),
     ...(judgeMin === undefined ? {} : { judgeMin }),
     ...(judgeGate === undefined ? {} : { judgeGate }),

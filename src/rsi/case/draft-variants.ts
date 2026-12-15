@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { HarnessError } from '../../errors.js';
+import { datasetsDirForCase, loadDataset } from '../../evals/case/dataset.js';
 import { parseCsv, type VariantRow } from '../../evals/case/variants.js';
 import type { EvalCase } from '../../evals/types.js';
 
@@ -24,13 +25,17 @@ export interface VariantFacts {
   readonly rows: readonly VariantRow[];
 }
 
-/** 读模板的 CSV。路径相对模板文件 —— 与加载期 `expandVariants` 同一套解析规则 */
-export function variantFacts(template: EvalCase): VariantFacts {
+/** 读模板的 CSV / 数据集。路径相对模板文件或按数据集名解析 —— 与加载期展开同一套规则 */
+export function variantFacts(template: EvalCase, datasetsDir?: string): VariantFacts {
+  if (template.dataset !== undefined) {
+    const ds = loadDataset(datasetsDir ?? datasetsDirForCase(template.path), template.dataset);
+    return { columns: ds.columns, rows: ds.rows };
+  }
   const file = template.variants;
   if (file === undefined) {
     throw new HarnessError(
       'eval.invalid',
-      `${template.path} 不是参数化模板 —— 起草参数化分支只该被 variants 用例走到`,
+      `${template.path} 不是参数化模板 —— 起草参数化分支只该被 variants / dataset 用例走到`,
     );
   }
   const csvPath = resolve(dirname(template.path), file);
