@@ -99,6 +99,19 @@ describe('操作面 /api/loop', () => {
       assert.equal(live.run?.id, run.id);
       assert.ok(live.run?.stages.some((x) => x.kind === 'baseline'));
 
+      const detail = await call(s.base, 'GET', `/api/loop/${encodeURIComponent(run.id)}`);
+      assert.equal(detail.status, 200);
+      const dv = detail.body as unknown as {
+        run: { id: string; stages: { kind: string }[] };
+        approvals: unknown[];
+      };
+      assert.equal(dv.run.id, run.id);
+      assert.deepEqual(dv.approvals, []);
+
+      const missing = await call(s.base, 'GET', '/api/loop/loop-nope');
+      assert.equal(missing.status, 404);
+      assert.equal(missing.body.code, 'control.not_found');
+
       const dup = await call(s.base, 'POST', '/api/loop', { body: { maxRounds: 1 } });
       assert.equal(dup.status, 409);
       assert.equal(dup.body.code, 'control.conflict');

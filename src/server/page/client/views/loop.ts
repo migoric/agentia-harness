@@ -1,4 +1,4 @@
-/** 在线闭环：把标注校准 → 基线评测 → RSI → 审批 → 采纳后验证 串成一条可观测的流水线 */
+/** 在线闭环工作台：当前运行（待批提案就地处理）/ 就绪度 / 启动 / 历史（行可点进详情） */
 import { useEffect, useState } from 'preact/hooks';
 import { api, toast } from '../api.js';
 import { Loadable } from '../common.js';
@@ -7,48 +7,34 @@ import { money, when } from '../format.js';
 import { html } from '../html.js';
 import { fetchSession, writeJson } from '../ops-api.js';
 import { OpsError } from '../ops-ui.js';
-import { Card, Cards, Empty, Panel, Pill } from '../ui.js';
+import { navigate } from '../router.js';
+import { Empty, Panel, Pill } from '../ui.js';
+import { ApprovalItems, type ApprovalView } from './approval-items.js';
 import {
+  type LoopResponse,
   ReadinessPanel,
-  type ReadinessView,
+  RunCards,
+  type RunView,
   STAGE_KIND,
   STAGE_STATUS,
   STATUS_LABEL,
   STOP_LABEL,
   StageLinks,
-  type StageView,
   statusKind,
 } from './loop-parts.js';
-
-interface RunView {
-  readonly id: string;
-  readonly startedAt: string;
-  readonly finishedAt?: string;
-  readonly requestedBy: string;
-  readonly status: string;
-  readonly stopReason?: string;
-  readonly params: Record<string, unknown>;
-  readonly rounds: number;
-  readonly acceptedRounds: number;
-  readonly costUsd: number;
-  readonly costKnown: boolean;
-  readonly baselineReport?: string;
-  readonly pendingIds?: readonly string[];
-  readonly stages: readonly StageView[];
-  readonly lastError?: string;
-}
-
-interface LoopResponse {
-  readonly active: boolean;
-  readonly run: RunView | null;
-  readonly runs: readonly RunView[];
-  readonly readiness: ReadinessView;
-}
+import { awaitingLoopMap } from './ops-approvals.js';
 
 export function LoopView() {
   const [nonce, setNonce] = useState(0);
   const res = useResource(() => api<LoopResponse>('/api/loop'), [nonce]);
   const sess = useResource(() => fetchSession().catch(() => null), [nonce]);
+  const appr = useResource(
+    () =>
+      api<{ records: readonly ApprovalView[] }>('/api/approvals').catch(() => ({
+        records: [] as readonly ApprovalView[],
+      })),
+    [nonce],
+  );
   const bump = (): void => setNonce((n) => n + 1);
   useEffect(() => {
     const t = setInterval(() => setNonce((n) => n + 1), 2000);
@@ -62,8 +48,21 @@ export function LoopView() {
     render=${(d: LoopResponse) => html`<div class="stack">
       ${
         d.run === null
-          ? html`<${Panel} title="在线闭环" hint="还没有运行过：设好参数点「启动」或直接用下方表单"><${Empty} title="还没有闭环运行" hint="启动后：基线评测 → RSI → 待批（会停下）→ 采纳后验证 → 下一轮" /></${Panel}>`
-          : html`<${RunPanel} run=${d.run} active=${d.active} canOperate=${canOperate} onBump=${bump} />`
+          ? html`<${Panel}
+            title="在线闭环"
+            hint="还没有运行过：设好参数点「启动」或直接用下方表单"
+          ><${Empty}
+              title="还没有闭环运行"
+              hint="启动后：基线评测 → RSI → 待批（会停下）→ 采纳后验证 → 下一轮"
+            /></${Panel}>`
+          : html`<${RunPanel}
+            run=${d.run}
+            active=${d.active}
+            canOperate=${canOperate}
+            approvals=${appr.data?.records ?? []}
+            loopOf=${awaitingLoopMap(d)}
+            onBump=${bump}
+          />`
       }
       <${ReadinessPanel} r=${d.readiness} />
       <${StartPanel} active=${d.active} canOperate=${canOperate} onStarted=${bump} />
@@ -76,11 +75,15 @@ function RunPanel({
   run,
   active,
   canOperate,
+  approvals,
+  loopOf,
   onBump,
 }: {
   run: RunView;
   active: boolean;
   canOperate: boolean;
+  approvals: readonly ApprovalView[];
+  loopOf: ReadonlyMap<string, string>;
   onBump: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -98,7 +101,8 @@ function RunPanel({
       onBump();
     }
   };
-  const p = run.params;
+  const pending = new Set(run.pendingIds ?? []);
+  const mine = approvals.filter((r) => pending.has(r.id));
   return html`<${Panel}
     title="当前闭环"
     hint=${`${run.id} · 启动于 ${when(run.startedAt)} · 由 ${run.requestedBy}`}
@@ -108,49 +112,42 @@ function RunPanel({
         ? [{ text: STOP_LABEL[run.stopReason] ?? run.stopReason, kind: 'warn' as const }]
         : []),
     ]}
-    actions=${
-      active
-        ? html`<button class="ghost" disabled=${busy || !canOperate} onClick=${() => void stop()}>
-          ${busy ? '停止中…' : '停止闭环'}
-        </button>`
-        : null
-    }
+    actions=${html`<div class="chips">
+      ${
+        active
+          ? html`<button class="ghost" disabled=${busy || !canOperate} onClick=${() => void stop()}>
+            ${busy ? '停止中…' : '停止闭环'}
+          </button>`
+          : null
+      }
+      <a class="chip" href=${`#/loop/${encodeURIComponent(run.id)}`}>闭环详情 →</a>
+    </div>`}
   >
     <${OpsError} error=${error} />
-    <${Cards}>
-      <${Card} label="轮次" value=${`${run.rounds}`} hint=${`已采纳 ${run.acceptedRounds} 轮`} />
-      <${Card}
-        label="累计成本"
-        value=${money(run.costUsd)}
-        hint=${
-          run.costKnown
-            ? p.budgetUsd !== undefined
-              ? `预算上限 ${money(Number(p.budgetUsd))}`
-              : '未设预算上限'
-            : '有步骤没定价：这是下界'
-        }
-        tone=${p.budgetUsd !== undefined && run.costUsd >= Number(p.budgetUsd) ? 'warn' : ''}
-      />
-      <${Card} label="轮数上限" value=${p.maxRounds === undefined ? '持续' : String(p.maxRounds)} hint=${`间隔 ${String(p.everySec ?? 0)}s`} />
-      <${Card}
-        label="审批门槛"
-        value=${typeof p.requireApproval === 'string' ? p.requireApproval.toUpperCase() : '关'}
-        hint=${`基线评测 ${p.baseline === false ? '关' : '开'} · 采纳后验证 ${p.verifyAfterAccept === false ? '关' : '开'}`}
-      />
-    </${Cards}>
+    <${RunCards} run=${run} />
     ${
       run.status === 'awaiting_approval'
         ? html`<div class="mt10">
-          <${Pill} text="等待审批" kind="warn" />
-          <span class="hint"> 待批：${(run.pendingIds ?? []).join(', ') || '—'} —— </span>
-          <a href="#/ops/approvals">去操作台审批</a>
-          <span class="hint">（批准后闭环自动继续跑采纳后验证；全部拒绝则闭环停下）</span>
+          <div class="chips">
+            <${Pill} text="等待审批" kind="warn" />
+            <span class="hint">
+              待批 ${(run.pendingIds ?? []).join(', ') || '—'} · 批准后自动继续采纳后验证；全拒则闭环停下
+            </span>
+          </div>
+          <${ApprovalItems}
+            records=${mine}
+            loopOf=${loopOf}
+            onActed=${onBump}
+            hint="也可以到「操作台 · 审批」处理，两边是同一批待批提案"
+          />
         </div>`
         : null
     }
     ${
       run.lastError !== undefined
-        ? html`<div class="mt10"><${Pill} text="原因" kind="bad" /><span class="ops-cell bad"> ${run.lastError}</span></div>`
+        ? html`<div class="mt10">
+          <${Pill} text="原因" kind="bad" /><span class="ops-cell bad"> ${run.lastError}</span>
+        </div>`
         : null
     }
     <div class="mt10">
@@ -273,7 +270,7 @@ function StartPanel({
 }
 
 function HistoryPanel({ runs }: { runs: readonly RunView[] }) {
-  return html`<${Panel} title="历史运行" hint="落盘在 .workspace/platform/loop-runs/；新在前">
+  return html`<${Panel} title="历史运行" hint="落盘在 .workspace/platform/loop-runs/；新在前 · 点一行看那次闭环的完整时间线">
     ${
       runs.length === 0
         ? html`<${Empty} title="还没有运行记录" hint="启动一次在线闭环，这里会出现每一轮的阶段、报告与成本。" />`
@@ -281,7 +278,10 @@ function HistoryPanel({ runs }: { runs: readonly RunView[] }) {
           <thead><tr><th>id</th><th>状态</th><th>轮次</th><th>采纳</th><th>成本</th><th>启动人</th><th>开始</th><th>结束</th></tr></thead>
           <tbody>
             ${runs.map(
-              (r) => html`<tr>
+              (r) => html`<tr
+                class="click"
+                onClick=${() => navigate(`#/loop/${encodeURIComponent(r.id)}`)}
+              >
                 <td class="name">${r.id}</td>
                 <td><${Pill} text=${`${STATUS_LABEL[r.status] ?? r.status}${r.stopReason !== undefined ? ` · ${STOP_LABEL[r.stopReason] ?? r.stopReason}` : ''}`} kind=${statusKind(r.status)} /></td>
                 <td>${r.rounds}</td>

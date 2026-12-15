@@ -110,6 +110,8 @@ export type WaitApproval = (
 
 export interface LoopManager {
   status(): LoopStatusView;
+  /** 按 id 找一条运行（含历史与当前）；没有返回 null */
+  get(id: string): LoopRun | null;
   start(raw: Record<string, unknown>, requestedBy: string): LoopRun;
   stop(): LoopRun;
   /** 审批面（accept / reject）成功后调用：闭环在等这批 id 就推进 */

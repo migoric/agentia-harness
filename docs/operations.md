@@ -88,7 +88,7 @@ open http://127.0.0.1:8787/    # 只读看板
 | `POST /api/auth/login` / `/logout`、`GET /api/auth/session` | 公开 | token 换会话 cookie（`HttpOnly; SameSite=Strict`），返回 CSRF token；会话在内存，12 小时 TTL，重启即掉 |
 | `GET/PUT /api/judge-gold` | `label` | 判官校准样本：逐条校验（rubric 必须在 `evals/` 内且可读、passes 布尔）+ 文件指纹乐观锁（不符 `409`）；随视图返回门槛（≥8 条 / 一致率 ≥0.85）与最近一份报告的读数 |
 | `GET/POST /api/jobs`、`GET /api/jobs/:id`、`POST /api/jobs/:id/cancel` | `job` | `eval` / `rsi` / `regress` / `draft` 任务：参数白名单校验（未知键 `400`）、与 `/v1/run` 共享串行队列与上限（满 `409`）、同类型不并发（进行中再提 `409`）、执行时持工作区锁、可取消（终态 `cancelled`）；记录落盘 `.workspace/jobs/<id>.json`（只存终态快照；重启时未完成的标 `failed` + `job.interrupted`，不自动续跑） |
-| `GET/POST /api/loop`、`POST /api/loop/stop` | `job`（GET 同读侧） | 在线闭环（`#/loop`）：`GET` 返回当前/历史运行与就绪度（判官校准、待批提案、最新报告、工作区锁）；`POST` 启动一条编排流（基线评测 → RSI 轮次 → 待批则停下等审批 → 采纳后验证）；`POST /api/loop/stop` 中止活动闭环（终态 `cancelled`）；已有活动闭环或持有工作区锁给 `409` |
+| `GET/POST /api/loop`、`GET /api/loop/:id`、`POST /api/loop/stop` | `job`（GET 同读侧） | 在线闭环（`#/loop`、`#/loop/:id`）：`GET /api/loop` 返回当前/历史运行与就绪度（判官校准、待批提案、最新报告、工作区锁）；`GET /api/loop/:id` 返回单条运行与本运行仍待批的提案（供详情页就地审批）；`POST` 启动一条编排流（基线评测 → RSI 轮次 → 待批则停下等审批 → 采纳后验证）；`POST /api/loop/stop` 中止活动闭环（终态 `cancelled`）；已有活动闭环或持有工作区锁给 `409` |
 | `GET /api/approvals`、`POST /api/approvals/:id/accept`、`/reject` | `approve` | 待批提案（`rsi --require-approval`）：列表带当前指纹是否漂移；批准复用 CLI 的 `acceptManually` + 工作区锁并刷新服务进程资产快照；漂移后批准 `409` |
 | `GET/POST/PUT /api/cases`、`/api/cases/preview`、`/api/cases/harvest`、`/api/cases/promote`、`GET/PUT /api/cases/:name` | `case-edit` | 用例与草稿：校验与行级 diff 预览不写盘；保存带指纹乐观锁；失败 trace 回流成用例（不覆盖已有名）；verified 草稿提升进留出集 |
 | `GET/POST/PUT /api/assets`、`/api/assets/preview`、`GET/PUT /api/assets/:name` | `asset-edit` | agent / skill 正文：预览用完整资产发现校验（跨文件重名 / 缺描述 / 引用不存在的工具都拦）；保存带指纹乐观锁并刷新进程快照（`/health` 不再漂移） |
@@ -141,7 +141,14 @@ harness serve --port 8787
 把「标注校准 → 基线评测 → RSI 轮次 → 人工审批 → 采纳后验证」串成一条服务端编排的流水线。
 它**只是编排**：每一段仍是 `POST /api/jobs` 同一条队列里的 `eval` / `rsi` job（同一条工作区锁、
 同一份落盘记录），审批仍写进同一个 `.workspace/approvals/` 目录；闭环本身不直接写资产，
-也不越过 `allowStaging`。看板「在线闭环」页签展示当前运行、阶段流水、就绪度与历史。
+也不越过 `allowStaging`。看板主菜单收成五组（总览 / 在线闭环 / 证据 / 操作台 / 系统信息）：
+「在线闭环」是主工作台，「证据」把评测报告 / 两份对比 / RSI 轮次 / 决策账本收成一个页签组；
+报告、轮次、账本、审批卡片都带「所属闭环」回链，总览顶部有「下一步」动作条。
+
+- **`#/loop` 与 `#/loop/:id`**：列表页展示当前运行（`awaiting_approval` 时直接内嵌待批提案卡片，
+  可就地批准/拒绝，不再跳到操作台再回来）、就绪度、启动表单、历史（行可点进详情）。详情页是
+  一条按轮分组的时间线：基线/验证阶段内嵌报告摘要与失败用例，RSI 阶段内嵌轮次采纳与门禁理由，
+  待批阶段可原地审批；同样的待批卡片在操作台「审批」页也显示所属闭环。
 
 - **流程**：先跑一次基线 `eval`（可关 `baseline:false`）→ 每轮一个 `rsi` job（`rounds:1`，
   透传 `requireApproval` / `knobs` / 剩余预算 `maxCostUsd`）→ 若产生新待批提案（`listPending`
@@ -164,8 +171,9 @@ harness serve --port 8787
 - **互斥**：已有活动闭环 `409`；外部进程持有 `rsi --watch` / CLI 的工作区锁 `409`（文案带
   持锁命令与 pid）；服务关闭中拒绝启动。审计记 `loop.start`（带参数）与 `loop.stop`。
 - **与「RSI 写权限不变」的关系**：闭环采纳仍要人批（`requireApproval`），批准走操作台的
-  `acceptManually` 同一条路；闭环自身不新增任何写资产的旁路。想完全不等人批可设
-  `requireApproval` 留空，但那就等价于让 `rsi` 自动写 —— 仍受 `allowStaging` 与工作区锁约束。
+  `acceptManually` 同一条路（闭环页内嵌审批也是同一个 `POST /api/approvals/:id/{accept,reject}`）；
+  闭环自身不新增任何写资产的旁路。想完全不等人批可设 `requireApproval` 留空，但那就等价于让
+  `rsi` 自动写 —— 仍受 `allowStaging` 与工作区锁约束。
 
 ## 代码补丁（L2）
 

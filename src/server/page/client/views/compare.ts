@@ -7,6 +7,7 @@ import { Fragment, html } from '../html.js';
 import { navigate } from '../router.js';
 import type { CompareResponse, ReportListResponse } from '../types.js';
 import { Card, Cards, Empty, Panel, Pill, Table } from '../ui.js';
+import { EvidenceTabs } from './evidence-parts.js';
 
 function Pickers({
   list,
@@ -95,6 +96,7 @@ export function CompareView({ q }: { q: Readonly<Record<string, string>> }) {
     render=${({ list, data }: { list: ReportListResponse['reports']; data: CompareResponse }) => {
       if (!data.a || !data.b) {
         return html`<${Fragment}>
+          <${EvidenceTabs} active="compare" />
           <${Toolbar}>
             <${Pickers} list=${list} data=${data} />
           </${Toolbar}>
@@ -107,6 +109,7 @@ export function CompareView({ q }: { q: Readonly<Record<string, string>> }) {
       }
       const diff = (data.b.passRate - data.a.passRate) * 100;
       return html`<${Fragment}>
+        <${EvidenceTabs} active="compare" />
         <${Toolbar}>
           <${Pickers} list=${list} data=${data} />
           <${ToolbarGrow} />

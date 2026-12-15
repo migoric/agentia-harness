@@ -5,24 +5,33 @@ import { useResource } from './context.js';
 import { ago } from './format.js';
 import { html } from './html.js';
 import { Icon } from './icons.js';
-import { navigate, type RouteState, TITLES } from './router.js';
+import {
+  EVIDENCE_ROUTES,
+  EVIDENCE_TABS,
+  navigate,
+  type RouteName,
+  type RouteState,
+  TITLES,
+} from './router.js';
 import type { CycleSummary, Overview, ReportListResponse } from './types.js';
 
 const NAV: readonly {
   readonly href: string;
-  readonly route: RouteState['name'];
+  readonly route: RouteName | 'evidence';
   readonly label: string;
   readonly icon: string;
 }[] = [
   { href: '#/overview', route: 'overview', label: '总览', icon: 'overview' },
   { href: '#/loop', route: 'loop', label: '在线闭环', icon: 'loop' },
-  { href: '#/runs', route: 'runs', label: '评测报告', icon: 'runs' },
-  { href: '#/compare', route: 'compare', label: '两份对比', icon: 'compare' },
-  { href: '#/cycles', route: 'cycles', label: 'RSI 轮次', icon: 'cycles' },
-  { href: '#/ledger', route: 'ledger', label: '决策账本', icon: 'ledger' },
+  { href: '#/runs', route: 'evidence', label: '证据', icon: 'runs' },
   { href: '#/ops', route: 'ops', label: '操作台', icon: 'ops' },
   { href: '#/system', route: 'system', label: '系统信息', icon: 'system' },
 ];
+
+function navActive(route: RouteState, item: (typeof NAV)[number]): boolean {
+  if (item.route === route.name) return true;
+  return item.route === 'evidence' && EVIDENCE_ROUTES.includes(route.name);
+}
 
 export function bootAt(): string {
   return document.querySelector('meta[name="harness-boot"]')?.getAttribute('content') ?? '—';
@@ -50,7 +59,7 @@ export function Sidebar({ route, updatedAt }: { route: RouteState; updatedAt: nu
         (n) => html`<a
           href=${n.href}
           data-route=${n.route}
-          aria-current=${route.name === n.route ? 'page' : undefined}
+          aria-current=${navActive(route, n) ? 'page' : undefined}
         ><${Icon} name=${n.icon} size=${16} /><span>${n.label}</span></a>`,
       )}
     </nav>
@@ -140,7 +149,17 @@ interface PaletteItem {
 }
 
 function basePalette(): PaletteItem[] {
-  return NAV.map((n) => ({ label: n.label, hint: n.href.replace('#/', ''), href: n.href }));
+  const out: PaletteItem[] = [];
+  for (const n of NAV) {
+    if (n.route === 'evidence') {
+      for (const t of EVIDENCE_TABS) {
+        out.push({ label: `证据 · ${t.label}`, hint: t.href.replace('#/', ''), href: t.href });
+      }
+    } else {
+      out.push({ label: n.label, hint: n.href.replace('#/', ''), href: n.href });
+    }
+  }
+  return out;
 }
 
 export function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {

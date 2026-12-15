@@ -71,6 +71,13 @@ export const CONTROL_ROUTES: readonly RouteDef[] = [
   }),
   control({
     method: 'GET',
+    path: '/api/loop/:id',
+    summary: '单条闭环运行详情（阶段、报告/轮次引用，以及本运行仍待批的提案）',
+    needsAuth: true,
+    params: [{ name: 'id', description: '闭环运行 id，例如 loop-abc123-1a2b3c' }],
+  }),
+  control({
+    method: 'GET',
     path: '/api/jobs',
     summary: '任务列表（eval / rsi / regress / draft 的排队、进度与结果）',
     needsAuth: true,

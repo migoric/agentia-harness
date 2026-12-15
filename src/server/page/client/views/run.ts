@@ -8,6 +8,7 @@ import { Fragment, html } from '../html.js';
 import { navigate } from '../router.js';
 import type { RunDetailResponse } from '../types.js';
 import { Bar, Card, Cards, Panel, Table } from '../ui.js';
+import { LoopBacklinks } from './backlinks.js';
 
 export function RunView({ name }: { name: string }) {
   const res = useResource(
@@ -36,6 +37,7 @@ export function RunView({ name }: { name: string }) {
             onClick=${() => navigate(`#/compare?b=${encodeURIComponent(r.name)}`)}
           >和上一次比</button>`}
         />
+        <${LoopBacklinks} report=${r.name} />
         <${Cards}>
           <${Card}
             label="通过率"

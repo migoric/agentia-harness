@@ -327,4 +327,12 @@ body.light .palette{background:rgba(20,26,36,.24)}
   .grid-2{grid-template-columns:1fr}
   .stats>div{padding:0 12px}
 }
+/* 在线闭环详情 / 证据页签 / 回链 */
+.evidence-tabs{margin-bottom:2px}
+.loop-stage{border-top:1px solid var(--line);padding:10px 0}
+.loop-stage:first-of-type{border-top:0;padding-top:0}
+.loop-evidence{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+.evidence-fails{margin:4px 0 0;padding-left:18px;font-size:12px}
+.evidence-fails li{margin:2px 0}
+a.chip{text-decoration:none}
 `;

@@ -8,6 +8,7 @@ import { CompareView } from './views/compare.js';
 import { CyclesView, CycleView } from './views/cycles.js';
 import { LedgerView } from './views/ledger.js';
 import { LoopView } from './views/loop.js';
+import { LoopDetailView } from './views/loop-detail.js';
 import { OpsView } from './views/ops.js';
 import { OverviewView } from './views/overview.js';
 import { RunView } from './views/run.js';
@@ -40,7 +41,7 @@ function RouteView({ route }: { route: RouteState }) {
     case 'ops':
       return html`<${OpsView} tab=${detail} />`;
     case 'loop':
-      return html`<${LoopView} />`;
+      return detail ? html`<${LoopDetailView} id=${detail} />` : html`<${LoopView} />`;
     case 'system':
       return html`<${SystemView} />`;
     default:

@@ -10,7 +10,8 @@ import { html } from '../html.js';
 import { Icon } from '../icons.js';
 import { navigate } from '../router.js';
 import type { Overview, TrendPoint } from '../types.js';
-import { Bar, Card, Cards, Empty, Kv, Panel, Readout } from '../ui.js';
+import { Bar, Card, Cards, Empty, Kv, Panel, Pill, Readout } from '../ui.js';
+import { type LoopResponse, STATUS_LABEL, STOP_LABEL } from './loop-parts.js';
 
 function TrendPanel({ trend }: { trend: readonly TrendPoint[] }) {
   const { theme } = useContext(AppContext);
@@ -135,17 +136,146 @@ function StatePanel({ o }: { o: Overview }) {
   </${Panel}>`;
 }
 
+interface NextStep {
+  readonly kind: 'ok' | 'bad' | 'warn' | 'accent' | '';
+  readonly label: string;
+  readonly text: string;
+  readonly link?: string;
+  readonly cta?: string;
+}
+
+function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
+  const steps: NextStep[] = [];
+  const r = loop?.readiness;
+  if (r !== undefined) {
+    const cal = r.calibration;
+    if (cal === null) {
+      steps.push({
+        kind: 'bad',
+        label: '阻塞',
+        text: r.calibrationError ?? '判官校准读数读不出来',
+        link: '#/ops/label',
+        cta: '去标注页',
+      });
+    } else if (!cal.ready) {
+      const why = !cal.enoughEntries
+        ? `判官校准样本 ${cal.entries}/${cal.minEntries} 条，还差 ${cal.minEntries - cal.entries} 条`
+        : cal.latest === null
+          ? '还没有带 judgeCalibration 的评测报告'
+          : `判官一致率 ${pct(cal.latest.agreement)} 低于门槛 ${pct(cal.minAgreement)}`;
+      steps.push({ kind: 'warn', label: '待校准', text: why, link: '#/ops/label', cta: '去标注' });
+    } else {
+      steps.push({
+        kind: 'ok',
+        label: '就绪',
+        text: `判官校准已就绪（一致率 ${pct(cal.latest?.agreement ?? 0)}）`,
+      });
+    }
+    if (r.pendingApprovals > 0) {
+      const waiting = loop?.runs.find((x) => x.status === 'awaiting_approval');
+      steps.push({
+        kind: 'warn',
+        label: '待审批',
+        text: `${r.pendingApprovals} 条待批提案${
+          waiting !== undefined ? `（闭环 ${waiting.id} 正停在这里）` : ''
+        }`,
+        link:
+          waiting !== undefined ? `#/loop/${encodeURIComponent(waiting.id)}` : '#/ops/approvals',
+        cta: waiting !== undefined ? '就地审批' : '去审批',
+      });
+    }
+  }
+  const run = loop?.run ?? null;
+  if (loop?.active === true && run !== null) {
+    steps.push({
+      kind: 'accent',
+      label: '进行中',
+      text: `在线闭环运行中：第 ${run.rounds} 轮 · ${STATUS_LABEL[run.status] ?? run.status}`,
+      link: `#/loop/${encodeURIComponent(run.id)}`,
+      cta: '看时间线',
+    });
+  } else if (run !== null) {
+    steps.push({
+      kind: '',
+      label: '上一条',
+      text: `最近闭环 ${run.id}：${STATUS_LABEL[run.status] ?? run.status}${
+        run.stopReason !== undefined ? ` · ${STOP_LABEL[run.stopReason] ?? run.stopReason}` : ''
+      }`,
+      link: `#/loop/${encodeURIComponent(run.id)}`,
+      cta: '看时间线',
+    });
+  } else {
+    steps.push({
+      kind: 'accent',
+      label: '起步',
+      text: '还没有跑过在线闭环：一条线跑完 基线 → RSI → 审批 → 验证',
+      link: '#/loop',
+      cta: '启动在线闭环',
+    });
+  }
+  if (o.lastRun !== null) {
+    const failed = o.lastRun.total - o.lastRun.passed;
+    steps.push({
+      kind: failed > 0 ? 'warn' : 'ok',
+      label: failed > 0 ? '有失败' : '全过',
+      text:
+        failed > 0
+          ? `最近评测 ${pct(o.lastRun.passRate)}：${failed} 条用例没过`
+          : `最近评测全过（${o.lastRun.passed}/${o.lastRun.total}）`,
+      link: `#/runs/${encodeURIComponent(o.lastRun.name)}`,
+      cta: failed > 0 ? '看失败用例' : '看报告',
+    });
+  } else {
+    steps.push({
+      kind: '',
+      label: '缺报告',
+      text: '还没有评测报告',
+      link: '#/loop',
+      cta: '跑一次基线',
+    });
+  }
+  return steps;
+}
+
+function NextStepsPanel({ o, loop }: { o: Overview; loop: LoopResponse | null }) {
+  const steps = buildSteps(o, loop);
+  return html`<${Panel}
+    title="下一步"
+    hint="把标注 → 基线评测 → RSI → 审批 → 验证串成一条线：这里只列此刻能点的动作"
+  >
+    <div class="stack">
+      ${steps.map(
+        (s) => html`<div class="chips">
+          <${Pill} text=${s.label} kind=${s.kind} />
+          <span class="ops-cell">${s.text}</span>
+          ${s.link !== undefined ? html`<a class="chip" href=${s.link}>${s.cta ?? '打开'} →</a>` : null}
+        </div>`,
+      )}
+    </div>
+  </${Panel}>`;
+}
+
 export function OverviewView() {
   const res = useResource(async () => {
-    const [o, trend] = await Promise.all([
+    const [o, trend, loop] = await Promise.all([
       api<Overview>('/api/overview'),
       api<{ points: TrendPoint[] }>('/api/trend?limit=30'),
+      api<LoopResponse>('/api/loop').catch(() => null),
     ]);
-    return { o, trend: trend.points ?? [] };
+    return { o, trend: trend.points ?? [], loop };
   }, []);
   return html`<${Loadable}
     res=${res}
-    render=${({ o, trend }: { o: Overview; trend: TrendPoint[] }) => html`
+    render=${({
+      o,
+      trend,
+      loop,
+    }: {
+      o: Overview;
+      trend: TrendPoint[];
+      loop: LoopResponse | null;
+    }) => html`
+      <${NextStepsPanel} o=${o} loop=${loop} />
       <${Cards}>
         <${Card}
           label="最新通过率"

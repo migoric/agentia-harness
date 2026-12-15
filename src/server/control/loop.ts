@@ -108,6 +108,8 @@ export function createLoopManager(deps: LoopDeps): LoopManager {
     };
   };
 
+  const get = (id: string): LoopRun | null => runs.find((r) => r.id === id) ?? null;
+
   const start = (raw: Record<string, unknown>, requestedBy: string): LoopRun => {
     if (closed) throw new HarnessError('control.conflict', '服务正在关闭，不能再启动在线闭环');
     const params = normalizeLoopParams(raw);
@@ -209,5 +211,5 @@ export function createLoopManager(deps: LoopDeps): LoopManager {
     if (timer !== undefined) clearTimeout(timer);
   };
 
-  return { status, start, stop, approvalResolved, close };
+  return { status, get, start, stop, approvalResolved, close };
 }

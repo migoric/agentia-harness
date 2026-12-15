@@ -8,6 +8,7 @@ import { Icon } from '../icons.js';
 import { navigate } from '../router.js';
 import type { ReportListResponse } from '../types.js';
 import { Empty, Panel, Table } from '../ui.js';
+import { EvidenceTabs } from './evidence-parts.js';
 
 export function RunsView({ q }: { q: Readonly<Record<string, string>> }) {
   const onlyFailed = q.onlyFailed === '1';
@@ -25,6 +26,7 @@ export function RunsView({ q }: { q: Readonly<Record<string, string>> }) {
     render=${(data: ReportListResponse) => {
       const anySampled = data.reports.some((r) => sampledRun(r));
       return html`<${Fragment}>
+        <${EvidenceTabs} active="runs" />
         <${Toolbar}>
           <div class="chips">
             <button

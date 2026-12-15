@@ -4,8 +4,10 @@ import { Loadable, Toolbar, ToolbarGrow, ToolbarHint } from '../common.js';
 import { useResource } from '../context.js';
 import { Fragment, html } from '../html.js';
 import { navigate } from '../router.js';
-import type { JournalPage } from '../types.js';
+import type { CycleSummary, JournalPage } from '../types.js';
 import { DiffBlock, Empty, Kv, Panel, type PillProps } from '../ui.js';
+import { EvidenceTabs } from './evidence-parts.js';
+import type { LoopResponse } from './loop-parts.js';
 
 type Kind = '' | 'asset' | 'code';
 type Status = '' | 'accepted' | 'rejected';
@@ -31,7 +33,15 @@ function FilterChips({ kind, status, data }: { kind: Kind; status: Status; data:
   </${Fragment}>`;
 }
 
-function Entry({ e }: { e: JournalPage['entries'][number] }) {
+function Entry({
+  e,
+  cycleId,
+  loopId,
+}: {
+  e: JournalPage['entries'][number];
+  cycleId?: string;
+  loopId?: string;
+}) {
   const badges: PillProps[] = [
     {
       text: e.status === 'accepted' ? '采纳' : '拒绝',
@@ -67,6 +77,23 @@ function Entry({ e }: { e: JournalPage['entries'][number] }) {
         </div>`
         : null
     }
+    ${
+      cycleId !== undefined || loopId !== undefined
+        ? html`<div class="chips mt8">
+          <span class="hint">关联</span>
+          ${
+            cycleId !== undefined
+              ? html`<a class="chip" href=${`#/cycles/${encodeURIComponent(cycleId)}`}>轮次 ${cycleId}</a>`
+              : null
+          }
+          ${
+            loopId !== undefined
+              ? html`<a class="chip" href=${`#/loop/${encodeURIComponent(loopId)}`}>闭环 ${loopId}</a>`
+              : null
+          }
+        </div>`
+        : null
+    }
     <details class="ledger-diff">
       <summary>展开 before / after 差异</summary>
       <${DiffBlock} before=${e.before} after=${e.after} />
@@ -77,16 +104,39 @@ function Entry({ e }: { e: JournalPage['entries'][number] }) {
 export function LedgerView({ q }: { q: Readonly<Record<string, string>> }) {
   const kind: Kind = q.kind === 'asset' || q.kind === 'code' ? q.kind : '';
   const status: Status = q.status === 'accepted' || q.status === 'rejected' ? q.status : '';
-  const res = useResource(() => {
+  const res = useResource(async () => {
     const qs = ['limit=200'];
     if (kind) qs.push(`kind=${kind}`);
     if (status) qs.push(`status=${status}`);
-    return api<JournalPage>(`/api/rsi/journal?${qs.join('&')}`);
+    const [data, cycles, loop] = await Promise.all([
+      api<JournalPage>(`/api/rsi/journal?${qs.join('&')}`),
+      api<{ cycles: readonly CycleSummary[] }>('/api/rsi/cycles?limit=200').catch(() => ({
+        cycles: [] as readonly CycleSummary[],
+      })),
+      api<LoopResponse>('/api/loop').catch(() => null),
+    ]);
+    // 账本条目只有 proposalId：借轮次摘要（acceptedIds）反查轮次，再借闭环阶段反查闭环
+    const cycleOf = new Map<string, string>();
+    for (const c of cycles.cycles) for (const pid of c.acceptedIds) cycleOf.set(pid, c.cycleId);
+    const loopOf = new Map<string, string>();
+    for (const r of loop?.runs ?? []) {
+      for (const s of r.stages) if (s.cycleId !== undefined) loopOf.set(s.cycleId, r.id);
+    }
+    return { data, cycleOf, loopOf };
   }, [kind, status]);
 
   return html`<${Loadable}
     res=${res}
-    render=${(data: JournalPage) => html`<${Fragment}>
+    render=${({
+      data,
+      cycleOf,
+      loopOf,
+    }: {
+      data: JournalPage;
+      cycleOf: ReadonlyMap<string, string>;
+      loopOf: ReadonlyMap<string, string>;
+    }) => html`<${Fragment}>
+      <${EvidenceTabs} active="ledger" />
       <${Toolbar}>
         <div class="chips"><${FilterChips} kind=${kind} status=${status} data=${data} /></div>
         <${ToolbarGrow} />
@@ -100,7 +150,15 @@ export function LedgerView({ q }: { q: Readonly<Record<string, string>> }) {
             cmd="harness rsi ledger"
           />`
           : html`<div class="stack">
-            ${data.entries.map((e) => html`<${Entry} e=${e} key=${e.seq} />`)}
+            ${data.entries.map((e) => {
+              const cycleId = cycleOf.get(e.proposalId);
+              return html`<${Entry}
+                e=${e}
+                key=${e.seq}
+                cycleId=${cycleId}
+                loopId=${cycleId !== undefined ? loopOf.get(cycleId) : undefined}
+              />`;
+            })}
           </div>`
       }
     </${Fragment}>`}

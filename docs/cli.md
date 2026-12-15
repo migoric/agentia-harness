@@ -188,7 +188,7 @@ harness db prune        删掉旧读数；不带 --yes 只预览
 ## 服务与代码补丁
 
 ```
-harness serve           HTTP 面：POST /v1/run、GET /health、只读看板 / 与 /api/*、操作台（#/ops）、在线闭环（#/loop）
+harness serve           HTTP 面：POST /v1/run、GET /health、只读看板 / 与 /api/*、操作台（#/ops）、在线闭环（#/loop、#/loop/:id）
   --port <n>            端口（缺省 8787）
   --host <ip>           监听地址（缺省 127.0.0.1；对外监听需配 server.apiKeyEnv）
   --timeout <ms>        单次 /v1/run 的超时（超时按 504 返回）

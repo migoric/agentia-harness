@@ -8,6 +8,8 @@ import { Icon } from '../icons.js';
 import { navigate } from '../router.js';
 import type { CycleDetail, CycleSummary } from '../types.js';
 import { Card, Cards, DiffBlock, Empty, Panel, Pill, Table } from '../ui.js';
+import { LoopBacklinks } from './backlinks.js';
+import { EvidenceTabs } from './evidence-parts.js';
 
 export function CyclesView() {
   const res = useResource(() => api<{ cycles: CycleSummary[] }>('/api/rsi/cycles?limit=200'), []);
@@ -16,6 +18,7 @@ export function CyclesView() {
     render=${(data: { cycles: CycleSummary[] }) => {
       const accepted = data.cycles.filter((c) => c.accepted > 0);
       return html`<${Fragment}>
+        <${EvidenceTabs} active="cycles" />
         <${Toolbar}>
           <${ToolbarHint}
             text=${`${data.cycles.length} 轮 · 其中 ${accepted.length} 轮有采纳`}
@@ -155,6 +158,7 @@ export function CycleView({ id }: { id: string }) {
           backHref="#/cycles"
           backLabel="返回轮次"
         />
+        <${LoopBacklinks} cycle=${c.cycleId} />
         <${Cards}>
           <${Card} label="验证提案" value=${c.verified} hint="这一轮试了几条改动" />
           <${Card}

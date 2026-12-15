@@ -5,6 +5,7 @@
  * 「待批 2 条」但点进去 0 条的错位。校准读数坏了（坏文件）不让整页打不开，单独带
  * `calibrationError`。
  */
+import { HarnessError } from '../../errors.js';
 import type { RouteDef } from '../routes.js';
 import { listPending } from './approvals.js';
 import { recordAudit } from './audit.js';
@@ -108,6 +109,17 @@ export async function handleLoopRoute(route: RouteDef, call: Call): Promise<Repl
     const run = rt.loop.stop();
     recordAudit(rt.config, who, { action: 'loop.stop', target: run.id });
     return ok({ stopped: run.id });
+  }
+  if (route.method === 'GET' && route.path === '/api/loop/:id') {
+    const id = call.params.id ?? '';
+    const run = rt.loop.get(id);
+    if (run === null) throw new HarnessError('control.not_found', `没有这条闭环运行：${id}`);
+    // 只回这条运行自己涉及、此刻仍在待批目录里的提案（已处理的会从目录移除）
+    const ids = new Set<string>(run.pendingIds ?? []);
+    for (const s of run.stages) for (const pid of s.pendingIds ?? []) ids.add(pid);
+    const approvals =
+      ids.size === 0 ? [] : listPending(rt.config).records.filter((r) => ids.has(r.id));
+    return ok({ run, approvals });
   }
   return { status: 404, json: { error: `没有处理器：${route.method} ${route.path}` } };
 }

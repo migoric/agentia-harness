@@ -1,7 +1,8 @@
 /** 在线闭环页的共用小部件与枚举映射（行数守卫把视图拆成两半） */
-import { pct, when } from '../format.js';
+import { money, pct, when } from '../format.js';
 import { html } from '../html.js';
 import { Card, Cards, Panel, Pill } from '../ui.js';
+import type { ApprovalView } from './approval-items.js';
 
 export interface StageView {
   readonly at: string;
@@ -18,6 +19,37 @@ export interface StageView {
   readonly costUsd?: number;
   readonly accepted?: number;
   readonly rsiStopReason?: string;
+}
+
+export interface RunView {
+  readonly id: string;
+  readonly startedAt: string;
+  readonly finishedAt?: string;
+  readonly requestedBy: string;
+  readonly status: string;
+  readonly stopReason?: string;
+  readonly params: Record<string, unknown>;
+  readonly rounds: number;
+  readonly acceptedRounds: number;
+  readonly costUsd: number;
+  readonly costKnown: boolean;
+  readonly baselineReport?: string;
+  readonly pendingIds?: readonly string[];
+  readonly stages: readonly StageView[];
+  readonly lastError?: string;
+}
+
+export interface LoopResponse {
+  readonly active: boolean;
+  readonly run: RunView | null;
+  readonly runs: readonly RunView[];
+  readonly readiness: ReadinessView;
+}
+
+export interface LoopDetailResponse {
+  readonly run: RunView;
+  /** 这条运行仍待批的提案（已处理的会从待批目录移除） */
+  readonly approvals: readonly ApprovalView[];
 }
 
 export interface ReadinessView {
@@ -163,4 +195,34 @@ export function ReadinessPanel({ r }: { r: ReadinessView }) {
         : null
     }
   </${Panel}>`;
+}
+
+/** 一次闭环运行的四张读数卡（闭环页与详情页共用） */
+export function RunCards({ run }: { run: RunView }) {
+  const p = run.params;
+  return html`<${Cards}>
+    <${Card} label="轮次" value=${`${run.rounds}`} hint=${`已采纳 ${run.acceptedRounds} 轮`} />
+    <${Card}
+      label="累计成本"
+      value=${money(run.costUsd)}
+      hint=${
+        run.costKnown
+          ? p.budgetUsd !== undefined
+            ? `预算上限 ${money(Number(p.budgetUsd))}`
+            : '未设预算上限'
+          : '有步骤没定价：这是下界'
+      }
+      tone=${p.budgetUsd !== undefined && run.costUsd >= Number(p.budgetUsd) ? 'warn' : ''}
+    />
+    <${Card}
+      label="轮数上限"
+      value=${p.maxRounds === undefined ? '持续' : String(p.maxRounds)}
+      hint=${`间隔 ${String(p.everySec ?? 0)}s`}
+    />
+    <${Card}
+      label="审批门槛"
+      value=${typeof p.requireApproval === 'string' ? p.requireApproval.toUpperCase() : '关'}
+      hint=${`基线评测 ${p.baseline === false ? '关' : '开'} · 采纳后验证 ${p.verifyAfterAccept === false ? '关' : '开'}`}
+    />
+  </${Cards}>`;
 }

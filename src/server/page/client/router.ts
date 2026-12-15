@@ -25,6 +25,19 @@ const ROUTES: readonly RouteName[] = [
   'system',
 ];
 
+/** 证据链四页：按「通过率 → 翻面 → 轮次 → 原账本」排；主侧栏合并成一项「证据」 */
+export const EVIDENCE_TABS: readonly {
+  readonly href: string;
+  readonly label: string;
+  readonly route: RouteName;
+}[] = [
+  { href: '#/runs', label: '评测报告', route: 'runs' },
+  { href: '#/compare', label: '两份对比', route: 'compare' },
+  { href: '#/cycles', label: 'RSI 轮次', route: 'cycles' },
+  { href: '#/ledger', label: '决策账本', route: 'ledger' },
+];
+export const EVIDENCE_ROUTES: readonly RouteName[] = EVIDENCE_TABS.map((t) => t.route);
+
 export interface RouteState {
   readonly name: RouteName;
   readonly parts: readonly string[];
