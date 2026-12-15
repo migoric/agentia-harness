@@ -8,9 +8,13 @@ import { createRunner, type Runner, type RunOutcome } from '../run/runner.js';
 import { openReadStore, type ReadStore } from '../store/index.js';
 import { fingerprintOnDisk } from '../store/read/workspace.js';
 import { combineAbort } from '../util/abort.js';
+import { listPending } from './control/approvals.js';
 import { type Auth, createAuth } from './control/auth.js';
 import { handleControlRoute } from './control/dispatch.js';
 import { createJobManager, type JobManager } from './control/jobs.js';
+import { createLoopManager } from './control/loop.js';
+import { createJobStepsFactory } from './control/loop-steps.js';
+import type { LoopManager } from './control/loop-types.js';
 import type { ControlRuntime } from './control/runtime.js';
 import { json, logInternal, readJson, statusOf, TIMED_OUT } from './http.js';
 import { handleReadRoute, type LastRun, type ReadRuntime } from './web.js';
@@ -120,16 +124,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const maxBody = opts.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const maxQueue = opts.maxQueue ?? DEFAULT_MAX_QUEUE;
   // 多用户（server.users）与旧单 key（opts.apiKeyEnv / server.apiKeyEnv）都在这里解析；
-  // 配了却读不到 token 直接抛 —— 空 key 若被当成「不用鉴权」，那台机器会以「配置了
-  // 安全措施」的样子对外提供服务，比没配更危险。
+  // 配了却读不到 token 直接抛 —— 空 key 被当成「不用鉴权」比没配更危险。
   const auth = createAuth(opts.config, opts.apiKeyEnv);
 
   let closing = false;
   let pending = 0;
   /**
-   * 只读看板要的两个读数。放在**同一个可变对象**里而不是两个闭包变量：
-   * `/api/progress` 需要它们是同一刻的读数（「在跑」与「上一次结果」分开取，
-   * 会出现「running=true 但 lastRun 已经是刚才那次」的自相矛盾快照）。
+   * 只读看板要的两个读数放在同一个可变对象里（`/api/progress` 要同一刻的快照，
+   * 分开取会出现「running=true 但 lastRun 已经是刚才那次」的自相矛盾）。
    */
   const stats: { running: number; last: LastRun | null } = { running: 0, last: null };
   /** 串行链：一次只有一个 run 在跑（见文件头第 1 条） */
@@ -154,12 +156,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     queued: () => pending,
     enqueue: queue,
   });
-
+  // 在线闭环：每一段仍是 jobs 里的 eval / rsi（同一条队列与工作区锁）；这里只做编排
+  const loop = createLoopManager({
+    config: opts.config,
+    steps: createJobStepsFactory(jobs),
+    listPending: () => listPending(opts.config).records.map((r) => r.id),
+    onChanged: () => {
+      refreshAssets();
+    },
+  });
   const server = createServer((req, res) => {
     void handle(req, res, {
       state,
       auth,
       jobs,
+      loop,
       refreshAssets,
       config: opts.config,
       store: opened.store,
@@ -191,10 +202,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       closing = true;
       await new Promise<void>((resolve, reject) => {
         server.close((e) => (e === undefined || e === null ? resolve() : reject(e)));
-        // Node 20 起 close() 会顺带关掉空闲 keep-alive 连接；显式调一次是为了
-        // 在旧版本上也不会卡住（那时 close 只等新连接不再建立）。
+        // Node 20 起 close() 会顺带关掉空闲连接；显式调一次兼容旧版本
         server.closeIdleConnections();
       });
+      await loop.close(); // 在线闭环：中止等待/当前步骤并记 server_closed
       await chain; // 等在飞的那个请求收尾，trace 才不缺尾
       await opened.close(); // 连接池要显式关，否则容器重启时 PG 会攒下一堆僵尸连接
     },
@@ -206,6 +217,7 @@ interface HandlerCtx {
   readonly state: { assets: AssetSet; runner: Runner };
   readonly auth: Auth;
   readonly jobs: JobManager;
+  readonly loop: LoopManager;
   refreshAssets(): AssetSet;
   /** 健康检查要现读磁盘指纹（见 `/health` 的 `assetDrift`） */
   readonly config: HarnessConfig;
@@ -379,6 +391,7 @@ function controlRuntime(c: HandlerCtx): ControlRuntime {
     store: c.store,
     auth: c.auth,
     jobs: c.jobs,
+    loop: c.loop,
     ...(c.client !== undefined ? { client: c.client } : {}),
     maxBody: c.maxBody,
     refreshAssets: () => c.refreshAssets(),

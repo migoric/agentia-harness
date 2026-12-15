@@ -27,7 +27,8 @@
 
 `harness serve` 起三样东西：**执行入口**（给别的进程调这个 agent）、**只读看板**
 （给人看报告、轮次、账本、谁在跑）和**操作台**（人类操作面：标注、跑任务、审批、
-用例与资产编辑 —— 鉴权 + 审计 + 工作区锁）。RSI 自己的写权限仍只在 CLI 与
+用例与资产编辑 —— 鉴权 + 审计 + 工作区锁），以及把标注 → 基线评测 → RSI → 审批 →
+验证串成流水线的**在线闭环**（`#/loop`）。RSI 自己的写权限仍只在 CLI 与
 `rsi --watch` 进程里。
 
 ```bash
@@ -86,7 +87,8 @@ open http://127.0.0.1:8787/    # 只读看板
 | --- | --- | --- |
 | `POST /api/auth/login` / `/logout`、`GET /api/auth/session` | 公开 | token 换会话 cookie（`HttpOnly; SameSite=Strict`），返回 CSRF token；会话在内存，12 小时 TTL，重启即掉 |
 | `GET/PUT /api/judge-gold` | `label` | 判官校准样本：逐条校验（rubric 必须在 `evals/` 内且可读、passes 布尔）+ 文件指纹乐观锁（不符 `409`）；随视图返回门槛（≥8 条 / 一致率 ≥0.85）与最近一份报告的读数 |
-| `GET/POST /api/jobs`、`GET /api/jobs/:id`、`POST /api/jobs/:id/cancel` | `job` | `eval` / `rsi` / `regress` / `draft` 任务：参数白名单校验（未知键 `400`）、与 `/v1/run` 共享串行队列与上限（满 `409`）、同类型不并发（进行中再提 `409`）、执行时持工作区锁、可取消（终态 `cancelled`）；记录只在内存 |
+| `GET/POST /api/jobs`、`GET /api/jobs/:id`、`POST /api/jobs/:id/cancel` | `job` | `eval` / `rsi` / `regress` / `draft` 任务：参数白名单校验（未知键 `400`）、与 `/v1/run` 共享串行队列与上限（满 `409`）、同类型不并发（进行中再提 `409`）、执行时持工作区锁、可取消（终态 `cancelled`）；记录落盘 `.workspace/jobs/<id>.json`（只存终态快照；重启时未完成的标 `failed` + `job.interrupted`，不自动续跑） |
+| `GET/POST /api/loop`、`POST /api/loop/stop` | `job`（GET 同读侧） | 在线闭环（`#/loop`）：`GET` 返回当前/历史运行与就绪度（判官校准、待批提案、最新报告、工作区锁）；`POST` 启动一条编排流（基线评测 → RSI 轮次 → 待批则停下等审批 → 采纳后验证）；`POST /api/loop/stop` 中止活动闭环（终态 `cancelled`）；已有活动闭环或持有工作区锁给 `409` |
 | `GET /api/approvals`、`POST /api/approvals/:id/accept`、`/reject` | `approve` | 待批提案（`rsi --require-approval`）：列表带当前指纹是否漂移；批准复用 CLI 的 `acceptManually` + 工作区锁并刷新服务进程资产快照；漂移后批准 `409` |
 | `GET/POST/PUT /api/cases`、`/api/cases/preview`、`/api/cases/harvest`、`/api/cases/promote`、`GET/PUT /api/cases/:name` | `case-edit` | 用例与草稿：校验与行级 diff 预览不写盘；保存带指纹乐观锁；失败 trace 回流成用例（不覆盖已有名）；verified 草稿提升进留出集 |
 | `GET/POST/PUT /api/assets`、`/api/assets/preview`、`GET/PUT /api/assets/:name` | `asset-edit` | agent / skill 正文：预览用完整资产发现校验（跨文件重名 / 缺描述 / 引用不存在的工具都拦）；保存带指纹乐观锁并刷新进程快照（`/health` 不再漂移） |
@@ -134,6 +136,37 @@ harness serve --port 8787
 `--save` 带路径时仍按给的路径写，但**看板只读 `.workspace/reports/`** —— 想要「跑完就能在
 页面里点开」，就别给路径。
 
+#### 在线闭环（`#/loop`）
+
+把「标注校准 → 基线评测 → RSI 轮次 → 人工审批 → 采纳后验证」串成一条服务端编排的流水线。
+它**只是编排**：每一段仍是 `POST /api/jobs` 同一条队列里的 `eval` / `rsi` job（同一条工作区锁、
+同一份落盘记录），审批仍写进同一个 `.workspace/approvals/` 目录；闭环本身不直接写资产，
+也不越过 `allowStaging`。看板「在线闭环」页签展示当前运行、阶段流水、就绪度与历史。
+
+- **流程**：先跑一次基线 `eval`（可关 `baseline:false`）→ 每轮一个 `rsi` job（`rounds:1`，
+  透传 `requireApproval` / `knobs` / 剩余预算 `maxCostUsd`）→ 若产生新待批提案（`listPending`
+  前后差集）则置 `awaiting_approval` 停下，等 `POST /api/approvals/:id/{accept,reject}`；
+  全部处理完才继续，任一批准即算采纳 → 有采纳则再跑一次验证 `eval` 并算 `deltaPassRate`
+  （对照上一份基线/验证报告）→ 进入下一轮。全部拒绝 ⇒ 停 `approval_rejected`。
+- **参数**（`POST /api/loop`）：白名单键 `maxRounds`、`everySec`、`budgetUsd`、
+  `requireApproval`、`knobs`、`verifyAfterAccept`、`baseline`，以及透传给 job 的
+  `agent` / `timeoutMs` / `concurrency` / `retries` / `repeat` / `judge`；未知键或非法值
+  `400 control.invalid`。缺省 `maxRounds` 不设 = 持续跑（每轮间隔 `everySec` 60s），给了
+  `maxRounds` 则缺省 `everySec: 0`；`budgetUsd` 每轮前判定、剩余额作为本轮 `maxCostUsd`。
+- **停止原因** `stopReason`：`max_rounds`（跑满轮数）、`budget`（预算耗尽）、`no_progress`
+  （连续 2 轮无进展）、`no_failures` / `engineering_only` / `shrink_stalled`（RSI 自报）、
+  `approval_rejected`（待批全被拒）、`cancelled`（人点停止）、`server_closed`（服务关闭）、
+  `error`（某步失败）、`interrupted`（重启发现遗留运行）。
+- **持久化与重启**：当前与历史闭环运行落 `.workspace/platform/loop-runs/<id>.json`（每次阶段
+  变化整份原子写）；任务记录落 `.workspace/jobs/<id>.json`。重启后两者历史都能读回，但
+  `running` / `awaiting_approval` 的闭环与未完成任务都标 `interrupted` / `job.interrupted`
+  且**不自动续跑** —— 正在等的人审、正在跑的模型调用都没了。闭环只在 `serve` 进程里活着。
+- **互斥**：已有活动闭环 `409`；外部进程持有 `rsi --watch` / CLI 的工作区锁 `409`（文案带
+  持锁命令与 pid）；服务关闭中拒绝启动。审计记 `loop.start`（带参数）与 `loop.stop`。
+- **与「RSI 写权限不变」的关系**：闭环采纳仍要人批（`requireApproval`），批准走操作台的
+  `acceptManually` 同一条路；闭环自身不新增任何写资产的旁路。想完全不等人批可设
+  `requireApproval` 留空，但那就等价于让 `rsi` 自动写 —— 仍受 `allowStaging` 与工作区锁约束。
+
 ## 代码补丁（L2）
 
 L1 改的是提示词，能修的是「模型理解错了」。有些失败改提示词修不了 —— 缺一个工具、参数校验太松、循环里少判一个边界。这类改动落在 TS 里，所以有第二条通道：
@@ -169,7 +202,7 @@ L1 改的是提示词，能修的是「模型理解错了」。有些失败改�
 - **不做并行分支编排**：并行留给工具层（`maxToolConcurrency`）。两套并行的闸比没有闸更危险。
 - **`suspended` 不在本层**：等审批 / 等时刻交给外层 run 的 `approvals`。图的检查点与 HITL 挂起是两种中断，混在一起会让「续跑」有两个互相不知道的状态源。
 - **没有自己的预算账本**：累计成本靠外层 run 或宿主推进。
-- **web 写入只走人类操作面**：只读看板与 `/api/*` 读路径全是 GET；写 `evals/`、assets、待批提案只能通过 CLI、`rsi --watch` 或操作台（`/api/cases`、`/api/assets`、`/api/judge-gold`、`/api/approvals`、`/api/jobs`）—— 后者全部鉴权 + 审计 + 工作区锁，不会自动触发 RSI 写资产。
+- **web 写入只走人类操作面**：只读看板与 `/api/*` 读路径全是 GET；写 `evals/`、assets、待批提案只能通过 CLI、`rsi --watch` 或操作台（`/api/cases`、`/api/assets`、`/api/judge-gold`、`/api/approvals`、`/api/jobs`、`/api/loop`）—— 后者全部鉴权 + 审计 + 工作区锁，不会自动触发 RSI 写资产（在线闭环只是编排既有 job 与人审路径）。
 - **超时与配额只管单进程**：请求串行、队列有上限、单请求有超时；没有跨进程调度与分布式限流。多副本请在前面加一层网关，或按副本数自行分摊。
 - **评测默认不落 trace**：`harness eval --keep-traces` 才落盘，同时把 `traceId` 写进报告（失败用例会打印出来）。缺省不落是纪律 —— 评测反复跑会把 `traces.jsonl` 撑成垃圾场。
 - **`.workspace/` 可整体删除**：`traces.jsonl`、`rsi/`（journal、cycles、proposals）、`evidence/`、`sandbox/` 全是运行时产物，删掉不影响下次运行。代价是丢掉审计历史 —— 预测对账、采纳记录、回归基准都从这里读，删了就只能从 git 里看资产改了什么。目前没有轮转策略，长期跑要自己看着点。

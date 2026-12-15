@@ -51,6 +51,26 @@ export const CONTROL_ROUTES: readonly RouteDef[] = [
   }),
   control({
     method: 'GET',
+    path: '/api/loop',
+    summary: '在线闭环：当前状态、历史运行与就绪度（校准 / 最新报告 / 待批）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/loop',
+    summary: '启动在线闭环（基线评测 → RSI → 审批 → 采纳后验证评测，逐步跑）',
+    needsAuth: true,
+    capability: 'job',
+  }),
+  control({
+    method: 'POST',
+    path: '/api/loop/stop',
+    summary: '停止在线闭环（中止等待/当前步骤，终态 cancelled / server_closed）',
+    needsAuth: true,
+    capability: 'job',
+  }),
+  control({
+    method: 'GET',
     path: '/api/jobs',
     summary: '任务列表（eval / rsi / regress / draft 的排队、进度与结果）',
     needsAuth: true,

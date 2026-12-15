@@ -5,6 +5,7 @@ import type { HarnessConfig } from '../../config/index.js';
 import type { ReadStore } from '../../store/index.js';
 import type { Auth, Identity } from './auth.js';
 import type { JobManager } from './jobs.js';
+import type { LoopManager } from './loop-types.js';
 
 /** 调度层拿到的运行时句柄（由 serve.ts 装配；读写两面共用同一份 config 与存储） */
 export interface ControlRuntime {
@@ -12,6 +13,7 @@ export interface ControlRuntime {
   readonly store: ReadStore;
   readonly auth: Auth;
   readonly jobs: JobManager;
+  readonly loop: LoopManager;
   readonly agent?: string | undefined;
   readonly client?: ModelClient | undefined;
   readonly maxBody: number;

@@ -15,6 +15,7 @@ const NAV: readonly {
   readonly icon: string;
 }[] = [
   { href: '#/overview', route: 'overview', label: '总览', icon: 'overview' },
+  { href: '#/loop', route: 'loop', label: '在线闭环', icon: 'loop' },
   { href: '#/runs', route: 'runs', label: '评测报告', icon: 'runs' },
   { href: '#/compare', route: 'compare', label: '两份对比', icon: 'compare' },
   { href: '#/cycles', route: 'cycles', label: 'RSI 轮次', icon: 'cycles' },

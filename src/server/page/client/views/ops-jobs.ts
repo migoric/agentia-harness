@@ -130,7 +130,7 @@ export function OpsJobsView() {
       </div>
     </${Panel}>
 
-    <${Panel} title="最近任务" hint="记录只在内存里；报告 / 轮次 / 账本 / 审计已落盘">
+    <${Panel} title="最近任务" hint="记录落盘在 .workspace/jobs/，重启后仍在；重启时未完成的任务标 job.interrupted">
       <${Loadable}
         res=${res}
         render=${(d: { jobs: readonly JobView[] }) =>

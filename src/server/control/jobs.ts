@@ -9,9 +9,10 @@
  * 3. **可取消**：AbortController 传给 runner；取消是「请求停止」而不是「保证没花钱」，
  *    所以终态写 `cancelled`，并保留已产生的进度。
  *
- * job 记录只在内存里：重启后列表清空，但报告/轮次/账本/审计都在盘上。这是有意的取舍 ——
- * 把「一个未完成的 job」持久化就需要恢复协议（它当时跑没跑完？资产改了没？），而这件事
- * 的账本已经在 RSI 的 pending / journal 里了，这里再造一份只会多一个会撒谎的状态源。
+ * job 记录落盘在 `.workspace/jobs/<id>.json`（`job-store.ts`）：重启后历史仍在，
+ * 重启时还处于 queued / running 的记录标成 `failed` + `job.interrupted`。**不自动
+ * 重跑**——写路径的恢复协议在 RSI 的 journal / pending / approvals 里，这里不另造
+ * 一套。真正的产物（报告 / 轮次 / 账本 / 审计）本来就在盘上。
  */
 import { randomBytes } from 'node:crypto';
 import type { ModelClient } from '@migor/agentia';
@@ -32,6 +33,7 @@ import {
   runRegressJob,
   runRsiJob,
 } from './job-runners.js';
+import { createJobStore } from './job-store.js';
 
 export type { JobKind };
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -76,12 +78,53 @@ export interface JobManager {
   get(id: string): JobView | undefined;
   list(limit?: number): JobView[];
   cancel(id: string): JobView;
+  /** 等一个任务进入终态（已结束立刻返回；不存在 reject）。闭环按步骤串联时用它 */
+  wait(id: string): Promise<JobView>;
 }
 
 const MAX_KEPT = 100;
 
+function waitForFinish(
+  waiters: Map<string, Array<(v: JobView) => void>>,
+  id: string,
+): Promise<JobView> {
+  return new Promise<JobView>((resolve) => {
+    const list = waiters.get(id) ?? [];
+    list.push(resolve);
+    waiters.set(id, list);
+  });
+}
+
+/** 重启回读：上次没跑完（queued / running）的标 interrupted，不自动重跑 */
+function restoredJob(saved: JobView, at: string): { view: JobView; active: boolean } {
+  if (saved.status !== 'queued' && saved.status !== 'running')
+    return { view: saved, active: false };
+  return {
+    active: true,
+    view: {
+      ...saved,
+      status: 'failed',
+      finishedAt: at,
+      progress: { stage: 'interrupted', message: '服务重启，任务中断', updatedAt: at },
+      error: {
+        code: 'job.interrupted',
+        message: '服务重启中断了这个任务（已产生的报告 / 轮次 / 账本保留）',
+      },
+    },
+  };
+}
+
 export function createJobManager(opts: JobManagerOptions): JobManager {
+  const store = createJobStore(opts.config);
   const jobs = new Map<string, JobRecord>();
+  const waiters = new Map<string, Array<(v: JobView) => void>>();
+
+  const restoreAt = new Date().toISOString();
+  for (const saved of store.load().slice(-MAX_KEPT)) {
+    const { view, active } = restoredJob(saved, restoreAt);
+    jobs.set(view.id, { controller: new AbortController(), view });
+    if (active) store.save(view);
+  }
 
   function touch(rec: JobRecord, stage: string, message: string): void {
     rec.view = {
@@ -96,6 +139,12 @@ export function createJobManager(opts: JobManagerOptions): JobManager {
       ...patch,
       finishedAt: new Date().toISOString(),
     };
+    store.save(rec.view);
+    const ws = waiters.get(rec.view.id);
+    if (ws !== undefined) {
+      waiters.delete(rec.view.id);
+      for (const w of ws) w(rec.view);
+    }
     trim();
   }
 
@@ -118,6 +167,7 @@ export function createJobManager(opts: JobManagerOptions): JobManager {
       return;
     }
     rec.view = { ...rec.view, status: 'running', startedAt: new Date().toISOString() };
+    store.save(rec.view);
     touch(rec, 'starting', '正在获取工作区锁…');
     try {
       const result = await withRsiLockAsync(
@@ -219,8 +269,18 @@ export function createJobManager(opts: JobManagerOptions): JobManager {
         },
       };
       jobs.set(id, rec);
+      store.save(rec.view);
       void opts.enqueue(() => execute(rec)).catch(() => undefined);
       return rec.view;
+    },
+    wait(id) {
+      const rec = jobs.get(id);
+      if (rec === undefined) {
+        return Promise.reject(new HarnessError('control.not_found', `没有这个任务：${id}`));
+      }
+      const s = rec.view.status;
+      if (s !== 'queued' && s !== 'running') return Promise.resolve(rec.view);
+      return waitForFinish(waiters, id);
     },
     get(id) {
       return jobs.get(id)?.view;

@@ -10,12 +10,14 @@ import { acceptPendingOnWeb, listPending, rejectPendingOnWeb } from './approvals
 import { readAudit, recordAudit } from './audit.js';
 import { clearCookie } from './auth.js';
 import { goldView, saveGold } from './gold.js';
+import { handleLoopRoute } from './handlers-loop.js';
 import { type Call, ok, type Reply } from './runtime.js';
 
 export async function handleOpsRoute(route: RouteDef, call: Call): Promise<Reply> {
   const path = route.path;
   if (path.startsWith('/api/auth/')) return authRoute(path, call);
   if (path === '/api/judge-gold') return goldRoute(route.method, call);
+  if (path === '/api/loop' || path.startsWith('/api/loop/')) return handleLoopRoute(route, call);
   if (path.startsWith('/api/jobs')) return jobsRoute(route, call);
   if (path.startsWith('/api/approvals')) return approvalsRoute(route, call);
   if (path === '/api/audit') return auditRoute(call);
@@ -95,6 +97,8 @@ function approvalsRoute(route: RouteDef, call: Call): Reply {
     const r = acceptPendingOnWeb(rt.config, id, note);
     rt.refreshAssets();
     recordAudit(rt.config, who, { action: 'approval.accept', target: id, detail: r });
+    // 在线闭环若正停在这条待批上：刷新快照之后放行，让它接着跑采纳后验证评测
+    rt.loop.approvalResolved(id, 'accepted');
     return ok(r);
   }
   if (route.path.endsWith('/reject')) {
@@ -105,6 +109,7 @@ function approvalsRoute(route: RouteDef, call: Call): Reply {
       target: id,
       detail: { ...r, ...(reason !== undefined ? { reason } : {}) },
     });
+    rt.loop.approvalResolved(id, 'rejected');
     return ok(r);
   }
   return { status: 404, json: { error: `没有处理器：${route.path}` } };

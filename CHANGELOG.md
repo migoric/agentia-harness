@@ -8,6 +8,35 @@
 
 ### 新增
 
+- **在线闭环：把「标注校准 → 基线评测 → RSI 轮次 → 人工审批 → 采纳后验证」串成一条服务端编排的在线 RSI 平台。**
+  此前操作台的六个写口各自独立：人得自己先跑基线、再提 rsi job、再盯着待批列表一条条批复、
+  批完再手跑一次验证，串不起来也没有「一轮接一轮」的跑法。现在 `control/loop*.ts` 做一条编排流：
+  1. **编排不越权**：每一段仍是 `JobManager` 里普通的 `eval` / `rsi` job（同一条串行队列 + 同一条
+     工作区锁 + 同一份落盘记录），审批仍写进同一个 `.workspace/approvals/` 目录；闭环不直接写
+     资产，也不绕过 `allowStaging`。`rsi` 每轮传 `rounds:1` / `requireApproval` / `knobs` /
+     剩余预算 `maxCostUsd`，累计成本带 `costKnown`（eval 摘要新增该字段）。
+  2. **一轮怎么走**：先跑一次基线 `eval` → 每轮 `rsi` job → 若 `listPending` 前后差集出现新待批
+     则 `awaiting_approval` 停下，等 `POST /api/approvals/:id/{accept,reject}`（`approvalResolved`
+     推进，全部处理才继续，任一批准即算采纳）→ 有采纳则跑验证 `eval` 并算 `deltaPassRate`
+     （对照上一份基线/验证报告）→ 下一轮。全拒 ⇒ `approval_rejected`。
+  3. **停止原因可解释**：`max_rounds` / `budget` / `no_progress`（连续 2 轮无进展）/
+     `no_failures` / `engineering_only` / `shrink_stalled`（RSI 自报）/ `approval_rejected` /
+     `cancelled` / `server_closed` / `error` / `interrupted`。`maxRounds` 缺省 = 持续跑
+     （`everySec` 缺省 60s；给了轮数则缺省 0）；`budgetUsd` 每轮前判定。
+  4. **接口与看板**：`GET/POST /api/loop`、`POST /api/loop/stop`（`job` 能力点，默认 `409` 拒绝
+     已有活动闭环 / 工作区被 `rsi --watch` 或 CLI 持锁 / 服务关闭中）；`GET` 带就绪度
+     （判官校准门槛、待批数、最新报告、worker 锁）；新增看板菜单与页面「在线闭环」`#/loop`
+     （`views/loop.ts` + `loop-parts.ts`：当前运行 / 阶段流水带报告与轮次链接 / 就绪度 / 启动表单 /
+     历史 / 停止按钮）。
+  5. **落盘与重启语义**：任务记录落 `.workspace/jobs/<id>.json`（`job-store.ts`，只存终态快照，
+     `JobManager.wait` 供编排等待）；闭环运行落 `.workspace/platform/loop-runs/<id>.json`
+     （`loop-store.ts`，每次阶段变化整份原子写）。重启后历史都可读回，但未完成的任务与
+     `running`/`awaiting_approval` 的闭环标 `job.interrupted` / `interrupted` 且**不自动续跑**；
+     `serve` 关服时 `loop.close()` 中止活动闭环（`server_closed`）。审计新增 `loop.start`
+     （带参数）与 `loop.stop`。
+  6. **测试**：`tests/server/loop.test.ts`（假 steps 测参数校验、编排顺序、待批推进、全拒、预算闸、
+     无进展、停止、互斥、重启恢复、关服）、`control-loop.test.ts`（HTTP 全流程 + 权限/CSRF/非法 body）、
+     `control-job-store.test.ts`（job 落盘与重启标 interrupted）。
 - **操作台：web 从只读看板升级为带鉴权 / 审计 / 工作区锁的人类操作面，RSI 写权限不变。**
   此前 `serve` 只读（D9，写工作区只在 CLI 与 `rsi --watch`），用户无法在页面上标注判官
   校准样本、跑 eval / rsi、批准待批提案或改用例与资产。现在补上 6 件事：
@@ -19,7 +48,8 @@
      ≥0.85）与最近一份带 `judgeCalibration` 报告的一致率。
   3. **执行任务** `POST /api/jobs`（eval / rsi / regress / draft）：参数白名单校验、
      强制 cost/token 上限、与 `/v1/run` 共用串行队列与上限（满 409）、同类型不并发、
-     执行时持锁、可取消，`GET /api/jobs/:id` 看进度；记录只在内存，报告/轮次/账本落盘。
+     执行时持锁、可取消，`GET /api/jobs/:id` 看进度；记录落盘 `.workspace/jobs/`（重启后
+     历史可查，未完成标 `job.interrupted`），报告/轮次/账本落盘。
   4. **审批与回流** `GET /api/approvals` + `POST /api/approvals/:id/{accept,reject}`：
      批准复用 `acceptManually` + 工作区锁，文件指纹漂移后拒绝覆盖（409），批准后刷新
      服务进程资产快照；用例面支持失败 trace 一键 `harvest` 与 verified 草稿 `promote`。

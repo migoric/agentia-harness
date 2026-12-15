@@ -124,6 +124,7 @@ export async function runEvalJob(base: RunBase, p: EvalJobParams): Promise<JobRe
       passRate: report.passRate,
       tokens: report.tokens,
       costUsd: report.costUsd ?? null,
+      costKnown: report.costKnown,
       ...(report.skipped !== undefined ? { skipped: report.skipped } : {}),
       ...(report.judgeCalibration !== undefined
         ? {

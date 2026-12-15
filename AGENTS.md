@@ -412,6 +412,9 @@ server 不是产品，但它**能被别的进程调到**，所以这五条是契
    **操作面写路径**（标注 / 任务 / 审批 / 用例 / 资产）额外要求权限点 + 会话 CSRF +
    审计（`.workspace/audit/actions.jsonl`）+ 工作区锁；路由表在 `routes-control.ts`，
    调度在 `control/dispatch.ts`，读写两侧都只认 `Auth.identify()`，不要各写一份判定。
+   在线闭环（`control/loop*.ts`、`GET/POST /api/loop`）只是**编排**：每一段仍是
+   `jobs.ts` 的 eval/rsi job（同一条队列 + 工作区锁）、审批仍走同一个 approvals 目录；
+   它不直接写资产，也不越过 `allowStaging`。与 CLI `rsi --watch` 互斥靠 worker 锁。
 2. **队列有上限**：`server.maxQueue`（缺省 8，**含在飞的那一个**），满则 429 +
    `retry-after`。容量检查与入队之间不能有 `await`（Node 单线程下靠这一点才不超卖）。
    串行 + 无限队列 = 调用方拿到十分钟后超时，而不是「现在别来」。

@@ -7,6 +7,7 @@ import { type RouteState, useHashRoute } from './router.js';
 import { CompareView } from './views/compare.js';
 import { CyclesView, CycleView } from './views/cycles.js';
 import { LedgerView } from './views/ledger.js';
+import { LoopView } from './views/loop.js';
 import { OpsView } from './views/ops.js';
 import { OverviewView } from './views/overview.js';
 import { RunView } from './views/run.js';
@@ -38,6 +39,8 @@ function RouteView({ route }: { route: RouteState }) {
       return html`<${LedgerView} q=${route.q} />`;
     case 'ops':
       return html`<${OpsView} tab=${detail} />`;
+    case 'loop':
+      return html`<${LoopView} />`;
     case 'system':
       return html`<${SystemView} />`;
     default:
