@@ -54,6 +54,7 @@ evals/types.ts              ← 共享词汇：一条用例、一份报告的形
   case/     用例从哪来：加载、字段、参数化、记忆种子、trace 回流
   report/   跑完说了什么：聚合、路由分片、train/holdout 拆分、历史账本
   run/      怎么跑：装配一轮、单次运行、重复采样、断言、挣扎信号
+  bench/    多臂同台：同一套冻结用例上多模型 × 多 agent 的跑分榜（复用 runSuite，不碰 gate）
   gate/     该不该否决：判据表、显著性与样本视图、按历史改写的那一条
 ```
 
@@ -61,9 +62,11 @@ evals/types.ts              ← 共享词汇：一条用例、一份报告的形
 `report/` 的 `summarize()`，不是因为报告比运行早发生。八条断言在
 `tests/architecture.test.ts`，越界即红。
 
-- `evals/` 根目录只放 `types.ts`。新模块落到上面五个之一。
+- `evals/` 根目录只放 `types.ts`。新模块落到上面六个之一。
 - 子域之间**只许向下依赖**。要共用形状就写进 `evals/types.ts`，不要新开一个横切文件——
-  横切文件一旦出现，五个子域会各自与它耦合，等于没分。
+  横切文件一旦出现，子域会各自与它耦合，等于没分。
+- `bench/` 排在 `run/` 之上、`gate/` 之下：它编排多臂 `runSuite`（要读用例与报告形状），
+  但**不许** import `gate/` —— 跑分是读数，不是判据；它也不写资产，RSI 的写权限碰不到它。
 - `run/` **不许** import `evals/`。执行层产出 `RunOutcome`/`Trace`，评测台在它之上做判定；
   反过来的症状是「改评测口径，`run/` 跟着编译失败」。两边都要读的 trace 事实
   （`tool-events`、`stop-reason`）住 `run/`。

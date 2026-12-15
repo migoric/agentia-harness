@@ -115,6 +115,45 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 评测都跑 3 遍，`--max-cost` 也更容易提前触发。它该用在「要拿结论的时刻」（验证一个准备
 采纳的提案、复现一次可疑的退步），而不是日常顺手跑一次评测。缺省 `1` 是刻意的。
 
+## 多臂跑分榜（benchmark）
+
+`eval` 回答「这一版资产过没过」，`compare` 回答「两份报告之间谁翻面了」，
+`harness benchmark` 回答第三个问题：**同一套冻结用例上，这几个候选（模型 × agent）谁更强**。
+它不写资产、不碰 gate，也不参与 RSI 的写权限 —— 跑分是读数，不是判据。
+
+**冻结与齐头并进**：跑分记录写 `caseFingerprint`（与报告同一算法）与 `assetFingerprint`；
+各臂共用同一份用例与资产，只换模型和/或 agent。arm 是 `--models × --agents` 的笛卡尔积
+（上限 12：一次表单能点出几十个花钱任务，所以有硬上限）。两个轴都不给时仍产出一个 arm
+（用工程默认配置）—— 单臂跑分也是一份可留档的 scorecard。多 agent 工程（`agents/` 下不止
+一个）**必须**给 `--agents`（或 `--agent` 指定单个）：不给轴时每臂都会因「必须用 `--agent`
+指定其中一个」失败，提前拒绝更省一轮钱。
+
+**榜单口径**（`bestArmOf` 与服务端、CLI、页面共用同一序，不许页面自己排）：
+
+| 读数 | 口径 |
+| --- | --- |
+| 通过率 | 复用 `runSuite` 的 `passRate`（`--repeat 1` 时用例级，`--repeat n` 时样本级微平均） |
+| `passRateLow/High` | 95% Wilson 区间，**只在 `repeat ≥ 2` 时存在**；没有就显示「—」，不拿点估计冒充区间 |
+| 成本 | `costKnown: false`（脚本客户端 / 未定价模型）显示「未知」，不折成 0 排进榜单 |
+| 延迟 | 用例级 `durationMs` 的最近秩分位 p50 / p95 / max；不是单次调用延迟 |
+| tag 分片 | 按每条用例的 `tags` 归组统计（一条用例可属多个 tag） |
+
+排序：通过率降序 → 成本升序 → p95 升序 → label 字典序；没跑成的臂（`failed` / `cancelled`）
+保留在 `results` 里但不参与排名。`judge` 只收**显式模型名**（不收 `true`）：缺省 `true` 的语义是
+「用被测对象同一个模型」，那样每个 arm 的判官都不同，通过率差里混着判官口味，跑分榜从此不可比。
+
+**落盘与隔离**：跑分记录在 `.workspace/benchmarks/<runId>.json`（每跑完一臂整份原子写，
+页面能看到中间态；`judge` / `--only` 收窄后的用例名单都在记录里）；每臂的报告是标准
+`EvalReport`，落 `.workspace/reports/bench--<runId>--<armId>.json`，可点进报告页看逐条细节。
+臂与臂**串行**：并发会让成本与延迟读数互相污染，而跑分榜比的就是它们。`evals/bench/` 在
+`evals/` 的依赖序里排在 `run/` 之上、`gate/` 之下（见 `AGENTS.md`）。
+
+**入口**：`harness benchmark --models a,b [--agents x,y] [--only ...] [--repeat 2] [--judge m]
+[--json]`（退出码：`0` 至少一臂跑成、`1` 全臂失败/取消、`2` 参数或工程配置错）；web 看板
+`#/benchmark`（最新榜 / 发起表单 / 历史）与 `#/benchmark/:id`（逐用例矩阵与 tag 分片），
+`POST /api/benchmark` 走 `benchmark` job（同一条队列 / 工作区锁 / 可取消）。服务重启后记录
+若停在 `running` 而关联 job 已终态或不在内存，读侧按 `failed` 展示而不改文件。
+
 ## 历史与抖动：同一条用例以前是怎么走的
 
 报告是**孤立文件**。两份报告能回答「这次比上次好不好」，回答不了「这条用例本来就是抖的

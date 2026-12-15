@@ -4,6 +4,8 @@ import { Header, Palette, Sidebar, Toast } from './chrome.js';
 import { AppContext, type Theme } from './context.js';
 import { html } from './html.js';
 import { type RouteState, useHashRoute } from './router.js';
+import { BenchView } from './views/bench.js';
+import { BenchDetailView } from './views/bench-detail.js';
 import { CompareView } from './views/compare.js';
 import { CyclesView, CycleView } from './views/cycles.js';
 import { LedgerView } from './views/ledger.js';
@@ -42,6 +44,8 @@ function RouteView({ route }: { route: RouteState }) {
       return html`<${OpsView} tab=${detail} />`;
     case 'loop':
       return detail ? html`<${LoopDetailView} id=${detail} />` : html`<${LoopView} />`;
+    case 'benchmark':
+      return detail ? html`<${BenchDetailView} id=${detail} />` : html`<${BenchView} />`;
     case 'system':
       return html`<${SystemView} />`;
     default:

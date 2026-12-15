@@ -10,6 +10,7 @@ import { acceptPendingOnWeb, listPending, rejectPendingOnWeb } from './approvals
 import { readAudit, recordAudit } from './audit.js';
 import { clearCookie } from './auth.js';
 import { goldView, saveGold } from './gold.js';
+import { handleBenchRoute } from './handlers-bench.js';
 import { handleLoopRoute } from './handlers-loop.js';
 import { type Call, ok, type Reply } from './runtime.js';
 
@@ -18,6 +19,9 @@ export async function handleOpsRoute(route: RouteDef, call: Call): Promise<Reply
   if (path.startsWith('/api/auth/')) return authRoute(path, call);
   if (path === '/api/judge-gold') return goldRoute(route.method, call);
   if (path === '/api/loop' || path.startsWith('/api/loop/')) return handleLoopRoute(route, call);
+  if (path === '/api/benchmark' || path.startsWith('/api/benchmark/')) {
+    return handleBenchRoute(route, call);
+  }
   if (path.startsWith('/api/jobs')) return jobsRoute(route, call);
   if (path.startsWith('/api/approvals')) return approvalsRoute(route, call);
   if (path === '/api/audit') return auditRoute(call);
@@ -58,7 +62,10 @@ function jobsRoute(route: RouteDef, call: Call): Reply {
   if (route.method === 'POST' && route.path === '/api/jobs') {
     const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
     if (kind === '')
-      throw new HarnessError('control.invalid', '需要 kind（eval / rsi / regress / draft）');
+      throw new HarnessError(
+        'control.invalid',
+        '需要 kind（eval / rsi / regress / draft / benchmark）',
+      );
     const raw = (body.params ?? {}) as Record<string, unknown>;
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new HarnessError('control.invalid', 'params 必须是对象');

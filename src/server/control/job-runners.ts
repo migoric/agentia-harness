@@ -5,6 +5,7 @@
  * `draftCases`），不另写一套判定：判定口径分叉是这个仓最贵的故障。差别只在
  * 「谁出参数、结果怎么返回」—— CLI 打印，这里返回结构化摘要给 job 记录与页面。
  */
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
@@ -12,6 +13,8 @@ import type { AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { reportsDir } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import { runBenchmark } from '../../evals/bench/run.js';
+import type { BenchParams } from '../../evals/bench/types.js';
 import type { JudgeSettings } from '../../evals/judge/judge-gate.js';
 import { appendRun } from '../../evals/report/history.js';
 import { assertCasesExist, runSuite } from '../../evals/run/run.js';
@@ -29,6 +32,10 @@ export interface RunBase {
   readonly agent?: string | undefined;
   readonly client?: ModelClient | undefined;
   readonly signal?: AbortSignal | undefined;
+  /** 当前 job 的 id（web 任务）：跑分记录用它关联任务页与取消 */
+  readonly jobId?: string | undefined;
+  /** 发起人（web 会话用户名）；CLI 路径不传 */
+  readonly requestedBy?: string | undefined;
   readonly tuning: {
     readonly timeoutMs?: number | undefined;
     readonly concurrency?: number | undefined;
@@ -281,6 +288,52 @@ export async function runDraftJob(base: RunBase, p: DraftJobParams): Promise<Job
       verified,
       costUsd: report.cost.usd ?? null,
       costKnown: report.cost.known,
+    },
+  };
+}
+
+/**
+ * 基准跑分任务：多臂同台跑同一套用例，scorecard 落 `.workspace/benchmarks/`。
+ * `ok` = 至少一臂跑成了（个别臂失败在 results 里各带原因，不拖垮整张榜）。
+ */
+export async function runBenchmarkJob(base: RunBase, p: BenchParams): Promise<JobResult> {
+  const runId = `bench-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+  const run = await runBenchmark({
+    config: base.config,
+    assets: base.assets,
+    params: p,
+    requestedBy: base.requestedBy ?? 'web',
+    runId,
+    ...(base.jobId !== undefined ? { jobId: base.jobId } : {}),
+    ...(base.client !== undefined ? { client: base.client } : {}),
+    ...(base.signal !== undefined ? { signal: base.signal } : {}),
+    ...(base.onProgress !== undefined ? { onProgress: base.onProgress } : {}),
+  });
+  const ok = run.results.some((r) => r.status === 'ok');
+  return {
+    ok,
+    summary: {
+      runId: run.id,
+      status: run.status,
+      cases: run.cases.length,
+      arms: run.arms.length,
+      ...(run.bestArm !== undefined ? { bestArm: run.bestArm } : {}),
+      ...(run.error !== undefined ? { error: run.error } : {}),
+      results: run.results.map((r) => ({
+        id: r.id,
+        label: r.label,
+        model: r.model,
+        agent: r.agent,
+        status: r.status,
+        passRate: r.passRate,
+        passed: r.passed,
+        total: r.total,
+        costUsd: r.costUsd,
+        costKnown: r.costKnown,
+        tokens: r.tokens,
+        ...(r.p95Ms !== undefined ? { p95Ms: r.p95Ms } : {}),
+        ...(r.error !== undefined ? { error: r.error } : {}),
+      })),
     },
   };
 }

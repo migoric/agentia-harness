@@ -8,6 +8,7 @@ import { useEffect, useState } from 'preact/hooks';
 export type RouteName =
   | 'overview'
   | 'loop'
+  | 'benchmark'
   | 'runs'
   | 'compare'
   | 'cycles'
@@ -17,6 +18,7 @@ export type RouteName =
 const ROUTES: readonly RouteName[] = [
   'overview',
   'loop',
+  'benchmark',
   'runs',
   'compare',
   'cycles',
@@ -48,6 +50,7 @@ export interface RouteState {
 export const TITLES: Readonly<Record<RouteName, readonly [string, string]>> = {
   overview: ['总览', '这一版资产跑得怎么样'],
   loop: ['在线闭环', '标注 → 基线评测 → RSI → 审批 → 采纳后验证，一条在线流水线'],
+  benchmark: ['基准跑分', '同一套冻结用例上，多个模型 / agent 同台跑分'],
   runs: ['评测', '每一次 eval 的报告，点进去看逐条用例'],
   compare: ['对比', '两次评测之间，哪些用例翻了面'],
   cycles: ['RSI 轮次', '每一轮提了什么、验证结果、有没有被门拦下'],

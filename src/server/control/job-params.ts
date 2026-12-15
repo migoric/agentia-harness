@@ -3,11 +3,12 @@
  * 数值/布尔/枚举都做边界校验，避免「参数写错却静默用默认值跑了一轮花钱任务」。
  */
 import { HarnessError } from '../../errors.js';
+import { normalizeBenchParams } from '../../evals/bench/params.js';
 import { parseApprovalLevel, parseKnobLevel } from '../../rsi/propose/knobs.js';
 
-export type JobKind = 'eval' | 'rsi' | 'regress' | 'draft';
+export type JobKind = 'eval' | 'rsi' | 'regress' | 'draft' | 'benchmark';
 
-export const JOB_KINDS: readonly JobKind[] = ['eval', 'rsi', 'regress', 'draft'];
+export const JOB_KINDS: readonly JobKind[] = ['eval', 'rsi', 'regress', 'draft', 'benchmark'];
 
 export function asKind(kind: string): JobKind {
   if ((JOB_KINDS as readonly string[]).includes(kind)) return kind as JobKind;
@@ -192,6 +193,16 @@ export function normalizeJobParams(
     case 'regress': {
       const revert = boolOf(r.revert, 'revert');
       return keep({ ...(revert !== undefined ? { revert } : {}) }, ['revert']);
+    }
+    case 'benchmark': {
+      // 跑分参数自带白名单（models/agents/only/...）；这里把 config.invalid 归一成
+      // control.invalid，让 HTTP 面回 400 而不是当成内部错
+      try {
+        return { ...normalizeBenchParams(r) };
+      } catch (e) {
+        if (e instanceof HarnessError) throw new HarnessError('control.invalid', e.message);
+        throw e;
+      }
     }
     case 'draft': {
       if (!Array.isArray(r.cases) || r.cases.length === 0) {

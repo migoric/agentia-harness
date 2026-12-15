@@ -608,7 +608,10 @@ describe('架构守卫', () => {
     case: 2,
     report: 3,
     run: 4,
-    gate: 5,
+    // bench 在 run 之上、gate 之下：它编排多臂 runSuite（要读用例与报告形状），
+    // 但**不许**碰 gate 的否决权 —— 跑分是读数，不是判据
+    bench: 5,
+    gate: 6,
   };
 
   it('evals/ 根目录只放共享词汇', () => {

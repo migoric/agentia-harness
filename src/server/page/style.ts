@@ -335,4 +335,6 @@ body.light .palette{background:rgba(20,26,36,.24)}
 .evidence-fails{margin:4px 0 0;padding-left:18px;font-size:12px}
 .evidence-fails li{margin:2px 0}
 a.chip{text-decoration:none}
+/* 基准跑分：榜里不折行的读数（窄屏让表格横向滚动，不把 label 拆行） */
+.nowrap{white-space:nowrap}
 `;

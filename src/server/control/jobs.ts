@@ -1,5 +1,5 @@
 /**
- * Web 操作面的**执行队列**：eval / rsi / regress / draft 都以 job 形式排队执行。
+ * Web 操作面的**执行队列**：eval / rsi / regress / draft / benchmark 都以 job 形式排队执行。
  *
  * 三条边界（与 `serve.ts` 的 `/v1/run` 同源）：
  * 1. **共享串行队列与上限**：任务也走 serve 那条 `queue()`，不与 `/run` 并发抢成本归因；
@@ -19,6 +19,7 @@ import type { ModelClient } from '@migor/agentia';
 import type { AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
+import type { BenchParams } from '../../evals/bench/types.js';
 import { withRsiLockAsync } from '../../rsi/record/lock-guard.js';
 import { readWorkerLock } from '../../rsi/record/worker-lock.js';
 import { asKind, type JobKind, normalizeJobParams, tuningOf } from './job-params.js';
@@ -28,6 +29,8 @@ import {
   type JobResult,
   type RegressJobParams,
   type RsiJobParams,
+  type RunBase,
+  runBenchmarkJob,
   runDraftJob,
   runEvalJob,
   runRegressJob,
@@ -114,6 +117,21 @@ function restoredJob(saved: JobView, at: string): { view: JobView; active: boole
   };
 }
 
+function dispatchJob(base: RunBase, kind: JobKind, p: Record<string, unknown>): Promise<JobResult> {
+  switch (kind) {
+    case 'eval':
+      return runEvalJob(base, p as unknown as EvalJobParams);
+    case 'rsi':
+      return runRsiJob(base, p as unknown as RsiJobParams);
+    case 'regress':
+      return runRegressJob(base, p as unknown as RegressJobParams);
+    case 'draft':
+      return runDraftJob(base, p as unknown as DraftJobParams);
+    case 'benchmark':
+      return runBenchmarkJob(base, p as unknown as BenchParams);
+  }
+}
+
 export function createJobManager(opts: JobManagerOptions): JobManager {
   const store = createJobStore(opts.config);
   const jobs = new Map<string, JobRecord>();
@@ -183,20 +201,12 @@ export function createJobManager(opts: JobManagerOptions): JobManager {
             ...(requestedAgent !== undefined ? { agent: requestedAgent } : {}),
             ...(opts.client !== undefined ? { client: opts.client } : {}),
             signal: rec.controller.signal,
+            jobId: rec.view.id,
+            requestedBy: rec.view.requestedBy,
             tuning: tuningOf(rec.view.params),
             onProgress: (message: string) => touch(rec, 'running', message),
           };
-          const p = rec.view.params;
-          switch (rec.view.kind) {
-            case 'eval':
-              return runEvalJob(base, p as unknown as EvalJobParams);
-            case 'rsi':
-              return runRsiJob(base, p as unknown as RsiJobParams);
-            case 'regress':
-              return runRegressJob(base, p as unknown as RegressJobParams);
-            case 'draft':
-              return runDraftJob(base, p as unknown as DraftJobParams);
-          }
+          return dispatchJob(base, rec.view.kind, rec.view.params);
         },
       );
       if (rec.controller.signal.aborted) {

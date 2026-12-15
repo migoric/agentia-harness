@@ -46,6 +46,15 @@ harness eval            跑评测集；有失败退出码 1
   --judge [模型名]      开清单式判官（给用例的 judge 清单逐条判 yes/no）。默认只留读数、
                         不进通过率；配 judge_gate 才参与判定，且必须先过校准。
                         只写 --judge 不带值时用被测对象同一个模型（会有自偏好，报告记这笔代价）
+harness benchmark       基准跑分：同一套冻结用例上多模型 × 多 agent 同台跑分
+  --models <a,b>        候选模型（每个一个 arm；缺省用工程配置的模型）
+  --agents <a,b>        候选 agent（与 models 交叉；多 agent 工程必须给）
+  --only <a,b>          只跑这些用例（名单冻结进跑分记录）
+  --repeat <n>          每条用例重复采样 n 次（缺省 1）
+  --concurrency <n>     并发跑几条（缺省 1：串行，成本与耗时读数干净）
+  --timeout <ms>        单条用例超时（超时按失败记）
+  --retries <n>         只对「跑崩了」重试几次
+  --judge <模型名>      判官模型（所有 arm 共用同一个；不给值会报错）
 harness report <基线.json> <候选.json>   两份报告比一次并过门；门不过退出码 1
   --max-token-growth <r> / --max-cost-growth <r>   两种门阈值
   --allow-case-set-change  用例集不同时不拒绝，只比对同名用例（缺省拒绝）

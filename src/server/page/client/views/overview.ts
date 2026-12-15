@@ -234,6 +234,13 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
       cta: '跑一次基线',
     });
   }
+  steps.push({
+    kind: '',
+    label: '比一比',
+    text: '同一套冻结用例上，多个模型 / agent 同台跑分（benchmark）',
+    link: '#/benchmark',
+    cta: '看跑分榜',
+  });
   return steps;
 }
 

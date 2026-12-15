@@ -4,6 +4,7 @@ import { loadEnvFile } from '@migor/agentia';
 import { assertKnownFlags, parseArgs, strFlag } from './cli/args.js';
 import { lockCommand } from './cli/commands/assets.js';
 import { balanceCommand } from './cli/commands/balance.js';
+import { benchmarkCommand } from './cli/commands/benchmark.js';
 import { dbCommand } from './cli/commands/db.js';
 import { evidenceCommand } from './cli/commands/evidence.js';
 import { harvestCommand } from './cli/commands/harvest.js';
@@ -35,6 +36,15 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
 
   init [目录]             生成一个可跑的最小工程（缺省当前目录）
   run <任务>              跑一次任务，打印结果、命中技能与 traceId
+  benchmark               基准跑分：同一套用例上多模型 × 多 agent 同台跑分
+    --models <a,b>        候选模型（每个一个 arm；缺省用工程配置的模型）
+    --agents <a,b>        候选 agent（与 models 交叉；多 agent 工程必须指定）
+    --only <a,b>          只跑这些用例
+    --repeat <n>          每条用例重复采样 n 次（缺省 1）
+    --concurrency <n>     并发跑几条（缺省 1：串行，成本与耗时读数干净）
+    --timeout <ms>        单条用例超时（超时按失败记）
+    --retries <n>         只对「跑崩了」重试几次
+    --judge <模型名>      判官模型（所有 arm 共用同一个；不开就省略）
   eval                    跑评测集；有失败用例则退出码 1
     --save <文件>         把报告写成 JSON（供 report 命令对比）
     --only <a,b>          只跑这些用例
@@ -194,6 +204,8 @@ async function main(): Promise<number> {
   switch (cmd) {
     case 'run':
       return runCommand(ctx, args._.join(' ').trim());
+    case 'benchmark':
+      return benchmarkCommand(ctx);
     case 'eval':
       return evalCommand(ctx);
     case 'report':
@@ -250,7 +262,7 @@ function isUsageError(e: unknown): boolean {
  * 也拦在「先配好 key」后面，会让人以为这些操作依赖凭据。
  */
 function needsModel(cmd: string, sub: string | undefined): boolean {
-  if (cmd === 'run' || cmd === 'eval' || cmd === 'serve') return true;
+  if (cmd === 'run' || cmd === 'eval' || cmd === 'benchmark' || cmd === 'serve') return true;
   // `rsi propose` 只是校验+落盘一份 JSON，不调模型。
   // `accept` 要跑两遍评测；`regress` 要重跑当前全集 —— 漏掉它就会在缺凭据时
   // 把一排 stopReason=error 当成「用例退步」，`--revert` 还会回滚一条正常采纳

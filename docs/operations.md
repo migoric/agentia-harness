@@ -87,7 +87,8 @@ open http://127.0.0.1:8787/    # 只读看板
 | --- | --- | --- |
 | `POST /api/auth/login` / `/logout`、`GET /api/auth/session` | 公开 | token 换会话 cookie（`HttpOnly; SameSite=Strict`），返回 CSRF token；会话在内存，12 小时 TTL，重启即掉 |
 | `GET/PUT /api/judge-gold` | `label` | 判官校准样本：逐条校验（rubric 必须在 `evals/` 内且可读、passes 布尔）+ 文件指纹乐观锁（不符 `409`）；随视图返回门槛（≥8 条 / 一致率 ≥0.85）与最近一份报告的读数 |
-| `GET/POST /api/jobs`、`GET /api/jobs/:id`、`POST /api/jobs/:id/cancel` | `job` | `eval` / `rsi` / `regress` / `draft` 任务：参数白名单校验（未知键 `400`）、与 `/v1/run` 共享串行队列与上限（满 `409`）、同类型不并发（进行中再提 `409`）、执行时持工作区锁、可取消（终态 `cancelled`）；记录落盘 `.workspace/jobs/<id>.json`（只存终态快照；重启时未完成的标 `failed` + `job.interrupted`，不自动续跑） |
+| `GET/POST /api/jobs`、`GET /api/jobs/:id`、`POST /api/jobs/:id/cancel` | `job` | `eval` / `rsi` / `regress` / `draft` / `benchmark` 任务：参数白名单校验（未知键 `400`）、与 `/v1/run` 共享串行队列与上限（满 `409`）、同类型不并发（进行中再提 `409`）、执行时持工作区锁、可取消（终态 `cancelled`）；记录落盘 `.workspace/jobs/<id>.json`（只存终态快照；重启时未完成的标 `failed` + `job.interrupted`，不自动续跑） |
+| `GET/POST /api/benchmark`、`GET /api/benchmark/:id` | `job`（GET 同读侧） | 基准跑分（`#/benchmark`、`#/benchmark/:id`）：`GET /api/benchmark` 返回历史跑分与坏文件清单（`?limit=20`），`GET /api/benchmark/:id` 返回单条记录；记录落盘 `.workspace/benchmarks/<id>.json`，每臂标准报告落 `.workspace/reports/bench--<run>--<arm>.json`（可进报告页）；`POST` 发起 `benchmark` job（参数白名单 `models` / `agents` / `agent` / `only` / `repeat` / `concurrency` / `timeoutMs` / `retries` / `judge`，未知键 `400`；`judge` 只收模型名；arm 上限 12；多 agent 工程不给轴直接拒）；记录仍 `running` 但关联 job 已终态 / 不在内存时读侧降级报 `failed`（不改文件）；审计 `benchmark.start` |
 | `GET/POST /api/loop`、`GET /api/loop/:id`、`POST /api/loop/stop` | `job`（GET 同读侧） | 在线闭环（`#/loop`、`#/loop/:id`）：`GET /api/loop` 返回当前/历史运行与就绪度（判官校准、待批提案、最新报告、工作区锁）；`GET /api/loop/:id` 返回单条运行与本运行仍待批的提案（供详情页就地审批）；`POST` 启动一条编排流（基线评测 → RSI 轮次 → 待批则停下等审批 → 采纳后验证）；`POST /api/loop/stop` 中止活动闭环（终态 `cancelled`）；已有活动闭环或持有工作区锁给 `409` |
 | `GET /api/approvals`、`POST /api/approvals/:id/accept`、`/reject` | `approve` | 待批提案（`rsi --require-approval`）：列表带当前指纹是否漂移；批准复用 CLI 的 `acceptManually` + 工作区锁并刷新服务进程资产快照；漂移后批准 `409` |
 | `GET/POST/PUT /api/cases`、`/api/cases/preview`、`/api/cases/harvest`、`/api/cases/promote`、`GET/PUT /api/cases/:name` | `case-edit` | 用例与草稿：校验与行级 diff 预览不写盘；保存带指纹乐观锁；失败 trace 回流成用例（不覆盖已有名）；verified 草稿提升进留出集 |
@@ -210,7 +211,7 @@ L1 改的是提示词，能修的是「模型理解错了」。有些失败改�
 - **不做并行分支编排**：并行留给工具层（`maxToolConcurrency`）。两套并行的闸比没有闸更危险。
 - **`suspended` 不在本层**：等审批 / 等时刻交给外层 run 的 `approvals`。图的检查点与 HITL 挂起是两种中断，混在一起会让「续跑」有两个互相不知道的状态源。
 - **没有自己的预算账本**：累计成本靠外层 run 或宿主推进。
-- **web 写入只走人类操作面**：只读看板与 `/api/*` 读路径全是 GET；写 `evals/`、assets、待批提案只能通过 CLI、`rsi --watch` 或操作台（`/api/cases`、`/api/assets`、`/api/judge-gold`、`/api/approvals`、`/api/jobs`、`/api/loop`）—— 后者全部鉴权 + 审计 + 工作区锁，不会自动触发 RSI 写资产（在线闭环只是编排既有 job 与人审路径）。
+- **web 写入只走人类操作面**：只读看板与 `/api/*` 读路径全是 GET；写 `evals/`、assets、待批提案只能通过 CLI、`rsi --watch` 或操作台（`/api/cases`、`/api/assets`、`/api/judge-gold`、`/api/approvals`、`/api/jobs`、`/api/loop`、`/api/benchmark`）—— 后者全部鉴权 + 审计 + 工作区锁，不会自动触发 RSI 写资产（在线闭环只是编排既有 job 与人审路径）。
 - **超时与配额只管单进程**：请求串行、队列有上限、单请求有超时；没有跨进程调度与分布式限流。多副本请在前面加一层网关，或按副本数自行分摊。
 - **评测默认不落 trace**：`harness eval --keep-traces` 才落盘，同时把 `traceId` 写进报告（失败用例会打印出来）。缺省不落是纪律 —— 评测反复跑会把 `traces.jsonl` 撑成垃圾场。
 - **`.workspace/` 可整体删除**：`traces.jsonl`、`rsi/`（journal、cycles、proposals）、`evidence/`、`sandbox/` 全是运行时产物，删掉不影响下次运行。代价是丢掉审计历史 —— 预测对账、采纳记录、回归基准都从这里读，删了就只能从 git 里看资产改了什么。目前没有轮转策略，长期跑要自己看着点。

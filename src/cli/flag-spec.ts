@@ -28,6 +28,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     // 判官：给了才打分；只写 --judge 时用被测对象同一个模型
     'judge',
   ],
+  benchmark: ['models', 'agents', 'only', 'repeat', 'concurrency', 'timeout', 'retries', 'judge'],
   report: ['max-token-growth', 'max-cost-growth', 'allow-case-set-change', 'no-history'],
   trace: ['tail'],
   diff: ['tail'],

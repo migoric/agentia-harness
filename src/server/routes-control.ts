@@ -71,6 +71,26 @@ export const CONTROL_ROUTES: readonly RouteDef[] = [
   }),
   control({
     method: 'GET',
+    path: '/api/benchmark',
+    summary: '基准跑分：历史记录与无效文件清单（?limit=20）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'GET',
+    path: '/api/benchmark/:id',
+    summary: '单次基准跑分详情（各臂 scorecard、逐用例矩阵与按 tag 分片）',
+    needsAuth: true,
+    params: [{ name: 'id', description: '跑分记录 id，例如 bench-abc123-1a2b3c' }],
+  }),
+  control({
+    method: 'POST',
+    path: '/api/benchmark',
+    summary: '发起一次基准跑分：同一套冻结用例上多模型 × 多 agent 同台跑分',
+    needsAuth: true,
+    capability: 'job',
+  }),
+  control({
+    method: 'GET',
     path: '/api/loop/:id',
     summary: '单条闭环运行详情（阶段、报告/轮次引用，以及本运行仍待批的提案）',
     needsAuth: true,

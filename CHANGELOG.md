@@ -8,6 +8,24 @@
 
 ### 新增
 
+- **基准跑分（benchmark）：同一套冻结用例上，多模型 × 多 agent 同台跑分。**
+  此前只有单份 `eval` 报告与两份 `compare`，回答不了「同一套用例上这几个候选谁更强」。现在：
+  1. **`evals/bench/` 子域**：`runBenchmark` 逐臂串行调 `runSuite`（判定口径一字不改），
+     `models × agents` 笛卡尔积成 arm（≤12；多 agent 工程不给轴提前拒，省一轮钱）；
+     每臂产一份标准报告 `.workspace/reports/bench--<run>--<arm>.json`，整份跑分原子写
+     `.workspace/benchmarks/<id>.json`（每跑完一臂落一次，页面能看到中间态）。
+  2. **榜单口径**：通过率降序 → 成本升序 → p95 升序；成本未知显「未知」不当 0；
+     Wilson 95% 区间只在 `repeat ≥ 2` 时给；p50 / p95 / max 为用例级最近秩分位；按 tag 分片。
+     `judge` 必须是显式模型名（所有 arm 共用同一判官，避免「各臂自评」把比较弄失真）。
+  3. **CLI**：`harness benchmark --models a,b [--agents x,y] [--only ...] [--repeat 2]
+     [--concurrency n] [--timeout ms] [--retries n] [--judge model] [--json]`；
+     退出码 0 = 至少一臂跑成，1 = 全臂失败/取消，2 = 参数或工程配置错（先于凭据检查）。
+  4. **API 与 web**：`GET /api/benchmark`、`GET /api/benchmark/:id`、`POST /api/benchmark`
+     （`benchmark` job，走既有队列 / 锁 / 取消，审计 `benchmark.start`）；看板新增
+     `#/benchmark`（最新榜 + 发起表单 + 历史）与 `#/benchmark/:id`（概览 / 跑分榜 /
+     逐用例矩阵 / 按 tag 分片 / 参数与指纹，运行中 2 秒轮询、可就地取消）；总览「下一步」加「比一比」入口。
+  5. **只读隔离与读侧降级**：`bench/` 在 `evals/` 里排在 `run/` 之上、`gate/` 之下（不碰否决权，
+     不写资产）；记录停在 `running` 而关联 job 已终态 / 不在内存时，读侧降级报 `failed` 不改文件。
 - **看板信息架构收拢：以「一条闭环」为主轴，不再按对象各做一座岛。**
   此前 8 个主菜单里 4 个（评测报告 / 两份对比 / RSI 轮次 / 决策账本）是同一条证据链按对象拆开的，
   审批要跳到操作台再跳回，报告/轮次/账本回不到闭环，总览只报数不给下一步。现在：
