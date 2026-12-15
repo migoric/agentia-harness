@@ -1,0 +1,82 @@
+/**
+ * 路由解析与导航：hash 路由（`#/runs?q=...`），不引入 router 库。
+ *
+ * 与旧版同一套地址：页面、报告、轮次都能直接贴链接。
+ */
+import { useEffect, useState } from 'preact/hooks';
+
+export type RouteName = 'overview' | 'runs' | 'compare' | 'cycles' | 'ledger' | 'system';
+const ROUTES: readonly RouteName[] = ['overview', 'runs', 'compare', 'cycles', 'ledger', 'system'];
+
+export interface RouteState {
+  readonly name: RouteName;
+  readonly parts: readonly string[];
+  readonly q: Readonly<Record<string, string>>;
+  readonly raw: string;
+}
+
+export const TITLES: Readonly<Record<RouteName, readonly [string, string]>> = {
+  overview: ['总览', '这一版资产跑得怎么样'],
+  runs: ['评测', '每一次 eval 的报告，点进去看逐条用例'],
+  compare: ['对比', '两次评测之间，哪些用例翻了面'],
+  cycles: ['RSI 轮次', '每一轮提了什么、验证结果、有没有被门拦下'],
+  ledger: ['决策账本', '每一次采纳/拒绝的原始记录与行级差异'],
+  system: ['系统', '工作区、资产、读数后端与预算窗口'],
+};
+
+export function parseHash(hash: string): RouteState {
+  let raw = (hash || '#/overview').replace(/^#/, '');
+  const qi = raw.indexOf('?');
+  let qs = '';
+  if (qi >= 0) {
+    qs = raw.slice(qi + 1);
+    raw = raw.slice(0, qi);
+  }
+  const parts = raw
+    .split('/')
+    .filter((s) => s !== '')
+    .map((s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    });
+  const q: Record<string, string> = {};
+  for (const pair of qs.split('&')) {
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = eq < 0 ? pair : pair.slice(0, eq);
+    const v = eq < 0 ? '' : pair.slice(eq + 1);
+    try {
+      q[decodeURIComponent(k)] = decodeURIComponent(v);
+    } catch {
+      q[k] = v;
+    }
+  }
+  const head = parts[0] as RouteName | undefined;
+  const name: RouteName = head && ROUTES.includes(head) ? head : 'overview';
+  return { name, parts, q, raw: hash || '#/overview' };
+}
+
+export function useHashRoute(): RouteState {
+  const [route, setRoute] = useState<RouteState>(() => parseHash(location.hash));
+  useEffect(() => {
+    const onChange = (): void => {
+      setRoute(parseHash(location.hash));
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  return route;
+}
+
+export function navigate(href: string): void {
+  const target = href.startsWith('#') ? href : `#${href}`;
+  if (location.hash === target) {
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  } else {
+    location.hash = target;
+  }
+}

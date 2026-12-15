@@ -50,6 +50,24 @@
   采纳时把「2/3 → 3/3」写进 journal 的理由后缀 —— 否则回看一条「无变化」的采纳，
   它与误采纳长得一模一样。
 
+### 变更
+
+- **看板前端改用 Preact + htm，重做版式与样式。** 原先 9 个 `page/*.ts` 把 HTML 与
+  客户端脚本拼在 TS 模板字面量里（手写 DOM、`el()`/`clear()`/`appendChild`，还立了
+  「不许出现反引号」「正则反斜杠要写两条」这类守卫）。现在客户端是
+  `src/server/page/client/` 下的真正 TS 模块（视图按文件拆分），由
+  `scripts/build-app.mjs` 打成单个自托管脚本 `src/server/assets/app.min.js`（约 67 KB，
+  gzip 24 KB；Preact + htm 全打进包里，仍然零外链），走与 ECharts 同一套 ETag +
+  gzip + 304 的独立请求。壳 `page/shell.ts` 只留样式、首屏骨架与两个脚本引用。
+  视图/交互口径不变：hash 路由、⌘K 跳转面板、搜索、20 秒自动刷新（仅列表/概览）、
+  亮暗主题（存 localStorage）、报告逐条用例展开与只看失败、复制 trace/命令、
+  401 时提示填 key（key 仍只进 sessionStorage）。同时重做配色、卡片与面板层次、
+  表格/状态标记/滚动条与移动端布局；图表改由组件自己在 mount/unmount 时
+  init/dispose，不再需要渲染后全局扫 DOM。
+  测试侧：`board-cases-view.test.ts` 改为 `preact-render-to-string` 渲染断言；
+  `web.test.ts` 的通过率口径改为直接单测 `format.ts`，表格 class 与静态资源断言
+  改为针对组件与 `/assets/app.js`；路由表新增公开的 `GET /assets/app.js`。
+
 ## [0.11.4] - 2026-12-07
 
 ### 修正

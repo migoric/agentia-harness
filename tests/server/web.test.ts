@@ -4,8 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { renderToString } from 'preact-render-to-string';
 import { discoverAssets } from '../../src/assets/discover.ts';
 import { loadConfig } from '../../src/config/index.ts';
+import { passFit, passLabel, passLine, sampledRun } from '../../src/server/page/client/format.ts';
+import { html as htm } from '../../src/server/page/client/html.ts';
+import { Table } from '../../src/server/page/client/ui.ts';
 import { ROUTES } from '../../src/server/routes.ts';
 import { startServer } from '../../src/server/serve.ts';
 import { listCycles } from '../../src/store/read/rsi.ts';
@@ -296,18 +300,28 @@ describe('只读面', () => {
     });
   });
 
-  it('图表库自托管：同源引用 + ETag 304 + gzip', async () => {
+  it('图表库与客户端包自托管：同源引用 + ETag 304 + gzip', async () => {
     await withServer(async (base) => {
       const html = await (await fetch(`${base}/`)).text();
       // 走独立请求而不是 CDN，也不是塞进页面壳（后者每次刷新都要重传 470 KB）
       assert.match(html, /<script src="\/assets\/echarts\.js"><\/script>/);
+      assert.match(html, /<script src="\/assets\/app\.js"><\/script>/);
       assert.ok(
         html.length < 200_000,
-        `看板 HTML 涨到 ${html.length} B —— 图表库应该走独立请求，不该内联`,
+        `看板 HTML 涨到 ${html.length} B —— 脚本应该走独立请求，不该内联`,
       );
       // 客户端真的把绘制交给 ECharts，而不是继续用一套手写 svg 兜着
-      assert.match(html, /function mountCharts\(/);
-      assert.match(html, /endLabel/);
+      const appRes = await fetch(`${base}/assets/app.js`);
+      assert.equal(appRes.status, 200);
+      assert.match(appRes.headers.get('content-type') ?? '', /javascript/);
+      assert.ok(appRes.headers.get('etag'), '客户端包必须带 ETag，否则每次刷新都要重传');
+      const appJs = await appRes.text();
+      assert.match(appJs, /endLabel/);
+      assert.match(appJs, /\.init\(/);
+      assert.ok(
+        appJs.length < 200_000,
+        `客户端包涨到 ${appJs.length} B —— 检查是不是把 ECharts 打进去了`,
+      );
 
       const res = await fetch(`${base}/assets/echarts.js`);
       assert.equal(res.status, 200);
@@ -353,49 +367,67 @@ describe('只读面', () => {
     });
   });
 
-  it('内联脚本里的正则反斜杠要被转义（`\\s` 在模板字面量里会被吃成 `s`）', async () => {
+  it('客户端包里的 Bearer 前缀正则保持完整（不再经过模板字面量转义）', async () => {
     await withServer(async (base) => {
-      // 同一个根因的另一副面孔：`/^Bearer\s+/i` 写在内联脚本里，`\s` 是无效转义，
-      // 编译出来变成 `/^Bearers+/i` —— 那个正则谁也匹配不到，而源码看起来完全正常。
-      // 这条曾经真的错过一次（「剥掉 Bearer 前缀」从来没生效过）。
-      const html = await (await fetch(`${base}/`)).text();
-      assert.match(
-        html,
-        /replace\(\/\^Bearer\\s\+\/i/,
-        '剥 Bearer 前缀的正则为空 —— 反斜杠被模板字面量吃掉了，要写成 \\\\s',
-      );
+      // 旧版把整段客户端代码塞进 TS 模板字面量，`\s` 会被吃成 `s`，正则变成 /^Bearers+/i。
+      // 现在客户端是真正的 TS 模块由 esbuild 打包，仍然在产物里钉一下这条正则。
+      const appJs = await (await fetch(`${base}/assets/app.js`)).text();
+      assert.match(appJs, /replace\(\/\^Bearer\\s\+\/i/, '剥 Bearer 前缀的正则不完整');
     });
   });
 
-  it('两个通过率口径分开写（采样级 vs 用例级不同分母）', async () => {
-    await withServer(async (base) => {
-      const html = await (await fetch(`${base}/`)).text();
-      // samples > 1 时 passRate 按样本次数算、passed/total 按用例算，
-      // 并排写会变成「13 / 16 条通过 · 75.0%」。页面必须走这两个包装函数。
-      assert.match(html, /function sampledRun\(/);
-      assert.match(html, /function passLabel\(/);
-      assert.match(html, /function passFit\(/);
-      assert.ok(
-        !/' 条通过 · ' \+\s*pct\(last\.passRate\)/.test(html),
-        '别再把用例数与采样率并排拼',
-      );
-    });
+  it('两个通过率口径分开写（采样级 vs 用例级不同分母）', () => {
+    // samples > 1 时 passRate 按样本次数算、passed/total 按用例算，
+    // 并排写会变成「13 / 16 条通过 · 75.0%」。页面必须走这几个包装函数。
+    const sampled = { total: 16, passed: 13, passRate: 0.75 };
+    assert.equal(sampledRun(sampled), true);
+    assert.equal(passLabel(sampled), '16 条用例 · 率按采样次数算');
+    assert.equal(passLine(sampled), '16 条用例 · 75.0%（按采样次数算）');
+    assert.ok(!passLine(sampled).includes('13 / 16 条通过 · 75.0%'));
+
+    const normal = { total: 4, passed: 3, passRate: 0.75 };
+    assert.equal(sampledRun(normal), false);
+    assert.equal(passLabel(normal), '3 / 4 条用例');
+    assert.equal(passLine(normal), '3 / 4 条通过 · 75.0%');
+
+    // 明细有样本级分子分母时给精确读数；老报告缺 passedSamples 就退回用例级
+    const withDetail = {
+      total: 2,
+      passed: 2,
+      passRate: 0.875,
+      cases: [
+        { passed: true, samples: 2, passedSamples: 1 },
+        { passed: true, samples: 2, passedSamples: 2 },
+      ],
+    };
+    assert.equal(passFit(withDetail), '3 / 4 次通过 · 2 条用例');
+    assert.equal(
+      passFit({ total: 2, passed: 2, passRate: 0.75, cases: [{ passed: true, samples: 2 }] }),
+      '2 / 2 条用例',
+    );
   });
 
   it('表格单元格的 cls 落在 td 上（num / spread 写在 span 上不生效）', async () => {
     await withServer(async (base) => {
       const html = await (await fetch(`${base}/`)).text();
-      // num 的 text-align:right、spread 的 width:100% 都是**表格单元**属性。
-      // 只落到内层 span 上时两者都不生效，于是表头右对齐、内容左对齐，
-      // 一列数字看着左右不成线 —— 这正是「列表的列没对齐」的成因。
-      assert.match(html, /td\.className = cls/, '单元格 class 必须写到 td');
-      assert.ok(
-        !/typeof c === 'object' && c\.num\)\s*td\.className = 'num'/.test(html),
-        '不要再只认 c.num 这一种写法',
-      );
       // 某列用了 spread 吃余量，其余列会被压到 min-content：数字与时间戳必须禁折行
       assert.match(html, /\.tbl td\.num\{white-space:nowrap\}/);
     });
+    // num 的 text-align:right、spread 的 width:100% 都是**表格单元**属性。
+    // 只落到内层 span 上时两者都不生效 —— 这一条直接渲染 Table 组件验证 class 在 td 上。
+    const out = renderToString(
+      htm`<${Table}
+        headers=${['用例', { label: '通过率', cls: 'num' }]}
+        rows=${[
+          [
+            { text: 'a', cls: 'muted spread' },
+            { text: '75%', cls: 'ok', num: true },
+          ],
+        ]}
+      />`,
+    );
+    assert.match(out, /<td class="muted spread">a<\/td>/);
+    assert.match(out, /<td class="ok num">75%<\/td>/);
   });
 
   it('回归：GET /v1/run 仍是 405（只读面没把写入口吞掉）', async () => {

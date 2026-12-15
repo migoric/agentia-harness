@@ -38,6 +38,7 @@ describe('路由表', () => {
     const publicPaths = new Set([
       '/',
       '/assets/echarts.js',
+      '/assets/app.js',
       '/health',
       '/v1/health',
       '/openapi.json',
