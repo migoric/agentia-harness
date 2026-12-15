@@ -291,6 +291,28 @@ body.light .palette{background:rgba(20,26,36,.24)}
 .boot-brand span{font-family:var(--mono);font-size:11px;color:var(--dim)}
 .boot-foot{display:flex;gap:14px;margin-top:8px}
 
+
+/* ── 操作台（写路径）──────────────────────────────────── */
+.ops-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.ops-form label{display:flex;flex-direction:column;gap:5px;font-size:11.5px;color:var(--muted);min-width:0}
+.ops-form label.wide{flex:1 1 100%}
+.ops-form input,.ops-form select,.ops-form textarea,.ops-editor{width:100%;background:var(--bg);color:var(--text);
+  border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;font-size:12.5px;line-height:1.55}
+.ops-form input:focus,.ops-form select:focus,.ops-form textarea:focus,.ops-editor:focus{outline:none;border-color:var(--accent)}
+.ops-form textarea,.ops-editor{resize:vertical}
+.mono-area{font-family:var(--mono);font-size:11.5px;line-height:1.6;white-space:pre-wrap}
+.ops-editor{margin-top:2px}
+.ops-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.ops-err{color:var(--bad);font-size:12px;line-height:1.6;word-break:break-word}
+.ghost.primary{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.ghost:disabled{opacity:.5;cursor:not-allowed}
+.ops-cell{max-width:320px;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;color:var(--text-2)}
+.ops-cell.ok{color:var(--ok)}.ops-cell.bad{color:var(--bad)}
+.ops-preview{margin-top:12px}
+.ops-approval{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--surface-2)}
+.ops-approval .toolbar{gap:8px}
+.tbl tr.sel{background:var(--accent-soft)}
+
 @media (max-width:960px){
   .app{grid-template-columns:1fr}
   .side{position:static;height:auto;flex-direction:row;align-items:center;gap:8px;padding:10px 14px;

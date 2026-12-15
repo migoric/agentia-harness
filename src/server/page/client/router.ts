@@ -5,8 +5,16 @@
  */
 import { useEffect, useState } from 'preact/hooks';
 
-export type RouteName = 'overview' | 'runs' | 'compare' | 'cycles' | 'ledger' | 'system';
-const ROUTES: readonly RouteName[] = ['overview', 'runs', 'compare', 'cycles', 'ledger', 'system'];
+export type RouteName = 'overview' | 'runs' | 'compare' | 'cycles' | 'ledger' | 'ops' | 'system';
+const ROUTES: readonly RouteName[] = [
+  'overview',
+  'runs',
+  'compare',
+  'cycles',
+  'ledger',
+  'ops',
+  'system',
+];
 
 export interface RouteState {
   readonly name: RouteName;
@@ -21,6 +29,7 @@ export const TITLES: Readonly<Record<RouteName, readonly [string, string]>> = {
   compare: ['对比', '两次评测之间，哪些用例翻了面'],
   cycles: ['RSI 轮次', '每一轮提了什么、验证结果、有没有被门拦下'],
   ledger: ['决策账本', '每一次采纳/拒绝的原始记录与行级差异'],
+  ops: ['操作台', '标注、任务、审批、用例与资产：鉴权 + 审计 + 工作区锁'],
   system: ['系统', '工作区、资产、读数后端与预算窗口'],
 };
 

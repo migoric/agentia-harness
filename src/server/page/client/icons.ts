@@ -15,6 +15,17 @@ const PATHS: Readonly<Record<string, readonly string[]>> = {
     'M4 19.5A2.5 2.5 0 0 1 6.5 17H20',
     'M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z',
   ],
+  ops: [
+    'M4 21v-7',
+    'M4 10V3',
+    'M12 21v-9',
+    'M12 8V3',
+    'M20 21v-5',
+    'M20 12V3',
+    'M1 14h6',
+    'M9 8h6',
+    'M17 16h6',
+  ],
   system: [
     'M4 4h16v16H4z',
     'M9 9h6v6H9z',

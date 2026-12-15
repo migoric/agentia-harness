@@ -10,7 +10,10 @@
  * 整个服务只有 GET。登记它们不改变「web 不持有写权限」这条边界 —— D9 说的是
  * harness 自己的工作区不许被网络写，而 `/v1/run` 写的是 agent 的输出，不是工作区。
  */
-export type RouteGroup = 'board' | 'ops' | 'api';
+import type { Capability } from './control/auth.js';
+import { CONTROL_ROUTES } from './routes-control.js';
+
+export type RouteGroup = 'board' | 'ops' | 'api' | 'control';
 
 export interface RouteParamDef {
   readonly name: string;
@@ -19,7 +22,7 @@ export interface RouteParamDef {
 }
 
 export interface RouteDef {
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'POST' | 'PUT';
   readonly path: string;
   readonly summary: string;
   readonly group: RouteGroup;
@@ -32,8 +35,10 @@ export interface RouteDef {
    * 免费换来的是「打开页面就能看到该敲哪条命令」。
    */
   readonly needsAuth: boolean;
-  /** 由谁提供处理器：`core` = serve.ts（run/health），`read` = web.ts */
-  readonly owner: 'core' | 'read';
+  /** 由谁提供处理器：`core` = serve.ts（run/health），`read` = web.ts，`control` = control 调度层 */
+  readonly owner: 'core' | 'read' | 'control';
+  /** 操作面权限点（只对 `owner: 'control'` 有意义；只读路径不写） */
+  readonly capability?: Capability | undefined;
   /** 早期发布的路径别名：仍可用，openapi 里标 `deprecated` */
   readonly legacy?: boolean;
   readonly params?: readonly RouteParamDef[];
@@ -205,6 +210,7 @@ export const ROUTES: readonly RouteDef[] = [
     owner: 'core',
     legacy: true,
   },
+  ...CONTROL_ROUTES,
 ];
 
 /** `/api/reports/:name` 这样的模板 → 实际路径。参数值已解码 */
@@ -292,8 +298,8 @@ export function openApiDocument(): Record<string, unknown> {
       title: 'harness',
       version: '1',
       description:
-        '只读看板与执行入口。写工作区（evals/assets/journal）的能力只在 CLI 与常驻 worker 里，' +
-        '不在这里——这是 D9 的红线，不是遗漏。',
+        '看板、执行入口与人类操作面。RSI 的写权限仍只在单进程（CLI / rsi --watch）里；' +
+        '操作面的写路径（标注/任务/审批/用例/资产）全部鉴权 + 审计，并与 RSI 共用工作区锁。',
     },
     components: {
       securitySchemes: {

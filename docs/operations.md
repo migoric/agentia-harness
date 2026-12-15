@@ -25,9 +25,10 @@
 
 ## HTTP 面
 
-`harness serve` 起两样东西：**执行入口**（给别的进程调这个 agent）和**只读看板**
-（给人看报告、轮次、账本、谁在跑）。会话、审批、SSE 那一套仍用 agentia 的
-`transport/` —— 这里不长第二套。
+`harness serve` 起三样东西：**执行入口**（给别的进程调这个 agent）、**只读看板**
+（给人看报告、轮次、账本、谁在跑）和**操作台**（人类操作面：标注、跑任务、审批、
+用例与资产编辑 —— 鉴权 + 审计 + 工作区锁）。RSI 自己的写权限仍只在 CLI 与
+`rsi --watch` 进程里。
 
 ```bash
 curl -s localhost:8787/v1/run -H 'content-type: application/json' \
@@ -72,15 +73,56 @@ open http://127.0.0.1:8787/    # 只读看板
 | `GET /api/rsi/worker` | worker 的锁与心跳（谁在跑、还活着吗） |
 | `GET /api/progress` | 在飞 / 排队 / 最近一次 run 的结果 |
 
-**web 不持有写权限**（D9）。写工作区（`evals/`、assets、journal）只在 CLI 与
-`rsi --watch` 里：`POST /eval`、`PUT /assets` 这类请求一律 `405` + `allow: GET`，
-不存在「只是还没做」的写口。理由不是洁癖 —— RSI 的正确性建立在「同时只有一轮在推进、
-提案与采纳在同一进程、每一步都可回滚」三个前提上，网络触发会把它们同时打掉，而且
-失败是静默的（文件改了、历史没写）。
+只读路径仍然只有 GET：`POST /api/reports` 这类写方法一律 `405` + `allow: GET`。
 
-鉴权口径与 `/v1/run` 一致：配了 `server.apiKeyEnv` 就必须带 Bearer。**例外是 `/` 与
-`/openapi.json`** —— 它们是纯静态壳（不含任何工作区数据），浏览器没有方便的带 header
-方式，让它们免费换来的是「打开页面就知道该敲哪条命令」；数据仍然要凭据。
+### 操作台（人类操作面）
+
+**RSI 仍不持有写权限**，也不允许 web 自动触发它写资产；新增的是一条**人类操作面**
+的写路径：每个写口都声明权限点、写审计（`.workspace/audit/actions.jsonl`）、
+需要时持工作区锁（与 `rsi --watch` / CLI 互斥，拿不到锁给 `409`），并把校验放在
+写盘之前（失败不落半个文件）。
+
+| 路径 | 权限点 | 作用 |
+| --- | --- | --- |
+| `POST /api/auth/login` / `/logout`、`GET /api/auth/session` | 公开 | token 换会话 cookie（`HttpOnly; SameSite=Strict`），返回 CSRF token；会话在内存，12 小时 TTL，重启即掉 |
+| `GET/PUT /api/judge-gold` | `label` | 判官校准样本：逐条校验（rubric 必须在 `evals/` 内且可读、passes 布尔）+ 文件指纹乐观锁（不符 `409`）；随视图返回门槛（≥8 条 / 一致率 ≥0.85）与最近一份报告的读数 |
+| `GET/POST /api/jobs`、`GET /api/jobs/:id`、`POST /api/jobs/:id/cancel` | `job` | `eval` / `rsi` / `regress` / `draft` 任务：参数白名单校验（未知键 `400`）、与 `/v1/run` 共享串行队列与上限（满 `409`）、同类型不并发（进行中再提 `409`）、执行时持工作区锁、可取消（终态 `cancelled`）；记录只在内存 |
+| `GET /api/approvals`、`POST /api/approvals/:id/accept`、`/reject` | `approve` | 待批提案（`rsi --require-approval`）：列表带当前指纹是否漂移；批准复用 CLI 的 `acceptManually` + 工作区锁并刷新服务进程资产快照；漂移后批准 `409` |
+| `GET/POST/PUT /api/cases`、`/api/cases/preview`、`/api/cases/harvest`、`/api/cases/promote`、`GET/PUT /api/cases/:name` | `case-edit` | 用例与草稿：校验与行级 diff 预览不写盘；保存带指纹乐观锁；失败 trace 回流成用例（不覆盖已有名）；verified 草稿提升进留出集 |
+| `GET/POST/PUT /api/assets`、`/api/assets/preview`、`GET/PUT /api/assets/:name` | `asset-edit` | agent / skill 正文：预览用完整资产发现校验（跨文件重名 / 缺描述 / 引用不存在的工具都拦）；保存带指纹乐观锁并刷新进程快照（`/health` 不再漂移） |
+| `GET /api/audit` | `audit` | 审计日志尾（`?limit=`），坏行跳过并计数 |
+
+角色与能力点在 `server.users` 里按用户名配置（`tokenEnv` 只写环境变量名，不写值；
+配了却读不到值启动直接失败）：
+
+| 角色 | 能力点 |
+| --- | --- |
+| `viewer` | 只读 |
+| `annotator` | + 标注（`label`）、用例编辑（`case-edit`） |
+| `operator` | + 资产编辑（`asset-edit`）、任务（`job`）、审计（`audit`） |
+| `approver` | + 审批（`approve`） |
+
+```json
+{
+  "server": {
+    "users": [
+      { "name": "ann", "role": "annotator", "tokenEnv": "HARNESS_TOKEN_ANN" },
+      { "name": "ada", "role": "approver", "tokenEnv": "HARNESS_TOKEN_ADA" }
+    ]
+  }
+}
+```
+
+未配 `server.users` 时仍兼容旧的单 key（`server.apiKeyEnv`）：它被当作 `legacy`
+用户，角色 `approver`，Bearer 显式凭据不要求 CSRF。会话写操作（cookie 鉴权）必须
+带登录时返回的 `x-csrf-token`，缺失或不对给 `403`。未登录调操作面接口给 `401`
+（`/api/auth/login` 与 `/api/auth/session` 除外：后者未登录也回 `200` +
+`authenticated:false`）。
+
+鉴权口径与 `/v1/run` 一致：配了 `server.apiKeyEnv` / `server.users` 就必须带凭据
+（读侧接受 Bearer 或会话 cookie）。**例外是 `/`、`/assets/*`、`/openapi.json`、
+`/api/auth/login`、`/api/auth/session`** —— 静态壳与前两条入口不含工作区数据，
+数据仍然要凭据。看板 UI 的「操作台」页签会按会话显示对应可用的操作。
 
 生成报告给看板读：
 
@@ -127,7 +169,7 @@ L1 改的是提示词，能修的是「模型理解错了」。有些失败改�
 - **不做并行分支编排**：并行留给工具层（`maxToolConcurrency`）。两套并行的闸比没有闸更危险。
 - **`suspended` 不在本层**：等审批 / 等时刻交给外层 run 的 `approvals`。图的检查点与 HITL 挂起是两种中断，混在一起会让「续跑」有两个互相不知道的状态源。
 - **没有自己的预算账本**：累计成本靠外层 run 或宿主推进。
-- **web 只读，写权限只在进程里**：只读看板与 `/api/*` 全是 GET；写 `evals/`、assets、journal 只能通过 CLI 或 `rsi --watch`。要会话、审批、SSE，用 agentia 的 `transport/`。
+- **web 写入只走人类操作面**：只读看板与 `/api/*` 读路径全是 GET；写 `evals/`、assets、待批提案只能通过 CLI、`rsi --watch` 或操作台（`/api/cases`、`/api/assets`、`/api/judge-gold`、`/api/approvals`、`/api/jobs`）—— 后者全部鉴权 + 审计 + 工作区锁，不会自动触发 RSI 写资产。
 - **超时与配额只管单进程**：请求串行、队列有上限、单请求有超时；没有跨进程调度与分布式限流。多副本请在前面加一层网关，或按副本数自行分摊。
 - **评测默认不落 trace**：`harness eval --keep-traces` 才落盘，同时把 `traceId` 写进报告（失败用例会打印出来）。缺省不落是纪律 —— 评测反复跑会把 `traces.jsonl` 撑成垃圾场。
 - **`.workspace/` 可整体删除**：`traces.jsonl`、`rsi/`（journal、cycles、proposals）、`evidence/`、`sandbox/` 全是运行时产物，删掉不影响下次运行。代价是丢掉审计历史 —— 预测对账、采纳记录、回归基准都从这里读，删了就只能从 git 里看资产改了什么。目前没有轮转策略，长期跑要自己看着点。

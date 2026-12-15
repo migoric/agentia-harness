@@ -5,7 +5,6 @@ import { buildOverview, type ReadStore } from '../store/index.js';
 import { isSafeReportName } from '../store/read/reports.js';
 import { workspaceOverview } from '../store/read/workspace.js';
 import { serveAsset } from './asset-files.js';
-import { authorized } from './http.js';
 import { BOARD_HTML } from './page/shell.js';
 import { brief, decodeParams, numberParam, send, sendHtml } from './reply.js';
 import { type MatchResult, matchPath, matchRoute, openApiDocument, ROUTES } from './routes.js';
@@ -41,8 +40,10 @@ export interface ReadRuntime {
   /** 进程启动时的资产快照（和 `/health` 报的是同一份） */
   readonly assets: AssetSet;
   readonly startedAt: number;
-  /** 已解析的 key；缺席 = 只服务回环 */
-  readonly apiKey: string | undefined;
+  /** 是否启用了鉴权（旧单 key 或 server.users）；false = 只服务回环 */
+  readonly authEnabled: boolean;
+  /** 读权限判定（兼容旧 Bearer/回环 + 新会话/多用户） */
+  readonly authorize: (req: IncomingMessage) => boolean;
   readonly maxQueue: number;
   /** 读数层。文件或 Postgres，由启动时决定 */
   readonly store: ReadStore;
@@ -90,16 +91,15 @@ export async function handleReadRoute(
   const hit = matchRoute('GET', pathname);
   if (hit === null || hit.route.owner !== 'read') return false;
 
-  if (hit.route.needsAuth && !authorized(req, rt.apiKey)) {
+  if (hit.route.needsAuth && !rt.authorize(req)) {
     res.setHeader('www-authenticate', 'Bearer');
     send(
       res,
       401,
       {
-        error:
-          rt.apiKey === undefined
-            ? '只接受回环地址的请求：对外监听请配 server.apiKeyEnv 并带 Bearer key'
-            : '需要 authorization: Bearer <key>',
+        error: !rt.authEnabled
+          ? '只接受回环地址的请求：对外监听请配 server.apiKeyEnv 并带 Bearer key'
+          : '需要 authorization: Bearer <key>',
         code: 'web.unauthorized',
       },
       head,

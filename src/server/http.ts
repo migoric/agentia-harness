@@ -53,47 +53,17 @@ export const STATUS_BY_CODE: Readonly<Record<HarnessErrorCode, number>> = {
   'store.no_driver': 503,
   'store.bad_reading': 500,
   'rsi.no_signal': 500,
+  // —— 操作面：权限/状态/并发冲突，客户端按 code 区分处理
+  'control.invalid': 400,
+  'control.unauthorized': 401,
+  'control.forbidden': 403,
+  'control.not_found': 404,
+  'control.conflict': 409,
 };
 
 /** 异常 → 状态码。未分类异常一律 500（它的 message 也不回显，见 `serve.ts`） */
 export function statusOf(e: unknown): number {
   return e instanceof HarnessError ? STATUS_BY_CODE[e.code] : 500;
-}
-
-/**
- * 从环境变量名解析出 key。
- *
- * 三条都是刻意的：
- * - 没配 `apiKeyEnv` ⇒ `undefined`（只服务回环），这是本地开发的常态；
- * - 配了但变量不存在/是空白 ⇒ **抛错**，因为「配了闸却没有闸」比不配更危险；
- * - 值只进闭包，不进日志、不进 `ServerOptions` 的可打印字段。
- */
-export function resolveKey(envName: string | undefined): string | undefined {
-  if (envName === undefined) return undefined;
-  const key = process.env[envName]?.trim() ?? '';
-  if (key === '') {
-    throw new HarnessError(
-      'config.invalid',
-      `配置了 server.apiKeyEnv="${envName}" 但该环境变量是空的 —— ` +
-        '空 key 会被当成「不用鉴权」，所以这里直接拒绝启动',
-    );
-  }
-  return key;
-}
-
-/**
- * 请求有没有资格进来。
- *
- * 两种模式互斥：配了 key 就只认 Bearer；没配就只认回环来源。**不存在**「两个条件
- * 任一满足」。混合判定会在「配了 key 却忘了转发头」时静默放行本机代理，而代理后面
- * 往往就是整个内网。
- */
-export function authorized(req: IncomingMessage, key: string | undefined): boolean {
-  if (key === undefined) return isLoopback(req.socket.remoteAddress);
-  const header = req.headers.authorization;
-  if (typeof header !== 'string') return false;
-  const match = /^Bearer[ \t]+(.+)$/i.exec(header.trim());
-  return match !== null && sameKey(match[1]?.trim() ?? '', key);
 }
 
 export function isLoopback(address: string | undefined): boolean {

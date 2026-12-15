@@ -42,6 +42,10 @@ describe('路由表', () => {
       '/health',
       '/v1/health',
       '/openapi.json',
+      // 操作面的入口两条：登录必须能在未登录时调到（否则拿不到会话）；
+      // session 是状态探针，未登录也回 200 + authenticated:false（不含工作区数据）。
+      '/api/auth/login',
+      '/api/auth/session',
     ]);
     for (const r of ROUTES) {
       if (publicPaths.has(r.path)) {

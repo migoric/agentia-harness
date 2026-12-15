@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { HarnessError } from '../errors.js';
 import { type Frontmatter, list, parseFrontmatter, scalar } from '../util/frontmatter.js';
 import { fingerprint } from '../util/hash.js';
@@ -23,14 +23,18 @@ import type { AgentAsset, AssetKind, AssetSet, SkillAsset } from './types.js';
  */
 const ENTRY_FILES: Record<AssetKind, string> = { skill: 'SKILL.md', agent: 'AGENT.md' };
 
-export function discoverAssets(dirs: {
-  skills: string;
-  agents: string;
-  /** 工具桩目录；缺席 = 这个工程没有桩（不是错误） */
-  tools?: string | undefined;
-}): AssetSet {
-  const skills = scan(dirs.skills, 'skill') as SkillAsset[];
-  const agents = scan(dirs.agents, 'agent') as AgentAsset[];
+export function discoverAssets(
+  dirs: {
+    skills: string;
+    agents: string;
+    /** 工具桩目录；缺席 = 这个工程没有桩（不是错误） */
+    tools?: string | undefined;
+  },
+  /** 校验用：把某个文件的正文替换成候选文本再跑完整发现/交叉校验（不写盘） */
+  override?: { readonly path: string; readonly text: string } | undefined,
+): AssetSet {
+  const skills = scan(dirs.skills, 'skill', override) as SkillAsset[];
+  const agents = scan(dirs.agents, 'agent', override) as AgentAsset[];
   const stubs = dirs.tools === undefined ? [] : discoverStubs(dirs.tools);
   assertToolNames(skills, agents, stubs);
   assertBusinessTools(skills, agents, stubs);
@@ -149,7 +153,11 @@ function collectWarnings(
   return out;
 }
 
-function scan(dir: string, kind: AssetKind): Array<SkillAsset | AgentAsset> {
+function scan(
+  dir: string,
+  kind: AssetKind,
+  override?: { readonly path: string; readonly text: string } | undefined,
+): Array<SkillAsset | AgentAsset> {
   if (!exists(dir)) return [];
   const out: Array<SkillAsset | AgentAsset> = [];
   for (const name of readdirSync(dir).sort()) {
@@ -158,16 +166,23 @@ function scan(dir: string, kind: AssetKind): Array<SkillAsset | AgentAsset> {
     const st = statSync(full);
     if (st.isDirectory()) {
       const entry = join(full, ENTRY_FILES[kind]);
-      if (exists(entry)) out.push(parse(entry, kind));
+      if (exists(entry)) out.push(parse(entry, kind, override));
       continue;
     }
-    if (extname(name) === '.md') out.push(parse(full, kind));
+    if (extname(name) === '.md') out.push(parse(full, kind, override));
   }
   return out;
 }
 
-function parse(path: string, kind: AssetKind): SkillAsset | AgentAsset {
-  const text = readFileSync(path, 'utf8');
+function parse(
+  path: string,
+  kind: AssetKind,
+  override?: { readonly path: string; readonly text: string } | undefined,
+): SkillAsset | AgentAsset {
+  const text =
+    override !== undefined && resolve(override.path) === resolve(path)
+      ? override.text
+      : readFileSync(path, 'utf8');
   const fm = parseFrontmatter(text, path);
   const stem = basename(path, '.md');
   const name =

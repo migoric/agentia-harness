@@ -8,6 +8,28 @@
 
 ### 新增
 
+- **操作台：web 从只读看板升级为带鉴权 / 审计 / 工作区锁的人类操作面，RSI 写权限不变。**
+  此前 `serve` 只读（D9，写工作区只在 CLI 与 `rsi --watch`），用户无法在页面上标注判官
+  校准样本、跑 eval / rsi、批准待批提案或改用例与资产。现在补上 6 件事：
+  1. **重新划边界**：RSI 仍不许自动写 `evals/` 与资产；新增的写路径都是人的操作，
+     复用 CLI 同一批库函数（`acceptManually` / `runSuite` / `runRounds` / `saveCase` 校验），
+     并统一走工作区锁（`withRsiLockAsync`，与 `rsi --watch` 互斥，冲突 409）。
+  2. **人工标注** `GET/PUT /api/judge-gold`：列出 `evals/judge-gold.json` 样本与可用评分
+     清单，逐条 yes/no 标记，指纹乐观锁防并发覆盖，随视图返回校准门槛（≥8 条 / 一致率
+     ≥0.85）与最近一份带 `judgeCalibration` 报告的一致率。
+  3. **执行任务** `POST /api/jobs`（eval / rsi / regress / draft）：参数白名单校验、
+     强制 cost/token 上限、与 `/v1/run` 共用串行队列与上限（满 409）、同类型不并发、
+     执行时持锁、可取消，`GET /api/jobs/:id` 看进度；记录只在内存，报告/轮次/账本落盘。
+  4. **审批与回流** `GET /api/approvals` + `POST /api/approvals/:id/{accept,reject}`：
+     批准复用 `acceptManually` + 工作区锁，文件指纹漂移后拒绝覆盖（409），批准后刷新
+     服务进程资产快照；用例面支持失败 trace 一键 `harvest` 与 verified 草稿 `promote`。
+  5. **鉴权升级**：`server.users` 多用户 + 角色（viewer / annotator / operator / approver），
+     会话 cookie（HttpOnly + SameSite=Strict，12h 内存会话）+ `x-csrf-token`；旧单 key
+     兼容为 `legacy`（approver）；写审计落到 `.workspace/audit/actions.jsonl`（独立于
+     RSI journal），写失败不改变业务结果但记 stderr。
+  6. **用例与资产编辑**：列表 / 详情 / 校验与行级 diff 预览（不写盘）/ 保存（指纹乐观锁）；
+     资产预览跑完整资产发现校验，保存后刷新进程快照；新增看板「操作台」页签（Preact +
+     htm，`npm run assets` 重建客户端包），含登录、标注、任务、审批、用例、资产、审计。
 - **判据 1 自动核对：影子期线上（已发布）摘要变了，这一轮直接作废。**
   影子租户的前提是「线上跑已发布、只有 `eval-*` 跑候选」，而那件事是**服务端**的保证；
   有三种配错会让候选被写进线上那份 —— 变体名不在服务端 `variants` 里（或服务 < 0.4.0）、

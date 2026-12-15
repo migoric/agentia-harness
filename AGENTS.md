@@ -405,11 +405,13 @@ L2 与 L1 的差别不在「改什么文件」，在**失败的代价**：提示
 
 server 不是产品，但它**能被别的进程调到**，所以这五条是契约的一部分：
 
-1. **默认不对外**：没配 `server.apiKeyEnv` ⇒ 只接受回环地址；配了 ⇒ 必须带
-   `authorization: Bearer`；配了但环境变量是空的 ⇒ **启动失败**。
-   第三条最容易被「优化」掉 —— 把空 key 当成「不用鉴权」，会让一台自认为配了安全
-   措施的机器以无鉴权状态对外服务。实现只有 `server/http.ts` 的 `resolveKey()` 与
-   `authorized()`，两种模式互斥（不存在「带对 key 或来自回环任一满足」）。
+1. **默认不对外**：没配 `server.apiKeyEnv` / `server.users` ⇒ 只接受回环地址；配了 ⇒
+   必须带凭据；配了但 token 环境变量是空的 ⇒ **启动失败**。这条最容易被「优化」掉 ——
+   把空 token 当成「不用鉴权」，会让一台自认为配了安全措施的机器以无鉴权状态对外服务。
+   实现收在 `server/control/auth.ts` 的 `createAuth()`（旧单 key 兼容为 `legacy`/approver）。
+   **操作面写路径**（标注 / 任务 / 审批 / 用例 / 资产）额外要求权限点 + 会话 CSRF +
+   审计（`.workspace/audit/actions.jsonl`）+ 工作区锁；路由表在 `routes-control.ts`，
+   调度在 `control/dispatch.ts`，读写两侧都只认 `Auth.identify()`，不要各写一份判定。
 2. **队列有上限**：`server.maxQueue`（缺省 8，**含在飞的那一个**），满则 429 +
    `retry-after`。容量检查与入队之间不能有 `await`（Node 单线程下靠这一点才不超卖）。
    串行 + 无限队列 = 调用方拿到十分钟后超时，而不是「现在别来」。

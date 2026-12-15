@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { ModelClient } from '@migor/agentia';
+import { discoverAssets } from '../assets/discover.js';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config/index.js';
 import { HarnessError } from '../errors.js';
@@ -7,15 +8,11 @@ import { createRunner, type Runner, type RunOutcome } from '../run/runner.js';
 import { openReadStore, type ReadStore } from '../store/index.js';
 import { fingerprintOnDisk } from '../store/read/workspace.js';
 import { combineAbort } from '../util/abort.js';
-import {
-  authorized,
-  json,
-  logInternal,
-  readJson,
-  resolveKey,
-  statusOf,
-  TIMED_OUT,
-} from './http.js';
+import { type Auth, createAuth } from './control/auth.js';
+import { handleControlRoute } from './control/dispatch.js';
+import { createJobManager, type JobManager } from './control/jobs.js';
+import type { ControlRuntime } from './control/runtime.js';
+import { json, logInternal, readJson, statusOf, TIMED_OUT } from './http.js';
 import { handleReadRoute, type LastRun, type ReadRuntime } from './web.js';
 
 /**
@@ -94,7 +91,22 @@ const RUN_PATHS: ReadonlySet<string> = new Set(['/run', '/v1/run']);
 const HEALTH_PATHS: ReadonlySet<string> = new Set(['/health', '/v1/health']);
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
-  const runner = createRunner(opts.config, opts.assets, opts.agent, true);
+  const discover = (): AssetSet =>
+    discoverAssets({
+      skills: opts.config.skillsDir,
+      agents: opts.config.agentsDir,
+      tools: opts.config.toolsDir,
+    });
+  // 进程内的资产快照可以刷新：web 审批/保存资产之后不该还跑旧正文（drift 会一直亮）
+  const state: { assets: AssetSet; runner: Runner } = {
+    assets: opts.assets,
+    runner: createRunner(opts.config, opts.assets, opts.agent, true),
+  };
+  const refreshAssets = (): AssetSet => {
+    state.assets = discover();
+    state.runner = createRunner(opts.config, state.assets, opts.agent, true);
+    return state.assets;
+  };
   /**
    * 读数层在**启动时**决定，失败就拒绝启动。
    *
@@ -107,9 +119,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBody = opts.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const maxQueue = opts.maxQueue ?? DEFAULT_MAX_QUEUE;
-  // 配了鉴权却没有值 ⇒ 启动失败。空 key 若被当成「不用鉴权」，那台机器会以
-  // 「配置了安全措施」的样子对外提供服务 —— 比没配更危险。
-  const apiKey = resolveKey(opts.apiKeyEnv);
+  // 多用户（server.users）与旧单 key（opts.apiKeyEnv / server.apiKeyEnv）都在这里解析；
+  // 配了却读不到 token 直接抛 —— 空 key 若被当成「不用鉴权」，那台机器会以「配置了
+  // 安全措施」的样子对外提供服务，比没配更危险。
+  const auth = createAuth(opts.config, opts.apiKeyEnv);
 
   let closing = false;
   let pending = 0;
@@ -121,33 +134,44 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const stats: { running: number; last: LastRun | null } = { running: 0, last: null };
   /** 串行链：一次只有一个 run 在跑（见文件头第 1 条） */
   let chain: Promise<unknown> = Promise.resolve();
+  const queue = <T>(fn: () => Promise<T>): Promise<T> => {
+    pending++;
+    const next = chain.then(fn, fn);
+    chain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next.finally(() => {
+      pending--;
+    });
+  };
+  const jobs = createJobManager({
+    config: opts.config,
+    freshAssets: discover,
+    ...(opts.client !== undefined ? { client: opts.client } : {}),
+    ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
+    maxQueue,
+    queued: () => pending,
+    enqueue: queue,
+  });
 
   const server = createServer((req, res) => {
     void handle(req, res, {
-      runner,
+      state,
+      auth,
+      jobs,
+      refreshAssets,
       config: opts.config,
-      assets: opts.assets,
       store: opened.store,
       ...(opts.client !== undefined ? { client: opts.client } : {}),
       startedAt,
       timeoutMs,
       maxBody,
       maxQueue,
-      ...(apiKey !== undefined ? { apiKey } : {}),
       stats,
       isClosing: () => closing,
       queued: () => pending,
-      queue: (fn) => {
-        pending++;
-        const next = chain.then(fn, fn);
-        chain = next.then(
-          () => undefined,
-          () => undefined,
-        );
-        return next.finally(() => {
-          pending--;
-        });
-      },
+      queue,
     });
   });
 
@@ -178,10 +202,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 }
 
 interface HandlerCtx {
-  readonly runner: Runner;
+  /** 可刷新的进程快照：`/v1/run` 用 runner，看板/健康检查用 assets */
+  readonly state: { assets: AssetSet; runner: Runner };
+  readonly auth: Auth;
+  readonly jobs: JobManager;
+  refreshAssets(): AssetSet;
   /** 健康检查要现读磁盘指纹（见 `/health` 的 `assetDrift`） */
   readonly config: HarnessConfig;
-  readonly assets: AssetSet;
   /** 读数层（文件或 Postgres） */
   readonly store: ReadStore;
   readonly client?: ModelClient | undefined;
@@ -189,8 +216,6 @@ interface HandlerCtx {
   readonly timeoutMs: number;
   readonly maxBody: number;
   readonly maxQueue: number;
-  /** 已解析的鉴权 key；缺席 = 只服务回环地址 */
-  readonly apiKey?: string | undefined;
   /** 只读看板读的实时状态（见 `startServer` 里的注释） */
   readonly stats: { running: number; last: LastRun | null };
   isClosing(): boolean;
@@ -208,6 +233,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, c: HandlerCtx):
     // 只读看板与只读 API（`/`、`/openapi.json`、`/api/*`）。放在 health 之前：
     // 它们按路由表匹配，不相干的路径会立刻返回 false，不会截走 `/v1/run`。
     if (await handleReadRoute(req, res, url, readRuntime(c))) return;
+    if (await handleControlRoute(req, res, url, controlRuntime(c))) return;
     if (req.method === 'GET' && HEALTH_PATHS.has(url)) {
       // 服务的 runner 用的是**启动时**的资产快照。RSI 采纳之后磁盘变了而进程没变，
       // 探针若只报快照指纹，运维看到的是一台「资产是新的」的旧进程。现读一次磁盘，
@@ -215,15 +241,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, c: HandlerCtx):
       const onDisk = fingerprintOnDisk(c.config);
       return json(res, 200, {
         ok: true,
-        agent: `${c.runner.agent.name}@${c.runner.agent.version}`,
-        assets: c.assets.fingerprint,
+        agent: `${c.state.runner.agent.name}@${c.state.runner.agent.version}`,
+        assets: c.state.assets.fingerprint,
         assetsOnDisk: onDisk,
-        assetDrift: onDisk === null ? null : onDisk !== c.assets.fingerprint,
+        assetDrift: onDisk === null ? null : onDisk !== c.state.assets.fingerprint,
         uptimeMs: Date.now() - c.startedAt,
         queued: c.queued(),
         maxQueue: c.maxQueue,
         // 运维要能一眼看出这台机器是「谁都能调」还是「必须带 key」
-        auth: c.apiKey === undefined ? 'loopback' : 'key',
+        auth: c.auth.enabled ? 'key' : 'loopback',
         // 读数后端。刻意**不在这里查库**：健康检查要"进程活着"而不是"依赖都活着"，
         // 否则 PG 一抖，编排会把一个本来还能跑 `/v1/run` 的容器重启掉
         store: { backend: c.store.backend },
@@ -235,13 +261,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, c: HandlerCtx):
     }
     if (req.method === 'POST' && RUN_PATHS.has(url)) {
       // 鉴权在**读请求体之前**：没凭据的连接不该有机会占内存
-      if (!authorized(req, c.apiKey)) {
+      if (c.auth.identify(req) === null) {
         res.setHeader('www-authenticate', 'Bearer');
         return json(res, 401, {
-          error:
-            c.apiKey === undefined
-              ? '只接受回环地址的请求：对外监听请在配置里写 server.apiKeyEnv 并带 Bearer key'
-              : '需要 authorization: Bearer <key>',
+          error: !c.auth.enabled
+            ? '只接受回环地址的请求：对外监听请在配置里写 server.apiKeyEnv 并带 Bearer key'
+            : '需要 authorization: Bearer <key>',
           code: 'run.unauthorized',
         });
       }
@@ -267,7 +292,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, c: HandlerCtx):
         const gate = combineAbort(undefined, c.timeoutMs);
         c.stats.running += 1;
         try {
-          const run = c.runner.run(task, {
+          const run = c.state.runner.run(task, {
             signal: gate.signal,
             ...(c.client !== undefined ? { client: c.client } : {}),
           });
@@ -336,13 +361,26 @@ async function handle(req: IncomingMessage, res: ServerResponse, c: HandlerCtx):
 function readRuntime(c: HandlerCtx): ReadRuntime {
   return {
     config: c.config,
-    assets: c.assets,
+    assets: c.state.assets,
     store: c.store,
     startedAt: c.startedAt,
-    apiKey: c.apiKey,
+    authEnabled: c.auth.enabled,
+    authorize: (req) => c.auth.identify(req) !== null,
     maxQueue: c.maxQueue,
     queued: () => c.queued(),
     running: () => c.stats.running > 0,
     lastRun: () => c.stats.last,
+  };
+}
+
+function controlRuntime(c: HandlerCtx): ControlRuntime {
+  return {
+    config: c.config,
+    store: c.store,
+    auth: c.auth,
+    jobs: c.jobs,
+    ...(c.client !== undefined ? { client: c.client } : {}),
+    maxBody: c.maxBody,
+    refreshAssets: () => c.refreshAssets(),
   };
 }

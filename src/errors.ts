@@ -40,7 +40,17 @@ export type HarnessErrorCode =
   /** 配了数据库但没装驱动（`pg` 是可选的 peer）—— 提示装哪个包 */
   | 'store.no_driver'
   /** 回填/写入的读数结构不对（文件被手改坏、字段类型不符） */
-  | 'store.bad_reading';
+  | 'store.bad_reading'
+  /** 操作面：请求不合法（缺字段/值越界） */
+  | 'control.invalid'
+  /** 操作面：没有凭据或会话过期 */
+  | 'control.unauthorized'
+  /** 操作面：角色不够 */
+  | 'control.forbidden'
+  /** 操作面：没有这个对象（任务/用例/资产/待批） */
+  | 'control.not_found'
+  /** 操作面：并发冲突（指纹/基线不一致、工作区被占） */
+  | 'control.conflict';
 
 export class HarnessError extends Error {
   readonly code: HarnessErrorCode;

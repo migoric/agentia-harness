@@ -1,0 +1,186 @@
+/**
+ * 操作面路由表（`owner: 'control'`）：写工作区的人类操作都在这里，与只读面同表同源。
+ *
+ * 为什么单独一个文件：`routes.ts` 是契约与匹配的**根**，单文件 ≤400 行守卫不该阻止
+ * 新能力登记进同一张表。表仍是同一份（`routes.ts` 把它们拼进 `ROUTES`），所以
+ * openapi、405、路由一致性断言全部自动覆盖到这些路径。
+ *
+ * `capability` 是权限点（角色映射在 `control/auth.ts`）：调度层在碰数据之前先按它
+ * 拒绝。**只读路径不写 capability**，沿用原来那套鉴权。
+ */
+import type { Capability } from './control/auth.js';
+import type { RouteDef } from './routes.js';
+
+const control = (r: Omit<RouteDef, 'owner' | 'group'> & { capability?: Capability }): RouteDef => ({
+  ...r,
+  owner: 'control',
+  group: 'control',
+});
+
+export const CONTROL_ROUTES: readonly RouteDef[] = [
+  control({
+    method: 'POST',
+    path: '/api/auth/login',
+    summary: '用 token 换会话 cookie（返回 CSRF token 与角色）',
+    needsAuth: false,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/auth/logout',
+    summary: '登出（清当前会话与 cookie）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'GET',
+    path: '/api/auth/session',
+    summary: '当前会话/身份（未登录 200 + authenticated:false）',
+    needsAuth: false,
+  }),
+  control({
+    method: 'GET',
+    path: '/api/judge-gold',
+    summary: '判官校准样本与清单列表、校准门槛与最近一致率',
+    needsAuth: true,
+  }),
+  control({
+    method: 'PUT',
+    path: '/api/judge-gold',
+    summary: '保存人工标注（带文件指纹乐观锁 + 逐条校验）',
+    needsAuth: true,
+    capability: 'label',
+  }),
+  control({
+    method: 'GET',
+    path: '/api/jobs',
+    summary: '任务列表（eval / rsi / regress / draft 的排队、进度与结果）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/jobs',
+    summary: '提交任务（预检 + 队列；执行时持工作区锁）',
+    needsAuth: true,
+    capability: 'job',
+  }),
+  control({
+    method: 'GET',
+    path: '/api/jobs/:id',
+    summary: '单个任务状态与结果',
+    needsAuth: true,
+    params: [{ name: 'id', description: 'job id，例如 job-abc123' }],
+  }),
+  control({
+    method: 'POST',
+    path: '/api/jobs/:id/cancel',
+    summary: '取消排队中或执行中的任务',
+    needsAuth: true,
+    capability: 'job',
+    params: [{ name: 'id', description: 'job id' }],
+  }),
+  control({
+    method: 'GET',
+    path: '/api/approvals',
+    summary: '待批提案（含当前文件指纹是否漂移）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/approvals/:id/accept',
+    summary: '批准并落盘待批提案（复用 acceptManually + 工作区锁）',
+    needsAuth: true,
+    capability: 'approve',
+    params: [{ name: 'id', description: '提案 id' }],
+  }),
+  control({
+    method: 'POST',
+    path: '/api/approvals/:id/reject',
+    summary: '拒绝待批提案（移除记录，写审计）',
+    needsAuth: true,
+    capability: 'approve',
+    params: [{ name: 'id', description: '提案 id' }],
+  }),
+  control({
+    method: 'GET',
+    path: '/api/audit',
+    summary: '操作审计日志尾（?limit=）',
+    needsAuth: true,
+    capability: 'audit',
+  }),
+  control({
+    method: 'GET',
+    path: '/api/cases',
+    summary: '用例与草稿列表',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/cases',
+    summary: '新建用例（校验后写 evals/）',
+    needsAuth: true,
+    capability: 'case-edit',
+  }),
+  control({
+    method: 'POST',
+    path: '/api/cases/preview',
+    summary: '用例文本校验与行级 diff 预览（不写盘）',
+    needsAuth: true,
+    capability: 'case-edit',
+  }),
+  control({
+    method: 'POST',
+    path: '/api/cases/harvest',
+    summary: '把失败 trace 回流成回归用例',
+    needsAuth: true,
+    capability: 'case-edit',
+  }),
+  control({
+    method: 'POST',
+    path: '/api/cases/promote',
+    summary: '把 verified 草稿提升进留出集',
+    needsAuth: true,
+    capability: 'case-edit',
+  }),
+  control({
+    method: 'GET',
+    path: '/api/cases/:name',
+    summary: '单条用例正文与指纹',
+    needsAuth: true,
+    params: [{ name: 'name', description: '用例名' }],
+  }),
+  control({
+    method: 'PUT',
+    path: '/api/cases/:name',
+    summary: '保存用例改动（指纹乐观锁 + 校验）',
+    needsAuth: true,
+    capability: 'case-edit',
+    params: [{ name: 'name', description: '用例名' }],
+  }),
+  control({
+    method: 'GET',
+    path: '/api/assets',
+    summary: '资产列表（agent / skill，含指纹与警告）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/assets/preview',
+    summary: '资产文本校验与行级 diff 预览（不写盘）',
+    needsAuth: true,
+    capability: 'asset-edit',
+  }),
+  control({
+    method: 'GET',
+    path: '/api/assets/:name',
+    summary: '单个资产正文与指纹',
+    needsAuth: true,
+    params: [{ name: 'name', description: '资产 target，例如 agent:main（URL 编码）' }],
+  }),
+  control({
+    method: 'PUT',
+    path: '/api/assets/:name',
+    summary: '保存资产改动（指纹乐观锁 + 完整资产发现校验）',
+    needsAuth: true,
+    capability: 'asset-edit',
+    params: [{ name: 'name', description: '资产 target，例如 agent:main' }],
+  }),
+];

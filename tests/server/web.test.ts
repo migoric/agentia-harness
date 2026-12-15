@@ -172,6 +172,9 @@ describe('只读面', () => {
       for (const route of ROUTES) {
         if (route.method !== 'GET') continue;
         if (route.owner === 'core') continue; // /health 由 serve.test 覆盖
+        // 操作面路由（owner='control'）的应答由 tests/server/control-*.test.ts 覆盖：
+        // 其中 GET /api/jobs/:id 这类按 id 查的资源在空工作区里本来就该 404。
+        if (route.owner === 'control') continue;
         const res = await fetch(base + concrete(route.path));
         assert.equal(res.status, 200, `GET ${route.path} 期望 200，收到 ${res.status}`);
       }

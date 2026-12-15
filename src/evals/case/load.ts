@@ -124,6 +124,15 @@ export function loadCaseFileExpanded(path: string): EvalCase[] {
   return expandVariants(parseCase(path), readText);
 }
 
+/** 校验一段用例文本（不写盘）：path 用目标路径，相对引用（memory_seed / judge / variants）才解析得对 */
+export function loadCaseText(text: string, path: string): EvalCase {
+  return parseCaseText(text, path);
+}
+
+export function loadCaseTextExpanded(text: string, path: string): EvalCase[] {
+  return expandVariants(parseCaseText(text, path), readText);
+}
+
 /** 一目录一用例，或直接 `<name>.md`（与资产同一套布局口径） */ function collect(
   dir: string,
 ): string[] {
@@ -142,7 +151,11 @@ export function loadCaseFileExpanded(path: string): EvalCase[] {
 }
 
 function parseCase(path: string): EvalCase {
-  const fm = parseFrontmatter(readFileSync(path, 'utf8'), path);
+  return parseCaseText(readFileSync(path, 'utf8'), path);
+}
+
+function parseCaseText(text: string, path: string): EvalCase {
+  const fm = parseFrontmatter(text, path);
   for (const key of Object.keys(fm.data)) {
     if (!CASE_KEYS.includes(key)) {
       throw new HarnessError(

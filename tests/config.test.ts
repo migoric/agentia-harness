@@ -216,6 +216,59 @@ describe('配置 —— server 段', () => {
   it('server 里的未知字段不静默忽略（拼错＝闸没开）', () => {
     assertConfigError(() => cfg({ server: { maxqueue: 4 } }), /不认识的字段 "maxqueue"/);
   });
+
+  it('server.users：解析 name / role / tokenEnv；缺省为空数组', () => {
+    assert.deepEqual(cfg(undefined).serverUsers, []);
+    const c = cfg({
+      server: {
+        users: [
+          { name: 'ann', role: 'annotator', tokenEnv: 'TOKEN_ANN' },
+          { name: 'ada', role: 'approver', tokenEnv: 'TOKEN_ADA' },
+        ],
+      },
+    });
+    assert.deepEqual(c.serverUsers, [
+      { name: 'ann', role: 'annotator', tokenEnv: 'TOKEN_ANN' },
+      { name: 'ada', role: 'approver', tokenEnv: 'TOKEN_ADA' },
+    ]);
+  });
+
+  it('server.users：坏形状 / 重名 / 未知角色 / tokenEnv 写成 token 都炸', () => {
+    assertConfigError(() => cfg({ server: { users: 'ann' } }), /必须是数组/);
+    assertConfigError(
+      () => cfg({ server: { users: [{ name: '', role: 'viewer', tokenEnv: 'X' }] } }),
+      /name/,
+    );
+    assertConfigError(
+      () =>
+        cfg({
+          server: {
+            users: [
+              { name: 'ann', role: 'viewer', tokenEnv: 'A' },
+              { name: 'ann', role: 'operator', tokenEnv: 'B' },
+            ],
+          },
+        }),
+      /名字重复/,
+    );
+    assertConfigError(
+      () => cfg({ server: { users: [{ name: 'ann', role: 'root', tokenEnv: 'A' }] } }),
+      /只能是 viewer /,
+    );
+    assertConfigError(
+      () =>
+        cfg({ server: { users: [{ name: 'ann', role: 'viewer', tokenEnv: 'sk-real-token' }] } }),
+      /环境变量名/,
+    );
+    assertConfigError(
+      () => cfg({ server: { users: [{ name: 'ann', role: 'viewer', tokenEnv: 'A', extra: 1 }] } }),
+      /不认识的字段 "extra"/,
+    );
+    assertConfigError(
+      () => cfg({ server: { users: [{ name: 'ann', role: 'viewer' }] } }),
+      /tokenEnv/,
+    );
+  });
 });
 
 describe('未定价提示', () => {

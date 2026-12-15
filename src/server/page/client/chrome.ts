@@ -19,6 +19,7 @@ const NAV: readonly {
   { href: '#/compare', route: 'compare', label: '两份对比', icon: 'compare' },
   { href: '#/cycles', route: 'cycles', label: 'RSI 轮次', icon: 'cycles' },
   { href: '#/ledger', route: 'ledger', label: '决策账本', icon: 'ledger' },
+  { href: '#/ops', route: 'ops', label: '操作台', icon: 'ops' },
   { href: '#/system', route: 'system', label: '系统信息', icon: 'system' },
 ];
 
@@ -56,8 +57,11 @@ export function Sidebar({ route, updatedAt }: { route: RouteState; updatedAt: nu
     <div class="foot">
       <div class="badge"><span class="dot"></span><span>更新于 ${ago(updatedAt)}</span></div>
       <div class="badge">${backend}</div>
-      <div class="badge" title="写工作区（evals / assets / journal）只在 CLI 与 rsi --watch 里">
-        只读看板
+      <div
+        class="badge"
+        title="看板只读；写工作区（标注 / 用例 / 资产 / 审批 / 任务）走操作台（鉴权 + 审计 + 工作区锁），RSI 写权限仍只在 CLI 与 rsi --watch"
+      >
+        只读看板 · 操作台
       </div>
       <div class="badge" title="服务进程启动时刻（UTC）。看不到这一枚 = 你拿到的是旧页面">
         <span id="boot">启动 ${bootAt()}</span>

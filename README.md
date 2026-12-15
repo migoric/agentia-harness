@@ -199,25 +199,25 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 
 ## 命令
 
-| 命令                     | 作用                                                              |
-| ------------------------ | ----------------------------------------------------------------- |
-| `harness init [目录]`    | 生成最小工程（含锁文件）                                          |
-| `harness run <任务>`     | 跑一次；打印结果、token、命中技能、traceId                        |
-| `harness eval`           | 跑评测集；有失败退出码 1                                          |
-| `harness report <A> <B>` | 两份报告比一次并过门；门不过退出码 1                              |
-| `harness trace <id>`     | 那次运行的 span 树（人查问题读链路）                              |
-| `harness diff <A> <B>`   | 两份 trace 差在哪一步（门只说得出哪条用例退步了）                 |
-| `harness harvest <id>`   | 把一条 trace 回流成回归用例                                       |
-| `harness evidence`       | 把报告导出成三层证据语料（经验 / 决策 / 对账）                    |
-| `harness lock [--check]` | 重写资产锁 / 校验与锁一致                                         |
-| `harness history`        | 每条用例的走向与抖动判定（`--check` 有抖动就退出码 1）            |
-| `harness rsi`            | 跑一轮闭环（`--rounds` / `--knobs` / `--dry-run` / `--max-cost`） |
-| `harness rsi --watch`    | 常驻推进（单实例锁 + 心跳 + 节流，写权限只在进程里）              |
-| `harness rsi doctor`     | 开跑前体检（锁 / 中间态 / 账本 / 预算），有阻塞项退出 1           |
-| `harness rsi regress`    | 采纳之后那些用例还通过吗（`--revert` 才动手）                     |
-| `harness rsi case`       | `draft` 起草断言（红绿双跑）/ `list` / `promote` 进留出集         |
-| `harness patch <diff>`   | 在 worktree 沙箱里验证一个代码补丁（`--yes` 才落盘）              |
-| `harness serve`          | HTTP 面：POST /v1/run + 只读看板 `/` 与 `/api/*`                  |
+| 命令                     | 作用                                                                |
+| ------------------------ | ------------------------------------------------------------------- |
+| `harness init [目录]`    | 生成最小工程（含锁文件）                                            |
+| `harness run <任务>`     | 跑一次；打印结果、token、命中技能、traceId                          |
+| `harness eval`           | 跑评测集；有失败退出码 1                                            |
+| `harness report <A> <B>` | 两份报告比一次并过门；门不过退出码 1                                |
+| `harness trace <id>`     | 那次运行的 span 树（人查问题读链路）                                |
+| `harness diff <A> <B>`   | 两份 trace 差在哪一步（门只说得出哪条用例退步了）                   |
+| `harness harvest <id>`   | 把一条 trace 回流成回归用例                                         |
+| `harness evidence`       | 把报告导出成三层证据语料（经验 / 决策 / 对账）                      |
+| `harness lock [--check]` | 重写资产锁 / 校验与锁一致                                           |
+| `harness history`        | 每条用例的走向与抖动判定（`--check` 有抖动就退出码 1）              |
+| `harness rsi`            | 跑一轮闭环（`--rounds` / `--knobs` / `--dry-run` / `--max-cost`）   |
+| `harness rsi --watch`    | 常驻推进（单实例锁 + 心跳 + 节流，写权限只在进程里）                |
+| `harness rsi doctor`     | 开跑前体检（锁 / 中间态 / 账本 / 预算），有阻塞项退出 1             |
+| `harness rsi regress`    | 采纳之后那些用例还通过吗（`--revert` 才动手）                       |
+| `harness rsi case`       | `draft` 起草断言（红绿双跑）/ `list` / `promote` 进留出集           |
+| `harness patch <diff>`   | 在 worktree 沙箱里验证一个代码补丁（`--yes` 才落盘）                |
+| `harness serve`          | HTTP 面：POST /v1/run + 只读看板 `/` 与 `/api/*` + 操作台（写路径） |
 
 退出码是接口的一部分：`0` 正常、`1` 跑了但没达标、`2` 配置/资产/用法错。**拼错字段一律退出码 2** —— 这些错此前都表现为「配了但没生效」，症状却出现在成本和通过率上。
 
@@ -225,7 +225,7 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 
 ## 已知边界
 
-- **web 只读，写权限只在进程里**：`serve` 提供 `/v1/run`、`/health` 与只读看板（`/`、`/api/*`）；写 `evals/`、assets、journal 只能通过 CLI 或 `rsi --watch`。要会话、审批、SSE，用 agentia 的 `transport/`。
+- **web 写入只走人类操作面**：`serve` 提供 `/v1/run`、`/health`、只读看板（`/`、`/api/*`）与操作台（`/api/cases`、`/api/assets`、`/api/judge-gold`、`/api/approvals`、`/api/jobs`，多用户角色 + 会话 CSRF + 审计 + 工作区锁）；RSI 仍不许自动写 `evals/` 与 gate，写资产只能通过 CLI、`rsi --watch` 或人工审批/编辑。
 - **L2 只做增量改**，且提案不由模型生成：不支持删文件、重命名、二进制补丁；一个补丁只跑一条验证命令。
 - **只支持 Anthropic 兼容端点**：`pricing` 里配 OpenAI 模型不会让它走 OpenAI 端点，那只是价格表。
 - **评测默认不落 trace**：`--keep-traces` 才落盘。反复跑会把 `traces.jsonl` 撑成垃圾场。
@@ -250,7 +250,7 @@ src/
   store/      盘/库两个后端 + read/ 里的读数适配器
   config/     配置入口 + balance / pricing / remote 三个切面
   cli/        命令面：commands / render / diagnose / remote
-  server/     HTTP 看板（只读）
+  server/     HTTP 看板（只读）+ 操作台（写路径：鉴权/审计/锁）
   util/       横切（只依赖自己）
 tests/        与 src 同构；architecture.test.ts 是分层的执行者，不是文档
 examples/     陌生工程夹具：每个都写清「考什么、真机读数、怎么复现」

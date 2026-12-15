@@ -8,10 +8,12 @@ import { type ModelPrice, readPricing } from './pricing.js';
 import type { RemoteConfig } from './remote.js';
 import { readRemote } from './remote.js';
 import { readRsiConfig } from './rsi.js';
+import { readServer, type ServerUser } from './server.js';
 
 export type { BalanceSettings } from './balance.js';
 export type { ModelPrice } from './pricing.js';
 export type { RemoteConfig } from './remote.js';
+export type { ServerRole, ServerUser } from './server.js';
 
 // ⚠️ 必须**注解在变量上**（`const fail: Fail`）而不是只注解箭头函数的返回类型：
 // TS 的「never 返回 ⇒ 后续分支已收敛」只认「变量有显式类型」的那种声明，否则
@@ -130,6 +132,8 @@ export interface HarnessConfig extends WorkspacePaths, ModelSettings {
   readonly serverApiKeyEnv: string | undefined;
   /** HTTP 队列上限（含在跑那个），超了 429。没上限的队列等于没有反压，缺省 8 */
   readonly serverMaxQueue: number;
+  /** 操作面用户（可为空；空时只用 `server.apiKeyEnv` 的旧单 key，角色按 approver 兼容） */
+  readonly serverUsers: readonly ServerUser[];
   /** 读数库连接串的**环境变量名**（store.urlEnv），缺省 DATABASE_URL。存名字不存值：
    * 连接串带口令，而这文件要提交进仓库 */
   readonly storeUrlEnv: string | undefined;
@@ -258,35 +262,6 @@ function readEndpoint(v: unknown): { baseURL: string | undefined; apiKeyEnv: str
   const envName = readString(o.apiKeyEnv, 'endpoint.apiKeyEnv');
   if (envName === undefined) return { baseURL: url, apiKeyEnv: DEFAULTS.apiKeyEnv };
   return { baseURL: url, apiKeyEnv: envNameOf(envName, 'endpoint.apiKeyEnv') };
-}
-
-const SERVER_DEFAULTS = { maxQueue: 8 } as const;
-
-/**
- * `server` 段：HTTP 面的两道闸。
- *
- * 都是**上线前才需要**的东西（本地回环跑不需要），所以缺席必须落到安全的缺省：
- * 不给 `apiKeyEnv` 就只服务回环地址；不给 `maxQueue` 就是 8。反过来（默认放行、
- * 默认无限排队）是那种平时看不出来、被扫到才发现的设计。
- */
-function readServer(v: unknown): { serverApiKeyEnv: string | undefined; serverMaxQueue: number } {
-  if (v === undefined) {
-    return { serverApiKeyEnv: undefined, serverMaxQueue: SERVER_DEFAULTS.maxQueue };
-  }
-  const o = objectAt(v, '配置字段 "server"', fail);
-  onlyKeys(o, '配置字段 "server"', ['apiKeyEnv', 'maxQueue'], fail);
-
-  const raw = readString(o.apiKeyEnv, 'server.apiKeyEnv');
-  const envName = raw === undefined ? undefined : envNameOf(raw, 'server.apiKeyEnv');
-
-  const maxQueue = readNumber(o.maxQueue, 'server.maxQueue') ?? SERVER_DEFAULTS.maxQueue;
-  if (!Number.isInteger(maxQueue) || maxQueue <= 0) {
-    throw new HarnessError(
-      'config.invalid',
-      `配置字段 "server.maxQueue" 必须为正整数（收到 ${String(o.maxQueue)}）—— 0 会让所有请求都被拒`,
-    );
-  }
-  return { serverApiKeyEnv: envName, serverMaxQueue: maxQueue };
 }
 
 /** `store` 段：库的接线（不校验能不能连 —— 那是启动时的事） */
