@@ -110,6 +110,13 @@ export interface GateResult {
     | 'slice_regression'
     | 'cost_regression'
     | 'token_regression'
+    /**
+     * 通过率没变，成本/token 的点估计涨超阈值，但配对 bootstrap 不显著
+     * （< 3 条用例不做 bootstrap，仍按点估计否决）。`ok: true` 但单独成 code：
+     * 下一步是「加用例再看」，不是「当它没发生」。
+     */
+    | 'cost_regression_not_significant'
+    | 'token_regression_not_significant'
     | 'not_comparable';
   readonly reason: string;
   /** 由过变挂的用例名 */

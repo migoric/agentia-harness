@@ -1,7 +1,7 @@
-import { usd } from '../../util/usd.js';
 import { brokenSamplesOf, unmeasuredOf, validSamplesOf } from '../run/broken.js';
 import type { EvalReport } from '../types.js';
 import { compareFacts } from './compare.js';
+import { costRegressionOf } from './cost.js';
 import type { GateOptions, GateResult } from './gate-types.js';
 import { casesFor, designOf, detectionOf, pt, REPORTABLE_MDD } from './power.js';
 import { MIN_SIGNIFICANCE_SAMPLES, significance, significanceLabel } from './significance.js';
@@ -184,7 +184,6 @@ function sliceVerdictOf(
 }
 
 function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions = {}): GateResult {
-  const maxTokenGrowth = opts.maxTokenGrowth ?? 0.1;
   // 摊平两份报告（分母、交集、采样视图、成本口径）在 `compare.ts` —— 那 110 行
   // 一行判定都没有，混在这里会让「判据是什么」要翻到第 110 行才看见
   const f = compareFacts(baseline, candidate);
@@ -336,27 +335,21 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     };
   }
   if (passRateDelta === 0) {
-    const maxCostGrowth = opts.maxCostGrowth ?? maxTokenGrowth;
-    if (costDelta !== undefined && costDelta > maxCostGrowth) {
-      return {
-        ...common,
-        ok: false,
-        code: 'cost_regression',
-        reason:
-          `通过率没变（${(candidate.passRate * 100).toFixed(1)}%）但成本涨了 ${(costDelta * 100).toFixed(1)}%` +
-          `（${usd(baseCost)} → ${usd(candCost)}，阈值 ${(maxCostGrowth * 100).toFixed(0)}%${scopeNote}）`,
-      };
-    }
-    if (costDelta === undefined && tokenDelta > maxTokenGrowth) {
-      return {
-        ...common,
-        ok: false,
-        code: 'token_regression',
-        reason:
-          `通过率没变（${(candidate.passRate * 100).toFixed(1)}%）但 token 涨了 ${(tokenDelta * 100).toFixed(1)}%` +
-          `（阈值 ${(maxTokenGrowth * 100).toFixed(0)}%；成本不可比，按 token 判）`,
-      };
-    }
+    const cost = costRegressionOf(
+      {
+        base: f.base,
+        cand: f.cand,
+        compared: f.compared,
+        costDelta,
+        tokenDelta,
+        baseCost,
+        candCost,
+        passRatePct: `${(candidate.passRate * 100).toFixed(1)}%`,
+        scopeNote,
+      },
+      opts,
+    );
+    if (cost !== undefined) return { ...common, ...cost };
   }
 
   const parts: string[] = [];

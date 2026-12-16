@@ -2157,9 +2157,8 @@ mdd   = (z_{0.95} + z_{0.80})·se = 2.4865·se
 - `runRounds({ rounds: N })`：同一道门连看 N 轮，每轮门槛 `alpha / N`（若调用方显式
   传 `gateOptions.alpha`，把它当族水平再除以 N，不叠乘）。固定 α=0.05 连看 5 轮，
   族错误率约 23%；校正后回到 5% 内。
-- `rsi --watch`：第 k 轮按 `alpha / k` 收紧。**局限**：`round` 是进程内的计数，
-  重启后从 1 重新计；跨进程的次序校正还没落盘（真正的 α-spending 需要持久化看的
-  次数与预算，留作下一项）。
+- `rsi --watch`：按跨进程累计的 look 用序贯 α 支出 `α/(k(k+1))`（累计收敛到 α），
+  计数落在 `.workspace/rsi/sequential.json`，重启不清零（见末尾「统计可信度升级」§5）。
 - 切片判据的 Bonferroni 是另一处显式的多重比较校正（见上）。
 
 ### 4. 判据强度盘点进总览
@@ -2171,7 +2170,25 @@ hardRate / verdict / counts / weak`）。总览「下一步」在硬判据 < 60%
 
 ### 依然没做（下一步）
 
-- 真正的序贯检验 / α-spending（跨 `--watch` 重启仍然有效的族错误率控制）；
-- 连续指标的配对 bootstrap（目前只判二元/比例的通过率）；
-- 配对检验目前只进 gate / worth，`probe` 与高风险别名仍按点估计展示；
+- 高风险别名仍按点估计展示；
 - 真实工程上的复利序列（同一工程连续 N 轮、预算匹配）依然缺样本。
+
+### 5. 序贯 α 支出：`--watch` 的「第几次看」跨进程累计
+
+第 3 条留了一个洞：`--watch` 按进程内的 `round` 收紧，重启后从 1 重新计 —— 一个反复
+崩溃重启的 worker 每轮都用最宽的 α/2。现在 `rsi/record/sequential.ts` 把次数落盘
+（`.workspace/rsi/sequential.json`），**先记账、后跑轮**（崩溃循环不能免费复用同一个
+look），并对**未知看多少次**的序贯看用 α/(k(k+1)) 的支出函数：第 1 次 0.025、第 2 次
+0.0083、第 3 次 0.0042…，累计 `α·k/(k+1)` 恒小于 α（`alphaForSequentialLook` /
+`sequentialAlphaSpent`）。坏文件改名留存并报警，不静默归零（归零 = 送一次最宽门槛）。
+`--rounds N` 仍用已知轮数的 Bonferroni `α/N`，两者分工不变。
+
+### 6. 连续指标的配对 bootstrap（成本 / token）
+
+此前成本与 token 只有一个点估计阈值（涨 >10% 否决）：一条话痨用例的波动就能把总
+token 抬高 15%，而资产一个字没改。现在 `evals/gate/bootstrap.ts` 以**用例为配对单元**
+重采样比值总和（固定种子、4000 次），`evals/gate/cost.ts` 把它接进成本门：用例 ≥3 条
+时，涨幅要同时满足「点估计 > 阈值」与「单侧 bootstrap p ≤ α」才否决；p > α 时放行
+但单列 `cost_regression_not_significant` / `token_regression_not_significant`，理由里
+带点估计、bootstrap p 与 95% 区间。少于 3 条不做推断，退回点估计（与
+`MIN_SIGNIFICANCE_SAMPLES` 同一条口径：2 个观测撑不起「不显著」）。

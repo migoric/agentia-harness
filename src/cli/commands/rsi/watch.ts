@@ -1,6 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { HarnessError } from '../../../errors.js';
-import { ALPHA, alphaForLooks } from '../../../evals/gate/significance.js';
+import {
+  ALPHA,
+  alphaForSequentialLook,
+  sequentialAlphaSpent,
+} from '../../../evals/gate/significance.js';
 import { assertBudgetEnforceable } from '../../../rsi/budget/budget-guard.js';
 import { type RoundStopReason, runRounds } from '../../../rsi/cycle/rounds.js';
 import {
@@ -12,6 +16,7 @@ import {
 import { parseApprovalLevel, parseKnobLevel } from '../../../rsi/propose/knobs.js';
 import { LlmProposer } from '../../../rsi/propose/propose.js';
 import { holdRsiLock } from '../../../rsi/record/lock-guard.js';
+import { readSequential, reserveLook } from '../../../rsi/record/sequential.js';
 import { addSpend, DEFAULT_WINDOW_MS, readSpendWindow } from '../../../rsi/record/spend-ledger.js';
 import { appendStop, type StopRecord } from '../../../rsi/record/stops.js';
 import type { CycleReport } from '../../../rsi/types.js';
@@ -115,6 +120,17 @@ export async function watchCommand(
     process.once('SIGINT', () => stop('SIGINT'));
     process.once('SIGTERM', () => stop('SIGTERM'));
 
+    // 序贯看的跨进程累计（`.workspace/rsi/sequential.json`）：重启不把「第 N 次看」清零
+    const priorLooks = readSequential(ctx.config);
+    if (priorLooks.note !== undefined) warn(priorLooks.note);
+    if (priorLooks.ledger.looks > 0) {
+      say(
+        `本工作区已看过 ${priorLooks.ledger.looks} 次（跨进程累计，α 已支出 ` +
+          `${sequentialAlphaSpent(ALPHA, priorLooks.ledger.looks).toFixed(4)} / ${ALPHA}）：` +
+          `下一次门槛 α=${alphaForSequentialLook(ALPHA, priorLooks.ledger.looks + 1).toFixed(4)}`,
+      );
+    }
+
     say(
       `worker 启动：每轮一改，间隔 ${every ?? 900}s` +
         `${maxRounds !== undefined ? `，最多 ${maxRounds} 轮` : ''}` +
@@ -137,7 +153,20 @@ export async function watchCommand(
         warn(`第 ${round} 轮失败：${err instanceof Error ? err.message : String(err)}`);
       },
       runRound: async (signal, round) => {
-        say(`\n=== 第 ${round} 轮 ===`);
+        // 先记账、后跑轮：崩溃循环不能无限复用同一个 look；写失败则退回进程内计数
+        let look = round;
+        let alpha = alphaForSequentialLook(ALPHA, round);
+        try {
+          const reserved = reserveLook(ctx.config);
+          if (reserved.note !== undefined) warn(reserved.note);
+          look = reserved.look;
+          alpha = alphaForSequentialLook(ALPHA, look);
+        } catch (e) {
+          warn(
+            `序贯账本没能落盘（本次按进程内第 ${round} 次计）：${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+        say(`\n=== 第 ${round} 轮（累计第 ${look} 次看，显著性门槛 α=${alpha.toFixed(4)}）===`);
         const result = await runRounds({
           ...(remote !== undefined
             ? {
@@ -161,9 +190,9 @@ export async function watchCommand(
             }),
           signal,
           onRound: (r: CycleReport) => render(r, round),
-          // 常驻 worker 连看的次数越多，固定 α 的族错误率越高：第 k 次看按 α/k 收紧
-          // （重启后 round 从 1 重新计 —— 跨进程的次序校正还没落盘，见 docs/rsi.md）
-          gateOptions: { alpha: alphaForLooks(ALPHA, round) },
+          // 常驻 worker 连看的次数越多，族错误率越高：按跨进程累计的 look 用
+          // α/(k(k+1)) 支出（累计收敛到 α；重启不清零，见 rsi/record/sequential.ts）
+          gateOptions: { alpha },
           ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
           ...(maxVerify !== undefined ? { maxVerify } : {}),
           ...(maxCost !== undefined ? { maxCostUsd: maxCost } : {}),

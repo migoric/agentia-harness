@@ -112,6 +112,25 @@ export function alphaForLooks(alpha: number, looks: number): number {
 }
 
 /**
+ * 跨进程序贯看的单次门槛 —— 第 k 次看用 `α / (k(k+1))`，累计支出 `α·k/(k+1) < α`。
+ *
+ * 与 `alphaForLooks` 的分工：那个用于**已知计划轮数**（`--rounds N`，Bonferroni 分摊）；
+ * 这个用于**不知道会看多少次**的常驻 worker（`--watch` 重启后还接着算）：每次看的
+ * 增量支出 `α/(k(k+1))` 级数求和恰好收敛到 α，任何时刻累计族错误率都不超过 α。
+ * 代价是比 `α/k` 更严（第 2 次看 0.0083 而非 0.0167）—— 放宽不是这里该做的事。
+ */
+export function alphaForSequentialLook(alpha: number, look: number): number {
+  const k = Math.max(1, Math.floor(look));
+  return alpha / (k * (k + 1));
+}
+
+/** 看过 k 次之后累计花掉的 α（可当 `--json` 对账用） */
+export function sequentialAlphaSpent(alpha: number, look: number): number {
+  const k = Math.max(0, Math.floor(look));
+  return alpha * (k / (k + 1));
+}
+
+/**
  * 结论里给检验起名的那几个字（gate 与 worth 两处共用一份措辞）。
  *
  * 配对检验精确枚举时说「配对精确检验」，Monte Carlo 时说「配对置换检验」；
