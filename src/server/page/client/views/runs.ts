@@ -82,7 +82,7 @@ export function RunsView({ q }: { q: Readonly<Record<string, string>> }) {
               ? html`<${Empty}
                 title="没有匹配的报告"
                 hint=${onlyFailed ? '所有报告都全过了 —— 这是好消息。' : '评测报告落在 .workspace/reports/'}
-                cmd=${onlyFailed ? undefined : 'harness eval --save'}
+                action=${onlyFailed ? undefined : { label: '去发起评测', href: '#/ops/jobs' }}
               />`
               : html`<${Table}
                 headers=${[

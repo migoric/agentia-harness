@@ -224,9 +224,7 @@ pre.raw{margin:12px 0 0;background:var(--code-bg);border:1px solid var(--line);b
 /* ── 空状态 / 加载 / 错误 ─────────────────────────────── */
 .empty{padding:42px 16px;text-align:center;color:var(--dim);font-size:12.5px}
 .empty .big{font-size:13.5px;color:var(--text-2);margin-bottom:5px;font-weight:500}
-.empty code{display:inline-block;margin-top:12px;background:var(--surface-2);border:1px solid var(--line);
-  border-radius:8px;padding:6px 12px;color:var(--text);cursor:pointer;font-family:var(--mono);font-size:12px}
-.empty code:hover{border-color:var(--accent)}
+.empty .ghost{margin-top:12px}
 .invalid-list{margin:0;padding-left:18px;line-height:1.9}
 .skeleton-stack{display:flex;flex-direction:column;gap:14px}
 .skeleton>div,.block-skeleton{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);

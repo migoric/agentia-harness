@@ -38,7 +38,7 @@ export function CyclesView() {
               ? html`<${Empty}
                 title="还没有轮次记录"
                 hint="RSI 每跑一轮会落一份 cycle 记录。"
-                cmd="harness rsi --rounds 3 --repeat 3"
+                action=${{ label: '去在线闭环', href: '#/loop' }}
               />`
               : html`<${Table}
                 headers=${[

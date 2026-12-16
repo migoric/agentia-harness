@@ -147,7 +147,7 @@ export function LedgerView({ q }: { q: Readonly<Record<string, string>> }) {
           ? html`<${Empty}
             title="账本为空"
             hint="每一条采纳/拒绝都会写一行，且永不改写。"
-            cmd="harness rsi ledger"
+            action=${{ label: '去在线闭环', href: '#/loop' }}
           />`
           : html`<div class="stack">
             ${data.entries.map((e) => {

@@ -23,7 +23,7 @@ function TrendPanel({ trend }: { trend: readonly TrendPoint[] }) {
     <${Empty}
       title="还没有可画的走势"
       hint="跑一次评测，这条线就出来了。"
-      cmd="harness eval --save"
+      action=${{ label: '去发起评测', href: '#/ops/jobs' }}
     />
   </${Panel}>`;
   if (trend.length === 0) return empty;
@@ -51,7 +51,7 @@ function LastRunPanel({ last, reportCount }: { last: Overview['lastRun']; report
       <${Empty}
         title="还没有报告"
         hint="评测结果落在 .workspace/reports/，看板只读它。"
-        cmd="harness eval --save"
+        action=${{ label: '去发起评测', href: '#/ops/jobs' }}
       />
     </${Panel}>`;
   }
@@ -83,7 +83,7 @@ function LastCyclePanel({ cycle }: { cycle: Overview['lastCycle'] }) {
       <${Empty}
         title="还没有轮次"
         hint="RSI 每跑一轮会落一份记录，这里显示最近那份。"
-        cmd="harness rsi --rounds 3"
+        action=${{ label: '去在线闭环', href: '#/loop' }}
       />
     </${Panel}>`;
   }

@@ -90,10 +90,10 @@ function CaseDetail({ c, raw }: { c: RunCase; raw: RawCase }) {
           <span class="lbl">trace</span>
           <code
             class="tid clickable"
-            title=${`点击复制：harness trace ${c.traceId}`}
+            title="点击复制 traceId"
             onClick=${(e: Event) => {
               e.stopPropagation();
-              copyText(`harness trace ${c.traceId}`);
+              copyText(c.traceId ?? '');
             }}
           >${c.traceId}</code>
         </div>`

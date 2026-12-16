@@ -4,7 +4,6 @@
  * 数字口径（通过率怎么算、成本未知怎么显示）留在 format.ts / 视图里；
  * 这里只负责把读数摆整齐。
  */
-import { copyText } from './api.js';
 import { lineDiff } from './format.js';
 import { type ComponentChildren, html } from './html.js';
 
@@ -172,11 +171,31 @@ export function Readout({
   </div>`;
 }
 
-export function Empty({ title, hint, cmd }: { title: string; hint?: string; cmd?: string }) {
+export interface EmptyAction {
+  readonly label: string;
+  readonly href?: string;
+  readonly onClick?: () => void;
+}
+
+export function Empty({
+  title,
+  hint,
+  action,
+}: {
+  title: string;
+  hint?: string;
+  action?: EmptyAction;
+}) {
   return html`<div class="empty">
     <div class="big">${title}</div>
     ${hint ? html`<div>${hint}</div>` : null}
-    ${cmd ? html`<code title="点击复制" onClick=${() => copyText(cmd)}>${cmd}</code>` : null}
+    ${
+      action
+        ? action.href
+          ? html`<a class="ghost" href=${action.href}>${action.label}</a>`
+          : html`<button class="ghost" onClick=${action.onClick}>${action.label}</button>`
+        : null
+    }
   </div>`;
 }
 

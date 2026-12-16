@@ -59,8 +59,7 @@ export function BenchView() {
             ? html`<${Panel} title="基准跑分" hint="同一套冻结用例上，多个模型 / agent 同台跑分">
               <${Empty}
                 title="还没有跑分记录"
-                hint="用下面的表单发起，或在终端跑 harness benchmark"
-                cmd="harness benchmark --models 模型A,模型B"
+                hint="用下面的表单发起一次跑分。"
               />
             </${Panel}>`
             : html`<${LatestPanel}
@@ -251,7 +250,7 @@ function HistoryPanel({
       runs.length === 0
         ? html`<${Empty}
           title="还没有跑分记录"
-          hint="发起一次跑分，或在终端跑 harness benchmark；每次跑分的榜单都会留在这里。"
+          hint="发起一次跑分；每次跑分的榜单都会留在这里。"
         />`
         : html`<div class="table-wrap"><table class="tbl">
           <thead>

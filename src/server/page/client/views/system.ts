@@ -1,5 +1,5 @@
 /** 系统：工作区、资产、读数后端、自描述与常用命令 */
-import { api, copyText } from '../api.js';
+import { api } from '../api.js';
 import { Loadable } from '../common.js';
 import { useResource } from '../context.js';
 import { bytes, money, tok, when } from '../format.js';
@@ -7,14 +7,6 @@ import { Fragment, html } from '../html.js';
 import { Icon } from '../icons.js';
 import type { HealthResponse, Overview } from '../types.js';
 import { Card, Cards, Kv, Panel } from '../ui.js';
-
-const COMMANDS = [
-  'harness eval --save',
-  'harness rsi --rounds 3 --repeat 3',
-  'harness db sync',
-  'harness db status',
-  'harness report a.json b.json',
-];
 
 function WorkspacePanel({ o }: { o: Overview }) {
   const pairs = [
@@ -86,14 +78,6 @@ export function SystemView() {
           </a>
         </div>
         <pre class="raw">${JSON.stringify(h, null, 2)}</pre>
-      </${Panel}>
-
-      <${Panel} title="常用命令" hint="点一下复制">
-        <div class="chips">
-          ${COMMANDS.map(
-            (c) => html`<button class="chip mono-chip" onClick=${() => copyText(c)}>${c}</button>`,
-          )}
-        </div>
       </${Panel}>
     </${Fragment}>`}
   />`;

@@ -111,7 +111,7 @@ export function OpsJobsView() {
           </select>
         </label>
         <label class="wide">
-          <span>参数（JSON 对象；键名与 CLI 旋钮一致，未知键会被拒）</span>
+          <span>参数（JSON 对象；未知键会被拒）</span>
           <textarea
             class="mono-area"
             rows=${5}

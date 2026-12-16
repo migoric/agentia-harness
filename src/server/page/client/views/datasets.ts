@@ -19,8 +19,7 @@ function DatasetsTable({ datasets }: { datasets: readonly DatasetSummary[] }) {
   if (datasets.length === 0) {
     return html`<${Empty}
       title="还没有源数据集"
-      hint="用上面的表单新建，或在终端把 DATASET.md + rows.csv 放到 evals/datasets/<name>/；用例模板写 dataset: <name> 即按行展开。"
-      cmd="harness dataset list"
+      hint="用上面的表单新建（或在仓库里写 evals/datasets/<name>/）；用例模板写 dataset: <name> 即按行展开。"
     />`;
   }
   return html`<div class="table-wrap"><table class="tbl">

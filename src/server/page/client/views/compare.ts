@@ -102,8 +102,8 @@ export function CompareView({ q }: { q: Readonly<Record<string, string>> }) {
           </${Toolbar}>
           <${Empty}
             title="至少需要两份报告才能对比"
-            hint="先跑两次 eval，或从评测列表里点进来。"
-            cmd="harness eval --save"
+            hint="先跑两次评测，或从评测列表里点进来。"
+            action=${{ label: '去发起评测', href: '#/ops/jobs' }}
           />
         </${Fragment}>`;
       }
