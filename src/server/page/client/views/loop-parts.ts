@@ -39,11 +39,20 @@ export interface RunView {
   readonly lastError?: string;
 }
 
+export interface RemoteInfo {
+  readonly url: string;
+  readonly variant: string | null;
+  readonly allowStaging: boolean;
+  readonly prompts: readonly string[];
+}
+
 export interface LoopResponse {
   readonly active: boolean;
   readonly run: RunView | null;
   readonly runs: readonly RunView[];
   readonly readiness: ReadinessView;
+  /** `config.remote` 摘要；缺席（null）= 没配远端 */
+  readonly remote?: RemoteInfo | null;
 }
 
 export interface LoopDetailResponse {
@@ -94,6 +103,7 @@ export const STOP_LABEL: Readonly<Record<string, string>> = {
   engineering_only: '失败全是工程故障',
   shrink_stalled: '简化轮未交出提案',
   approval_rejected: '审批被拒绝',
+  rolled_back: '验证回归已自动回滚',
   cancelled: '已手动停止',
   server_closed: '服务关闭中断',
   error: '执行出错',
@@ -105,6 +115,7 @@ export const STAGE_KIND: Readonly<Record<string, string>> = {
   rsi: 'RSI 轮次',
   approval: '人工审批',
   verify: '采纳后验证',
+  rollback: '自动回滚',
   note: '备注',
 };
 

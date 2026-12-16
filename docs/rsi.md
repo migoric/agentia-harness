@@ -981,6 +981,21 @@ RSI 的一轮是「改资产 → 用改过的资产重跑 → 比较」。本地
   `assertLive` 依然通过（它读的就是被写坏的那张表），只有读另一张表才看得见。
   读数两行：`线上（已发布）摘要已钉住：agent:report 3f2a…` / `…全程未变：…`。
 
+### 发布账本、金丝雀与回滚
+
+- 采纳之后推远端这件事现在也留痕：每次 `push`（发布 / 金丝雀）与回滚（回滚本身也是一次发布）记进
+  `.workspace/rsi/releases.json`（`rsi/accept/releases.ts`），带槽名、远端地址、资产目标 → 正文
+  digest（`bodyDigest`，与服务 trace `promptVersion` 同算法）与提案 / 周期 id；回滚还记它退掉的提案与
+  指向的上一版发布记录。
+- 金丝雀按比例放量：service 的 `variants.<name>.percent`（1–100 整数）让**没命中 `tenants` 前缀**的
+  租户按 `FNV-1a(tenant) % 100` 稳定分桶、按配置顺序占区间；各变体 `percent` 之和 ≤ 100；命中前缀仍
+  优先。同一个租户每次请求都落同一槽，否则「按比例」会变成每个请求掷硬币。
+- Web 闭环（`POST /api/loop`）可带 `remote`（覆盖项与 `config.remote` 同形状）与 `autoRollback`
+  （缺省 true）：采纳后验证 `deltaPassRate < 0` 时自动跑 `release` job 的 `rollback`（本地 `revertLast`
+  指纹校验 + 按需推回远端），阶段 `rollback`，`stopReason: 'rolled_back'`；回滚失败落 `error`，不假装成功。
+- 账本与手动发布走 `GET/POST /api/releases`（`#/loop` 的「发布账本」面板）：`publish` 用当前本地资产
+  强推（映射文件已经等于资产也照推，避免「推到另一个槽却静默不发布」），`rollback` 先退本地再推回。
+
 ### 一轮里的顺序（顺序本身就是安全性）
 
 ```

@@ -62,6 +62,7 @@ function rsiResult(
 interface Plan {
   readonly eval?: (n: number) => StepResult;
   readonly rsi?: (n: number) => StepResult;
+  readonly rollback?: (n: number) => StepResult;
   readonly pending?: Set<string>;
 }
 
@@ -70,7 +71,7 @@ interface Harness {
   readonly config: HarnessConfig;
   readonly deps: LoopDeps;
   readonly manager: ReturnType<typeof createLoopManager>;
-  readonly calls: Array<{ kind: 'eval' | 'rsi'; params: Record<string, unknown> }>;
+  readonly calls: Array<{ kind: 'eval' | 'rsi' | 'rollback'; params: Record<string, unknown> }>;
   readonly pending: Set<string>;
   readonly cancelCalls: () => number;
 }
@@ -78,10 +79,14 @@ interface Harness {
 function setup(plan: Plan = {}): Harness {
   const root = makeProject();
   const config = loadConfig(root);
-  const calls: Array<{ kind: 'eval' | 'rsi'; params: Record<string, unknown> }> = [];
+  const calls: Array<{
+    kind: 'eval' | 'rsi' | 'rollback';
+    params: Record<string, unknown>;
+  }> = [];
   const pending = plan.pending ?? new Set<string>();
   let evalN = 0;
   let rsiN = 0;
+  let rollbackN = 0;
   let cancels = 0;
   const steps: LoopSteps = {
     eval: async (params) => {
@@ -95,6 +100,13 @@ function setup(plan: Plan = {}): Harness {
       calls.push({ kind: 'rsi', params });
       rsiN += 1;
       return plan.rsi !== undefined ? plan.rsi(rsiN) : rsiResult();
+    },
+    rollback: async (params) => {
+      calls.push({ kind: 'rollback', params });
+      rollbackN += 1;
+      return plan.rollback !== undefined
+        ? plan.rollback(rollbackN)
+        : { jobId: 'job-rb', summary: { reverted: 'p-1', action: 'rollback' }, cancelled: false };
     },
     cancelCurrent: () => {
       cancels += 1;
@@ -129,6 +141,16 @@ describe('在线闭环 / 参数', () => {
     assert.equal(finite.everySec, 0);
     assert.equal(finite.requireApproval, 'l2');
     assert.equal(finite.knobs, 'l1');
+    assert.equal(finite.remote, undefined);
+    assert.equal(finite.autoRollback, true, '自动回滚缺省开');
+    const rem = normalizeLoopParams({
+      remote: { variant: 'shadow', url: 'http://svc/' },
+      autoRollback: false,
+    });
+    assert.deepEqual(rem.remote, { variant: 'shadow', url: 'http://svc' });
+    assert.equal(rem.autoRollback, false);
+    assert.equal(normalizeLoopParams({ remote: true }).remote?.variant, undefined);
+    assert.equal(normalizeLoopParams({ remote: false }).remote, undefined);
     const bad: Array<[Record<string, unknown>, RegExp]> = [
       [{ bogus: 1 }, /不认识 "bogus"/],
       [{ maxRounds: 0 }, /maxRounds/],
@@ -140,6 +162,10 @@ describe('在线闭环 / 参数', () => {
       [{ baseline: 'yes' }, /baseline/],
       [{ agent: '' }, /agent/],
       [{ judge: 1 }, /judge/],
+      [{ remote: { bogus: 1 } }, /remote 里不认识 "bogus"/],
+      [{ remote: { variant: 'bad slot' } }, /remote\.variant/],
+      [{ remote: 'ftp://svc' }, /remote 地址/],
+      [{ autoRollback: 'yes' }, /autoRollback/],
     ];
     for (const [raw, pattern] of bad) {
       assert.throws(
@@ -283,6 +309,107 @@ describe('在线闭环 / 执行', () => {
     assert.equal(budget.calls.filter((c) => c.kind === 'rsi').length, 1);
     const firstRsi = budget.calls.find((c) => c.kind === 'rsi');
     assert.equal(typeof firstRsi?.params.maxCostUsd, 'number');
+  });
+
+  it('验证回归自动回滚：调 rollback 步骤 → 阶段 rollback/ok → stopReason rolled_back', async () => {
+    const t = setup({
+      eval: (n) => evalResult({ report: `r${n}.json`, passRate: n === 1 ? 0.75 : 0.5 }),
+      rollback: () => ({
+        jobId: 'job-rb',
+        summary: { reverted: 'p-7', action: 'rollback' },
+        cancelled: false,
+      }),
+    });
+    t.manager.start({ maxRounds: 3, everySec: 0, remote: { variant: 'shadow' } }, 'ada');
+    const done = await waitFor(
+      async () => t.manager.status(),
+      (s) => s.run?.status === 'done',
+    );
+    assert.equal(done.run?.stopReason, 'rolled_back');
+    assert.equal(done.run?.rounds, 1, '回滚后不再开下一轮');
+    assert.deepEqual(
+      t.calls.map((c) => c.kind),
+      ['eval', 'rsi', 'eval', 'rollback'],
+    );
+    assert.deepEqual(t.calls[0]?.params.remote, { variant: 'shadow' }, '闭环 eval 也带 remote');
+    assert.deepEqual(t.calls[1]?.params.remote, { variant: 'shadow' }, '闭环 rsi 也带 remote');
+    assert.deepEqual(
+      t.calls[3]?.params,
+      { action: 'rollback', remote: { variant: 'shadow' } },
+      '回滚参数只带 action 与 remote',
+    );
+    const stages = done.run?.stages ?? [];
+    assert.deepEqual(
+      stages.map((s) => `${s.kind}:${s.status}`),
+      ['baseline:info', 'baseline:info', 'rsi:ok', 'verify:info', 'verify:failed', 'rollback:ok'],
+    );
+    const verify = stages.filter((s) => s.kind === 'verify').at(-1);
+    assert.equal(verify?.deltaPassRate, -0.25);
+    const rb = stages.at(-1);
+    assert.match(rb?.message ?? '', /25\.0pt/);
+    assert.match(rb?.message ?? '', /p-7/);
+    assert.equal(rb?.jobId, 'job-rb');
+  });
+
+  it('autoRollback=false 时验证回归只记 failed 证据，不调 rollback', async () => {
+    const t = setup({
+      eval: (n) => evalResult({ report: `r${n}.json`, passRate: n === 1 ? 0.75 : 0.5 }),
+    });
+    t.manager.start({ maxRounds: 1, everySec: 0, autoRollback: false }, 'ada');
+    const done = await waitFor(
+      async () => t.manager.status(),
+      (s) => s.run?.status === 'done',
+    );
+    assert.equal(done.run?.stopReason, 'max_rounds');
+    assert.equal(t.calls.filter((c) => c.kind === 'rollback').length, 0);
+    const verify = done.run?.stages.filter((s) => s.kind === 'verify').at(-1);
+    assert.equal(verify?.status, 'failed');
+  });
+
+  it('回滚失败不假装成功：stopReason error 且阶段 rollback/failed；没有回滚步骤也如实报错', async () => {
+    const t = setup({
+      eval: (n) => evalResult({ report: `r${n}.json`, passRate: n === 1 ? 0.75 : 0.5 }),
+      rollback: () => ({
+        jobId: 'job-rb',
+        summary: {},
+        error: { code: 'remote.down', message: '远端不可达' },
+        cancelled: false,
+      }),
+    });
+    t.manager.start({ maxRounds: 2, everySec: 0 }, 'ada');
+    const done = await waitFor(
+      async () => t.manager.status(),
+      (s) => s.run?.status === 'done',
+    );
+    assert.equal(done.run?.stopReason, 'error');
+    assert.match(done.run?.lastError ?? '', /自动回滚失败/);
+    assert.match(done.run?.lastError ?? '', /远端不可达/);
+    const rb = done.run?.stages.at(-1);
+    assert.equal(rb?.kind, 'rollback');
+    assert.equal(rb?.status, 'failed');
+
+    const t2 = setup({ eval: (n) => evalResult({ report: `r${n}.json`, passRate: 0.5 }) });
+    let evalN = 0;
+    const noRb = createLoopManager({
+      ...t2.deps,
+      steps: () => ({
+        eval: async () => {
+          evalN += 1;
+          return evalResult({ report: `r${evalN}.json`, passRate: evalN === 1 ? 0.75 : 0.5 });
+        },
+        rsi: async () => rsiResult(),
+        cancelCurrent: () => undefined,
+      }),
+    });
+    noRb.start({ maxRounds: 2, everySec: 0 }, 'ada');
+    const bad = await waitFor(
+      async () => noRb.status(),
+      (s) => s.run?.status === 'done',
+    );
+    assert.equal(bad.run?.stopReason, 'error');
+    assert.match(bad.run?.lastError ?? '', /没有 rollback 步骤/);
+    assert.equal(bad.run?.stages.at(-1)?.kind, 'rollback');
+    assert.equal(bad.run?.stages.at(-1)?.status, 'failed');
   });
 
   it('停止与冲突：等审批时可停 → cancelled；运行中不能重复启动；持锁时不能启动', async () => {

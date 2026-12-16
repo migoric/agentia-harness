@@ -54,8 +54,8 @@ export interface RemoteRunnerOptions {
   readonly skillNames?: ReadonlySet<string> | undefined;
   /** 一次调用的总预算（毫秒，缺省 5 分钟）：含退避重试与 tasks/get 轮询，不是每个请求一份 */
   readonly timeoutMs?: number | undefined;
-  /** 测试注入 */
-  readonly fetchImpl?: typeof fetch | undefined;
+  /** 测试注入：与 `rsi/verify` 的 `FetchLike` 同形（只接受字符串地址） */
+  readonly fetchImpl?: ((url: string, init?: RequestInit) => Promise<Response>) | undefined;
   /** 测试注入：让退避与轮询不真的等（缺省 setTimeout） */
   readonly sleepImpl?: ((ms: number) => Promise<void>) | undefined;
   /**

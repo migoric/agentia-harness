@@ -6,8 +6,9 @@ import { HarnessError } from '../../errors.js';
 import { normalizeBenchParams } from '../../evals/bench/params.js';
 import { normalizeDatasetParams } from '../../evals/dataset/params.js';
 import { parseApprovalLevel, parseKnobLevel } from '../../rsi/propose/knobs.js';
+import { normalizeRemoteSpec } from '../../rsi/verify/remote-session.js';
 
-export type JobKind = 'eval' | 'rsi' | 'regress' | 'draft' | 'benchmark' | 'dataset';
+export type JobKind = 'eval' | 'rsi' | 'regress' | 'draft' | 'benchmark' | 'dataset' | 'release';
 
 export const JOB_KINDS: readonly JobKind[] = [
   'eval',
@@ -16,6 +17,7 @@ export const JOB_KINDS: readonly JobKind[] = [
   'draft',
   'benchmark',
   'dataset',
+  'release',
 ];
 
 export function asKind(kind: string): JobKind {
@@ -152,6 +154,7 @@ export function normalizeJobParams(
       const noHistory = boolOf(r.noHistory, 'noHistory');
       const maxCostUsd = posNum(r.maxCostUsd, 'maxCostUsd');
       const maxTokens = posInt(r.maxTokens, 'maxTokens');
+      const remote = normalizeRemoteSpec(r.remote);
       return keep(
         {
           ...(only !== undefined ? { only } : {}),
@@ -159,8 +162,9 @@ export function normalizeJobParams(
           ...(noHistory !== undefined ? { noHistory } : {}),
           ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
           ...(maxTokens !== undefined ? { maxTokens } : {}),
+          ...(remote !== undefined ? { remote } : {}),
         },
-        ['only', 'keepTraces', 'maxCostUsd', 'maxTokens', 'noHistory'],
+        ['only', 'keepTraces', 'maxCostUsd', 'maxTokens', 'noHistory', 'remote'],
       );
     }
     case 'rsi': {
@@ -173,6 +177,7 @@ export function normalizeJobParams(
       const maxTokens = posInt(r.maxTokens, 'maxTokens');
       const dryRun = boolOf(r.dryRun, 'dryRun');
       const noPromote = boolOf(r.noPromote, 'noPromote');
+      const remote = normalizeRemoteSpec(r.remote);
       return keep(
         {
           ...(rounds !== undefined ? { rounds } : {}),
@@ -184,6 +189,7 @@ export function normalizeJobParams(
           ...(noPromote !== undefined ? { noPromote } : {}),
           ...(knobs !== undefined ? { knobs } : {}),
           ...(requireApproval !== undefined ? { requireApproval } : {}),
+          ...(remote !== undefined ? { remote } : {}),
         },
         [
           'rounds',
@@ -195,6 +201,7 @@ export function normalizeJobParams(
           'noPromote',
           'knobs',
           'requireApproval',
+          'remote',
         ],
       );
     }
@@ -211,6 +218,28 @@ export function normalizeJobParams(
         if (e instanceof HarnessError) throw new HarnessError('control.invalid', e.message);
         throw e;
       }
+    }
+    case 'release': {
+      const action = strOf(r.action, 'action');
+      if (action !== 'publish' && action !== 'rollback') {
+        throw new HarnessError(
+          'control.invalid',
+          'release 任务的 action 只能是 publish 或 rollback',
+        );
+      }
+      const remote = normalizeRemoteSpec(r.remote);
+      if (action === 'publish' && remote === undefined) {
+        throw new HarnessError('control.invalid', 'publish 需要 remote（推到哪台服务的哪个槽）');
+      }
+      const proposalId = strOf(r.proposalId, 'proposalId');
+      const reason = strOf(r.reason, 'reason');
+      onlyKeysOf(r, ['action', 'remote', 'proposalId', 'reason'], kind);
+      return {
+        action,
+        ...(remote !== undefined ? { remote } : {}),
+        ...(proposalId !== undefined ? { proposalId } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      };
     }
     case 'dataset': {
       // 数据集采集：name 指定数据集，其余走采集参数白名单（与 CLI 同一份口径）；

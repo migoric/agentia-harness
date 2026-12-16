@@ -6,13 +6,21 @@
  *     ├─ 产生待批提案 → 停在这里等人工 accept / reject（状态 awaiting_approval）
  *     ├─ 自动采纳     → 继续
  *     └─ 没采纳也没待批 → 无进展计数；连续两次停（no_progress）
- *   采纳后验证评测（全量 eval）→ 与上一次全量报告比通过率 → 下一轮
+ *   采纳后验证评测（全量 eval）→ 与上一次全量报告比通过率 → 回归则自动回滚并停
  *
  * 停止条件是**开下一轮之前**判断（与 `rsi --watch` 同一立场）：预算、轮数、取消、
  * 审批全拒、RSI 自报的终止原因（no_failures / engineering_only / shrink_stalled /
- * budget / no_progress）。
+ * budget / no_progress）、以及验证回归后的自动回滚（`rolled_back`）。
  */
-import type { LoopParams } from './loop-params.js';
+import {
+  evalOutcomeOf,
+  evalParamsOf,
+  execStep,
+  pctStr,
+  round6,
+  rsiOutcomeOf,
+  rsiParamsOf,
+} from './loop-step.js';
 import { realSleep } from './loop-steps.js';
 import type {
   ApprovalOutcome,
@@ -23,6 +31,7 @@ import type {
   LoopStopReason,
   WaitApproval,
 } from './loop-types.js';
+import { autoRollback, verifyEval } from './loop-verify.js';
 
 const NO_PROGRESS_LIMIT = 2;
 /** RSI 自己声明「这一轮走到头了」的停止原因：值得直接把闭环收掉 */
@@ -33,175 +42,6 @@ const RSI_TERMINAL: readonly string[] = [
   'budget',
   'no_progress',
 ];
-
-type JobOutcome =
-  | { readonly kind: 'ok'; readonly jobId: string; readonly summary: Record<string, unknown> }
-  | { readonly kind: 'cancelled' }
-  | { readonly kind: 'error'; readonly message: string };
-
-interface EvalOutcome {
-  readonly report: string;
-  readonly passRate: number;
-  readonly passed: number;
-  readonly total: number;
-  readonly costUsd: number | null;
-}
-
-interface RsiOutcome {
-  readonly accepted: number;
-  readonly stopReason: string;
-  readonly cycleId?: string | undefined;
-  readonly costUsd?: number | undefined;
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-function round6(n: number): number {
-  return Math.round(n * 1e6) / 1e6;
-}
-
-function pctStr(rate: number): string {
-  return `${(rate * 100).toFixed(1)}%`;
-}
-
-function evalParamsOf(p: LoopParams): Record<string, unknown> {
-  return {
-    ...(p.agent !== undefined ? { agent: p.agent } : {}),
-    ...(p.timeoutMs !== undefined ? { timeoutMs: p.timeoutMs } : {}),
-    ...(p.concurrency !== undefined ? { concurrency: p.concurrency } : {}),
-    ...(p.retries !== undefined ? { retries: p.retries } : {}),
-    ...(p.repeat !== undefined ? { repeat: p.repeat } : {}),
-    ...(p.judge !== undefined ? { judge: p.judge } : {}),
-  };
-}
-
-function rsiParamsOf(p: LoopParams, remaining: number | undefined): Record<string, unknown> {
-  return {
-    rounds: 1,
-    ...evalParamsOf(p),
-    ...(p.requireApproval !== undefined ? { requireApproval: p.requireApproval } : {}),
-    ...(p.knobs !== undefined ? { knobs: p.knobs } : {}),
-    ...(remaining !== undefined && remaining > 0 ? { maxCostUsd: round6(remaining) } : {}),
-  };
-}
-
-function evalOutcomeOf(s: Record<string, unknown>): EvalOutcome | null {
-  if (typeof s.report !== 'string' || typeof s.passRate !== 'number') return null;
-  return {
-    report: s.report,
-    passRate: s.passRate,
-    passed: typeof s.passed === 'number' ? s.passed : 0,
-    total: typeof s.total === 'number' ? s.total : 0,
-    costUsd: typeof s.costUsd === 'number' ? s.costUsd : null,
-  };
-}
-
-function rsiOutcomeOf(s: Record<string, unknown>): RsiOutcome | null {
-  if (typeof s.stopReason !== 'string' || typeof s.acceptedRounds !== 'number') return null;
-  const cycles = Array.isArray(s.cycles) ? s.cycles : [];
-  const last = cycles[cycles.length - 1];
-  return {
-    accepted: s.acceptedRounds,
-    stopReason: s.stopReason,
-    ...(typeof last === 'string' ? { cycleId: last } : {}),
-    ...(typeof s.costUsd === 'number' ? { costUsd: s.costUsd } : {}),
-  };
-}
-
-async function execStep(
-  steps: LoopSteps,
-  kind: 'eval' | 'rsi',
-  params: Record<string, unknown>,
-  signal: AbortSignal,
-): Promise<JobOutcome> {
-  try {
-    const res = kind === 'eval' ? await steps.eval(params) : await steps.rsi(params);
-    if (res.cancelled) return { kind: 'cancelled' };
-    if (res.error !== undefined) {
-      return { kind: 'error', message: `${res.error.code}：${res.error.message}` };
-    }
-    return { kind: 'ok', jobId: res.jobId, summary: res.summary };
-  } catch (e) {
-    if (signal.aborted) return { kind: 'cancelled' };
-    return { kind: 'error', message: errText(e) };
-  }
-}
-
-type VerifyOutcome =
-  | { readonly kind: 'cancelled' }
-  | {
-      readonly kind: 'error';
-      readonly message: string;
-      readonly stage: Omit<LoopStage, 'at'>;
-      readonly summary?: Record<string, unknown>;
-    }
-  | {
-      readonly kind: 'ok';
-      readonly summary: Record<string, unknown>;
-      readonly stage: Omit<LoopStage, 'at'>;
-      readonly report: string;
-      readonly rate: number;
-    };
-
-async function verifyEval(
-  steps: LoopSteps,
-  p: LoopParams,
-  signal: AbortSignal,
-  round: number,
-  baselineRate: number | undefined,
-): Promise<VerifyOutcome> {
-  const vout = await execStep(steps, 'eval', evalParamsOf(p), signal);
-  if (vout.kind === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
-  if (vout.kind === 'error') {
-    return {
-      kind: 'error',
-      message: vout.message,
-      stage: {
-        round,
-        kind: 'verify',
-        status: 'failed',
-        message: `采纳后验证评测失败：${vout.message}`,
-      },
-    };
-  }
-  const ev = evalOutcomeOf(vout.summary);
-  if (ev === null) {
-    return {
-      kind: 'error',
-      message: '验证评测结果形状不对',
-      summary: vout.summary,
-      stage: {
-        round,
-        kind: 'verify',
-        status: 'failed',
-        jobId: vout.jobId,
-        message: '验证评测返回缺少 report / passRate',
-      },
-    };
-  }
-  const delta = baselineRate === undefined ? undefined : round6(ev.passRate - baselineRate);
-  return {
-    kind: 'ok',
-    summary: vout.summary,
-    report: ev.report,
-    rate: ev.passRate,
-    stage: {
-      round,
-      kind: 'verify',
-      status: delta !== undefined && delta < 0 ? 'failed' : 'ok',
-      jobId: vout.jobId,
-      report: ev.report,
-      passRate: ev.passRate,
-      ...(delta !== undefined ? { deltaPassRate: delta } : {}),
-      ...(ev.costUsd !== null ? { costUsd: ev.costUsd } : {}),
-      message:
-        `采纳后评测 ${ev.passed}/${ev.total}（通过率 ${pctStr(ev.passRate)}` +
-        `${delta !== undefined ? `，较上次 ${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}pt` : ''}）`,
-    },
-  };
-}
 
 export async function runLoop(
   deps: LoopDeps,
@@ -382,10 +222,18 @@ export async function runLoop(
         return finish('error', v.message);
       }
       addCost(v.summary);
-      run = { ...run, baselineReport: v.report };
-      baselineRate = v.rate;
       stage(v.stage);
       deps.onChanged?.();
+      if (p.autoRollback && v.stage.status === 'failed') {
+        const rb = await autoRollback(steps, p, signal, round, v.stage.deltaPassRate);
+        if (rb.kind === 'cancelled') return aborted();
+        stage(rb.stage);
+        deps.onChanged?.();
+        if (rb.kind === 'failed') return finish('error', rb.message);
+        return finish('rolled_back');
+      }
+      run = { ...run, baselineReport: v.report };
+      baselineRate = v.rate;
     }
   }
 }

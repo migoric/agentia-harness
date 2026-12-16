@@ -28,7 +28,7 @@ export interface A2AClientOptions {
   /** 服务根地址（含入口路径，如 `http://svc:18080/a2a`） */
   readonly url: string;
   readonly token: string;
-  readonly fetchImpl: typeof fetch;
+  readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
   /** 整次调用（发 + 退避 + 轮询）的总预算（毫秒） */
   readonly timeoutMs: number;
   /** 外部取消（SIGINT / runSuite 的用例超时） */
@@ -72,7 +72,7 @@ interface RpcEnvelope {
 export class A2AClient {
   readonly #url: string;
   readonly #token: string;
-  readonly #fetch: typeof fetch;
+  readonly #fetch: (url: string, init?: RequestInit) => Promise<Response>;
   readonly #timeoutMs: number;
   readonly #external: AbortSignal | undefined;
   readonly #sleepOverride: ((ms: number) => Promise<void>) | undefined;

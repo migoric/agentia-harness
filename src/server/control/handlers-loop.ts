@@ -69,8 +69,18 @@ async function loopView(call: Call): Promise<Record<string, unknown>> {
     Promise.resolve(listPending(rt.config)),
   ]);
   const latest = reports?.items[0] ?? null;
+  const remote = rt.config.remote;
   return {
     ...status,
+    remote:
+      remote === undefined
+        ? null
+        : {
+            url: remote.url,
+            variant: remote.variant ?? null,
+            allowStaging: remote.allowStaging,
+            prompts: Object.keys(remote.prompts),
+          },
     readiness: {
       ...cal,
       latestReport:

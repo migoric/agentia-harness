@@ -13,6 +13,7 @@ import { ApprovalItems, type ApprovalView } from './approval-items.js';
 import {
   type LoopResponse,
   ReadinessPanel,
+  type RemoteInfo,
   RunCards,
   type RunView,
   STAGE_KIND,
@@ -22,6 +23,7 @@ import {
   StageLinks,
   statusKind,
 } from './loop-parts.js';
+import { ReleasesPanel } from './loop-releases.js';
 import { awaitingLoopMap } from './ops-approvals.js';
 
 export function LoopView() {
@@ -65,7 +67,13 @@ export function LoopView() {
           />`
       }
       <${ReadinessPanel} r=${d.readiness} />
-      <${StartPanel} active=${d.active} canOperate=${canOperate} onStarted=${bump} />
+      <${StartPanel}
+        active=${d.active}
+        canOperate=${canOperate}
+        remote=${d.remote ?? null}
+        onStarted=${bump}
+      />
+      <${ReleasesPanel} nonce=${nonce} canOperate=${canOperate} onChanged=${bump} />
       <${HistoryPanel} runs=${d.runs} />
     </div>`}
   />`;
@@ -176,10 +184,12 @@ function RunPanel({
 function StartPanel({
   active,
   canOperate,
+  remote,
   onStarted,
 }: {
   active: boolean;
   canOperate: boolean;
+  remote: RemoteInfo | null;
   onStarted: () => void;
 }) {
   const [maxRounds, setMaxRounds] = useState('1');
@@ -190,11 +200,23 @@ function StartPanel({
   const [baseline, setBaseline] = useState(true);
   const [verifyAfterAccept, setVerifyAfterAccept] = useState(true);
   const [agent, setAgent] = useState('');
+  const [remoteOn, setRemoteOn] = useState(false);
+  const [remoteUrl, setRemoteUrl] = useState('');
+  const [remoteVariant, setRemoteVariant] = useState('');
+  const [remoteWorld, setRemoteWorld] = useState(false);
+  const [autoRollback, setAutoRollback] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const start = async (): Promise<void> => {
-    const params: Record<string, unknown> = { baseline, verifyAfterAccept };
+    const params: Record<string, unknown> = { baseline, verifyAfterAccept, autoRollback };
+    if (remoteOn) {
+      params.remote = {
+        ...(remoteUrl.trim() !== '' ? { url: remoteUrl.trim() } : {}),
+        ...(remoteVariant.trim() !== '' ? { variant: remoteVariant.trim() } : {}),
+        ...(remoteWorld ? { world: true } : {}),
+      };
+    }
     if (maxRounds.trim() !== '') params.maxRounds = Number(maxRounds);
     if (everySec.trim() !== '') params.everySec = Number(everySec);
     if (budgetUsd.trim() !== '') params.budgetUsd = Number(budgetUsd);
@@ -254,10 +276,35 @@ function StartPanel({
         <input type="text" value=${agent} onInput=${(e: Event) => setAgent((e.target as HTMLInputElement).value)} />
       </label>
       <label class="wide">
+        <span>远端（可选）</span>
+        <span class="chips">
+          <label class="chip"><input type="checkbox" checked=${remoteOn} disabled=${remote === null} onChange=${(e: Event) => setRemoteOn((e.target as HTMLInputElement).checked)} /> 连远端服务（rsi 候选写进服务，verify 也打远端）</label>
+          <label class="chip"><input type="checkbox" checked=${remoteWorld} disabled=${!remoteOn} onChange=${(e: Event) => setRemoteWorld((e.target as HTMLInputElement).checked)} /> 远端带回世界快照</label>
+        </span>
+      </label>
+      ${
+        remote === null
+          ? html`<div class="hint">配置里没有 remote 段（见 docs/rsi.md「配置 remote」），只能本地跑</div>`
+          : null
+      }
+      ${
+        remoteOn && remote !== null
+          ? html`<label>
+              <span>覆盖远端地址（留空 = ${remote.url}）</span>
+              <input type="text" value=${remoteUrl} placeholder=${remote.url} onInput=${(e: Event) => setRemoteUrl((e.target as HTMLInputElement).value)} />
+            </label>
+            <label>
+              <span>变体槽（影子 / 金丝雀；留空 = 已发布${remote.variant !== null ? ` / 配置默认 ${remote.variant}` : ''}）</span>
+              <input type="text" value=${remoteVariant} placeholder=${remote.variant ?? '（已发布那份）'} onInput=${(e: Event) => setRemoteVariant((e.target as HTMLInputElement).value)} />
+            </label>`
+          : null
+      }
+      <label class="wide">
         <span>开关</span>
         <span class="chips">
           <label class="chip"><input type="checkbox" checked=${baseline} onChange=${(e: Event) => setBaseline((e.target as HTMLInputElement).checked)} /> 先跑基线评测</label>
           <label class="chip"><input type="checkbox" checked=${verifyAfterAccept} onChange=${(e: Event) => setVerifyAfterAccept((e.target as HTMLInputElement).checked)} /> 采纳后跑验证评测</label>
+          <label class="chip"><input type="checkbox" checked=${autoRollback} onChange=${(e: Event) => setAutoRollback((e.target as HTMLInputElement).checked)} /> 验证通过率下降时自动回滚最近一次采纳并停</label>
         </span>
       </label>
       <button class="ghost primary" disabled=${busy || active || !canOperate} onClick=${() => void start()}>

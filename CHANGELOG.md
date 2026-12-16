@@ -8,6 +8,24 @@
 
 ### 新增
 
+- **线上发布闭环：发布账本 + 金丝雀 + 自动回滚。** 把「采纳 = 发布，且可回滚」做成可核对的动作：
+  1. **发布账本** `.workspace/rsi/releases.json`（`rsi/accept/releases.ts`）：每次 `publish` / `canary` /
+     `rollback` 记一条 —— 槽名、远端地址、资产目标 → 正文 digest（`bodyDigest`，与服务 trace
+     `promptVersion` 同算法）、提案 / 周期 id、回滚指向的上一版；坏文件报 `rsi.bad_record`，不静默跳过。
+  2. **`release` 任务**（`POST /api/releases`、`POST /api/jobs` kind=`release`；参数白名单 `action` /
+     `remote` / `proposalId` / `reason`）：`publish` 把本地资产强推远端槽（映射文件已等于资产也照推，
+     配了 `variant` 记 `canary`）；`rollback` 先 `revertLast`（指纹校验，采纳后被人手改过就拒）再按需推回
+     远端（`RemoteStager.push` 新增 `force`），记一条 `rollback`。
+  3. **远端装配**从 CLI 抽到 `rsi/verify/remote-session.ts`，`eval` / `rsi` / `release` job 与 CLI 共用；
+     `eval` 连远端是只读（`needsStaging:false`，不受 `allowStaging` 门约束），`rsi` 写入仍过那道门。
+     覆盖项 `remote` 归一化（`true` / `{}` / URL / `{url?, world?, variant?, sync?}`，未知键 `400`）。
+  4. **Web 闭环**（`POST /api/loop`）：新增 `remote` 与 `autoRollback`（缺省 true）；采纳后验证
+     `deltaPassRate < 0` 时自动跑 `release` 的 `rollback`，阶段 `rollback`，`stopReason: 'rolled_back'`；
+     回滚失败落 `error`，不假装成功。新增 `GET/POST /api/releases` 与 `#/loop` 的「发布账本」面板
+     （手动推送 / 回滚最近一次采纳）。
+  5. **service 金丝雀**：`variants.<name>.percent`（1–100 整数）让没命中 `tenants` 前缀的租户按
+     `FNV-1a(tenant) % 100` 稳定分桶、按顺序占区间；前缀优先，各变体之和 ≤ 100（超过启动期报错）。
+
 - **统计可信度升级（RSI 判定链）：配对检验 + 业务域切片判据 + 多重比较校正。**
   1. `evals/gate/paired.ts`：以用例为配对单元的单侧符号翻转置换检验（≤14 对精确
      枚举、否则固定种子 Monte Carlo），`significance()` 判定改读 `decisionP`

@@ -93,6 +93,6 @@ describe('成本 / token 门接配对 bootstrap', () => {
     const outlier = gate(base, reportWith(repeat(6, 100), [0.05, 0.01, 0.01, 0.01, 0.01, 0.01]));
     assert.equal(outlier.ok, true);
     assert.equal(outlier.code, 'cost_regression_not_significant');
-    assert.match(outlier.reason, /成本涨了/);
+    assert.match(outlier.reason, /成本 涨了/);
   });
 });

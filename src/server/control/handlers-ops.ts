@@ -3,6 +3,7 @@
  * 路由匹配与鉴权在 `dispatch.ts`；这里只做「拿到参数 → 调库函数 → 写审计 → 回包」。
  */
 import { HarnessError } from '../../errors.js';
+import { listReleases } from '../../rsi/accept/releases.js';
 import { readWorkerLock } from '../../rsi/record/worker-lock.js';
 import { numberParam } from '../reply.js';
 import type { RouteDef } from '../routes.js';
@@ -26,6 +27,7 @@ export async function handleOpsRoute(route: RouteDef, call: Call): Promise<Reply
   if (path === '/api/datasets' || path.startsWith('/api/datasets/')) {
     return handleDatasetRoute(route, call);
   }
+  if (path === '/api/releases') return releasesRoute(route, call);
   if (path.startsWith('/api/jobs')) return jobsRoute(route, call);
   if (path.startsWith('/api/approvals')) return approvalsRoute(route, call);
   if (path === '/api/audit') return auditRoute(call);
@@ -68,7 +70,7 @@ function jobsRoute(route: RouteDef, call: Call): Reply {
     if (kind === '')
       throw new HarnessError(
         'control.invalid',
-        '需要 kind（eval / rsi / regress / draft / benchmark / dataset）',
+        '需要 kind（eval / rsi / regress / draft / benchmark / dataset / release）',
       );
     const raw = (body.params ?? {}) as Record<string, unknown>;
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -91,6 +93,39 @@ function jobsRoute(route: RouteDef, call: Call): Reply {
   if (route.method === 'POST' && route.path.endsWith('/cancel')) {
     const job = jobs.cancel(id);
     recordAudit(rt.config, who, { action: 'job.cancel', target: id });
+    return ok({ job });
+  }
+  return { status: 404, json: { error: `没有处理器：${route.method} ${route.path}` } };
+}
+
+function releasesRoute(route: RouteDef, call: Call): Reply {
+  const { rt, who, body, url } = call;
+  if (route.method === 'GET') {
+    const limit = numberParam(url.searchParams, 'limit') ?? 50;
+    const remote = rt.config.remote;
+    return ok({
+      releases: listReleases(rt.config, limit),
+      remote:
+        remote === undefined
+          ? null
+          : {
+              url: remote.url,
+              variant: remote.variant ?? null,
+              allowStaging: remote.allowStaging,
+              prompts: Object.keys(remote.prompts),
+            },
+    });
+  }
+  if (route.method === 'POST') {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new HarnessError('control.invalid', '请求体必须是对象（{action, remote?, ...}）');
+    }
+    const job = rt.jobs.start('release', body as Record<string, unknown>, who.name);
+    recordAudit(rt.config, who, {
+      action: 'release.start',
+      target: job.id,
+      detail: { params: job.params },
+    });
     return ok({ job });
   }
   return { status: 404, json: { error: `没有处理器：${route.method} ${route.path}` } };

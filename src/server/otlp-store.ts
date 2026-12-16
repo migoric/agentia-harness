@@ -11,7 +11,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { Trace } from '@migor/agentia';
+import { TOOL_INPUT_EVENT, type Trace } from '@migor/agentia';
 import type { HarnessConfig } from '../config/index.js';
 import { HarnessError } from '../errors.js';
 import { readTraceLines } from '../run/trace/trace-read.js';
@@ -139,7 +139,7 @@ function summarize(t: Trace): TraceSummary {
     status: t.status,
     spans: t.spans.length,
     toolCalls: t.spans.reduce(
-      (n, s) => n + s.events.filter((e) => e.name === 'tool.input').length,
+      (n, s) => n + s.events.filter((e) => e.name === TOOL_INPUT_EVENT).length,
       0,
     ),
     tokens: u.inputTokens + u.outputTokens,

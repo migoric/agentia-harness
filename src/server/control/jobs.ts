@@ -29,6 +29,7 @@ import {
   type EvalJobParams,
   type JobResult,
   type RegressJobParams,
+  type ReleaseJobParams,
   type RsiJobParams,
   type RunBase,
   runBenchmarkJob,
@@ -36,6 +37,7 @@ import {
   runDraftJob,
   runEvalJob,
   runRegressJob,
+  runReleaseJob,
   runRsiJob,
 } from './job-runners.js';
 import { createJobStore } from './job-store.js';
@@ -133,6 +135,8 @@ function dispatchJob(base: RunBase, kind: JobKind, p: Record<string, unknown>): 
       return runBenchmarkJob(base, p as unknown as BenchParams);
     case 'dataset':
       return runDatasetJob(base, p as unknown as DatasetJobParams);
+    case 'release':
+      return runReleaseJob(base, p as unknown as ReleaseJobParams);
   }
 }
 

@@ -104,7 +104,7 @@ harness 里叫路由塌陷（探针 `route-collapse` 就是这条），线上表
 | 1 | **影子租户**：`variant → snapshot`，候选只挂 `eval-*` | 判据 1 + 2（线上 digest 不变 / 影子 digest = 候选） | service 小改 + harness `RemoteStager` 加租户维度 |
 | 2 | **标签回流**：四类信号 → `harvest` → `rsi case draft` 红绿把关 | 每条新用例都有红跑失败、绿跑通过两行记录 | harness（**已落地 OTLP 摄入**，见下）+ service 留 trace |
 | 3 | **录放工具**：影子执行只读/回放 | 判据 3（影子期外部写 = 0） | service 工具层 + 录放夹具 |
-| 4 | **发布闸**：版本记录 + 金丝雀（按租户比例）+ 指标回归 | 判据 4 + 「线上成功率不降」 | harness 账本 + service 版本槽 |
+| 4 | **发布闸**：版本记录 + 金丝雀（按租户比例）+ 指标回归（**已落地**，见下） | 判据 4 + 「线上成功率不降」 | harness 账本 + service 版本槽 |
 | 5 | **多 agent 分域**：一轮一个作用域 + 跨 agent 回归集 | 派单分布不塌陷（复用探针判据） | harness |
 
 **阶段 1 已落地（2026-12-08）**：service 侧 `variants.<name>.tenants` + `PUT/GET
@@ -190,6 +190,20 @@ span 16-hex，不还原内部 UUID）、事件 body 的嵌套对象保持字符�
 
 大数据集的「线上失败样本 → dataset 人工标注」仍然复用既有路径：`harvest` / 数据集
 `PUT .../labels` → `POST .../harvest`，本轮不加新的数据导入形状。
+
+### 阶段 4 已落地（2026-12-16）：发布账本 + 金丝雀 + 自动回滚
+
+把「采纳 = 发布，且可回滚」做成可核对的形状：
+
+| 块 | 落点 | 读数 / 形式 |
+| --- | --- | --- |
+| 发布账本 | `src/rsi/accept/releases.ts` → `.workspace/rsi/releases.json` | 每次 `publish` / `canary` / `rollback` 记一条：槽名、远端地址、资产目标 → 正文 digest（`bodyDigest`，与服务 trace `promptVersion` 同算法）、提案 / 周期 id、回滚指向的上一版 id；坏文件报 `rsi.bad_record` 不静默跳过 |
+| 发布任务 | `release` job（`POST /api/releases`、`POST /api/jobs` kind=`release`） | `action: publish` 把当前资产推到远端槽（配了 `variant` 记 `canary`）；`action: rollback` 先 `revertLast`（指纹校验，采纳后被人手改过就拒）、再按需推回远端、记一条 `rollback` |
+| Web 闭环接远端 | `POST /api/loop` 的 `remote` 与 `autoRollback` | 闭环每轮 eval / rsi 带 `remote` 跑（只读评测放行 `needsStaging:false`，rsi 写入仍过 `allowStaging` 门）；采纳后验证 `deltaPassRate < 0` 且 `autoRollback`（缺省开）→ 调 `rollback` 步骤 → 阶段 `rollback`，`stopReason: 'rolled_back'`；回滚失败落 `error`，不假装成功 |
+| service 金丝雀 | `variants.<name>.percent` | 没命中 `tenants` 前缀的租户按 FNV-1a 稳定分桶（`variantBucket(tenant) % 100`），按配置顺序占区间；各变体 `percent` 之和 ≤ 100（超过抛 `ConfigError`）；命中前缀的仍优先 |
+| 配置 / 账本视图 | `GET /api/releases`（鉴权） | `{releases, remote}`；`remote` 摘要 `{url, variant, allowStaging, prompts}`（没配为 `null`），闭环页同一个形状（`GET /api/loop` 的 `remote`） |
+
+判据 4 的可核对形式：账本 digest 与线上 trace 的 `promptVersion` 同算法，可直接对上；回滚不是另开一条路，而是「又发布了一次上一版」，所以账本上能看到「采纳 → 发布 → 回滚」整条线。发布与回滚仍是人显式按下的动作（页面按钮 / job），不自动上线。
 
 ## 六、现在**不**做的事
 

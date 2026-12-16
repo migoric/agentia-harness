@@ -94,7 +94,7 @@ export function costRegressionOf(f: CostFacts, opts: GateOptions): CostVerdict |
       code:
         m.kind === 'cost' ? 'cost_regression_not_significant' : 'token_regression_not_significant',
       reason:
-        `通过率没变（${f.passRatePct}）但${label}涨了 ${pct(m.delta)}（${m.detail}，阈值 ${(m.threshold * 100).toFixed(0)}%）；` +
+        `通过率没变（${f.passRatePct}）但${label} 涨了 ${pct(m.delta)}（${m.detail}，阈值 ${(m.threshold * 100).toFixed(0)}%）；` +
         `配对 bootstrap p=${boot.p.toFixed(3)} > ${alpha.toFixed(2)}（${boot.cases} 条用例，比值 95% 区间 ${ci}）—— ` +
         `这个涨幅在用例波动范围内，按点估计放行并记录${f.scopeNote}`,
     };
@@ -107,7 +107,7 @@ export function costRegressionOf(f: CostFacts, opts: GateOptions): CostVerdict |
     ok: false,
     code: m.kind === 'cost' ? 'cost_regression' : 'token_regression',
     reason:
-      `通过率没变（${f.passRatePct}）但${label}涨了 ${pct(m.delta)}` +
+      `通过率没变（${f.passRatePct}）但${label} 涨了 ${pct(m.delta)}` +
       `（${m.detail}，阈值 ${(m.threshold * 100).toFixed(0)}%${f.scopeNote}${proof}）`,
   };
 }

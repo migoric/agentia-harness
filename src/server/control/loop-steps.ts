@@ -29,7 +29,7 @@ export function createJobStepsFactory(jobs: JobManager): StepsFactory {
   return (requestedBy) => {
     let currentJobId: string | undefined;
     const run = async (
-      kind: 'eval' | 'rsi',
+      kind: 'eval' | 'rsi' | 'release',
       params: Record<string, unknown>,
     ): Promise<StepResult> => {
       const job = jobs.start(kind, params, requestedBy);
@@ -49,6 +49,8 @@ export function createJobStepsFactory(jobs: JobManager): StepsFactory {
     const steps: LoopSteps = {
       eval: (params) => run('eval', params),
       rsi: (params) => run('rsi', params),
+      // 自动回滚落成 release 任务的 rollback 动作（同样排队、持锁、可审计）
+      rollback: (params) => run('release', { ...params, action: 'rollback' }),
       cancelCurrent: () => {
         if (currentJobId === undefined) return;
         try {

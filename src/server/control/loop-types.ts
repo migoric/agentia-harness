@@ -19,12 +19,13 @@ export type LoopStopReason =
   | 'engineering_only'
   | 'shrink_stalled'
   | 'approval_rejected'
+  | 'rolled_back'
   | 'cancelled'
   | 'server_closed'
   | 'error'
   | 'interrupted';
 
-export type StageKind = 'baseline' | 'rsi' | 'approval' | 'verify' | 'note';
+export type StageKind = 'baseline' | 'rsi' | 'approval' | 'verify' | 'rollback' | 'note';
 export type StageStatus = 'ok' | 'failed' | 'waiting' | 'info';
 
 export interface LoopStage {
@@ -86,6 +87,8 @@ export interface StepResult {
 export interface LoopSteps {
   eval(params: Record<string, unknown>): Promise<StepResult>;
   rsi(params: Record<string, unknown>): Promise<StepResult>;
+  /** 回滚最近一次采纳（采纳后验证回归时自动调用）；缺席 = 不支持自动回滚 */
+  rollback?(params: Record<string, unknown>): Promise<StepResult>;
   /** 取消当前在跑的 job（停止闭环时用；已结束则忽略） */
   cancelCurrent(): void;
 }

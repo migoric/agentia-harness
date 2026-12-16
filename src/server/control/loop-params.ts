@@ -10,6 +10,7 @@
  */
 import { HarnessError } from '../../errors.js';
 import { parseApprovalLevel, parseKnobLevel } from '../../rsi/propose/knobs.js';
+import { normalizeRemoteSpec, type RemoteSpec } from '../../rsi/verify/remote-session.js';
 
 export const DEFAULT_CONTINUOUS_EVERY_SEC = 60;
 
@@ -27,6 +28,10 @@ export interface LoopParams {
   readonly retries?: number | undefined;
   readonly repeat?: number | undefined;
   readonly judge?: boolean | string | undefined;
+  /** 连远端跑（带 variant 即影子槽 / 金丝雀；缺席 = 本地） */
+  readonly remote?: RemoteSpec | undefined;
+  /** 采纳后验证通过率下降时自动回滚最近一次采纳并停（缺省开） */
+  readonly autoRollback: boolean;
 }
 
 const KEYS: readonly string[] = [
@@ -43,6 +48,8 @@ const KEYS: readonly string[] = [
   'retries',
   'repeat',
   'judge',
+  'remote',
+  'autoRollback',
 ];
 
 function rejectUnknown(raw: Record<string, unknown>): void {
@@ -133,6 +140,8 @@ export function normalizeLoopParams(raw: Record<string, unknown>): LoopParams {
   const retries = intOf(raw.retries, 'retries', 0);
   const repeat = intOf(raw.repeat, 'repeat', 1);
   const judge = judgeOf(raw.judge);
+  const remote = normalizeRemoteSpec(raw.remote);
+  const autoRollback = boolOf(raw.autoRollback, 'autoRollback') ?? true;
   return {
     ...(maxRounds !== undefined ? { maxRounds } : {}),
     everySec,
@@ -147,5 +156,7 @@ export function normalizeLoopParams(raw: Record<string, unknown>): LoopParams {
     ...(retries !== undefined ? { retries } : {}),
     ...(repeat !== undefined ? { repeat } : {}),
     ...(judge !== undefined ? { judge } : {}),
+    ...(remote !== undefined ? { remote } : {}),
+    autoRollback,
   };
 }

@@ -1,5 +1,6 @@
 /**
- * 四类可执行任务的**运行体**：eval / rsi / regress / draft。
+ * 可执行任务的**运行体**：eval / regress / draft / benchmark / dataset（rsi 与 release
+ * 在 `job-rsi.ts` / `job-release.ts`，这里重导出保持导入面不变）。
  *
  * 与 CLI 命令共用同一批库函数（`runSuite` / `runRounds` / `checkRegression` /
  * `draftCases`），不另写一套判定：判定口径分叉是这个仓最贵的故障。差别只在
@@ -8,74 +9,22 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ModelClient } from '@migor/agentia';
-import type { AssetSet } from '../../assets/types.js';
-import type { HarnessConfig } from '../../config/index.js';
 import { reportsDir } from '../../config/index.js';
-import { HarnessError } from '../../errors.js';
 import { runBenchmark } from '../../evals/bench/run.js';
 import type { BenchParams } from '../../evals/bench/types.js';
 import { runDataset } from '../../evals/dataset/run.js';
 import type { DatasetRunParams } from '../../evals/dataset/types.js';
-import type { JudgeSettings } from '../../evals/judge/judge-gate.js';
 import { appendRun } from '../../evals/report/history.js';
 import { assertCasesExist, runSuite } from '../../evals/run/run.js';
 import { revertLast } from '../../rsi/accept/accept.js';
 import { draftCases } from '../../rsi/case/draft.js';
-import { runRounds } from '../../rsi/cycle/rounds.js';
-import type { KnobLevel } from '../../rsi/propose/knobs.js';
-import { LlmProposer } from '../../rsi/propose/propose.js';
 import { checkRegression, revertPlan } from '../../rsi/verify/regress.js';
-import { effectiveModel } from '../../run/assembly/app.js';
+import { openRemoteStage, type RemoteSpec } from '../../rsi/verify/remote-session.js';
+import { guardTuning, type JobResult, judgeFrom, type RunBase, reportName } from './job-base.js';
 
-export interface RunBase {
-  readonly config: HarnessConfig;
-  readonly assets: AssetSet;
-  readonly agent?: string | undefined;
-  readonly client?: ModelClient | undefined;
-  readonly signal?: AbortSignal | undefined;
-  /** 当前 job 的 id（web 任务）：跑分记录用它关联任务页与取消 */
-  readonly jobId?: string | undefined;
-  /** 发起人（web 会话用户名）；CLI 路径不传 */
-  readonly requestedBy?: string | undefined;
-  readonly tuning: {
-    readonly timeoutMs?: number | undefined;
-    readonly concurrency?: number | undefined;
-    readonly retries?: number | undefined;
-    readonly repeat?: number | undefined;
-    readonly judge?: JudgeSettings | undefined;
-  };
-  readonly onProgress?: ((message: string) => void) | undefined;
-}
-
-export interface JobResult {
-  readonly ok: boolean;
-  readonly summary: Record<string, unknown>;
-}
-
-function guardTuning(base: RunBase, judge: JudgeSettings | undefined): RunBase['tuning'] {
-  return { ...base.tuning, ...(judge !== undefined ? { judge } : {}) };
-}
-
-export function judgeFrom(
-  spec: boolean | string | undefined,
-  config: HarnessConfig,
-  assets: AssetSet,
-  agent: string | undefined,
-): JudgeSettings | undefined {
-  if (spec === undefined || spec === false) return undefined;
-  if (typeof spec === 'string' && spec.trim() === '') {
-    throw new HarnessError('control.invalid', 'judge 模型名不能是空串（要缺省就给 true）');
-  }
-  if (typeof spec === 'string') return { model: spec.trim() };
-  const a =
-    assets.agents.find((x) => x.name === (agent ?? assets.agents[0]?.name)) ?? assets.agents[0];
-  return { model: a === undefined ? (config.model ?? 'unknown') : effectiveModel(config, a) };
-}
-
-function reportName(): string {
-  return `${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-}
+export { type JobResult, judgeFrom, type RunBase } from './job-base.js';
+export { type ReleaseJobParams, runReleaseJob } from './job-release.js';
+export { type RsiJobParams, runRsiJob } from './job-rsi.js';
 
 export interface EvalJobParams {
   readonly only?: readonly string[] | undefined;
@@ -85,11 +34,24 @@ export interface EvalJobParams {
   readonly maxCostUsd?: number | undefined;
   readonly maxTokens?: number | undefined;
   readonly noHistory?: boolean | undefined;
+  /** 连远端评测（runner 走 A2A，只读：不写服务、不要求 allowStaging） */
+  readonly remote?: RemoteSpec | undefined;
 }
 
 export async function runEvalJob(base: RunBase, p: EvalJobParams): Promise<JobResult> {
   assertCasesExist(base.config, p.only);
   const judge = judgeFrom(p.judge, base.config, base.assets, base.agent);
+  // 远端评测只读：预检（三方对账）照跑，但不检查 allowStaging，也绝不写服务
+  const remote =
+    p.remote === undefined
+      ? undefined
+      : await openRemoteStage({
+          config: base.config,
+          assets: base.assets,
+          spec: p.remote,
+          needsStaging: false,
+          onNote: (message) => base.onProgress?.(message),
+        });
   let cost = 0;
   let tokens = 0;
   const capped = (): boolean =>
@@ -112,6 +74,7 @@ export async function runEvalJob(base: RunBase, p: EvalJobParams): Promise<JobRe
     ...guardTuning(base, judge),
     ...(base.client !== undefined ? { client: base.client } : {}),
     ...(base.signal !== undefined ? { signal: base.signal } : {}),
+    ...(remote !== undefined ? { runner: remote.runner } : {}),
   });
   const name = reportName();
   const file = join(reportsDir(base.config), name);
@@ -134,6 +97,7 @@ export async function runEvalJob(base: RunBase, p: EvalJobParams): Promise<JobRe
       tokens: report.tokens,
       costUsd: report.costUsd ?? null,
       costKnown: report.costKnown,
+      ...(remote !== undefined ? { remote: true } : {}),
       ...(report.skipped !== undefined ? { skipped: report.skipped } : {}),
       ...(report.judgeCalibration !== undefined
         ? {
@@ -144,68 +108,6 @@ export async function runEvalJob(base: RunBase, p: EvalJobParams): Promise<JobRe
             },
           }
         : {}),
-    },
-  };
-}
-
-export interface RsiJobParams {
-  readonly rounds?: number | undefined;
-  readonly maxModes?: number | undefined;
-  readonly maxVerify?: number | undefined;
-  readonly maxCostUsd?: number | undefined;
-  readonly maxTokens?: number | undefined;
-  readonly dryRun?: boolean | undefined;
-  readonly noPromote?: boolean | undefined;
-  readonly knobs?: KnobLevel | undefined;
-  readonly requireApproval?: KnobLevel | undefined;
-  readonly repeat?: number | undefined;
-  readonly judge?: boolean | string | undefined;
-}
-
-export async function runRsiJob(base: RunBase, p: RsiJobParams): Promise<JobResult> {
-  const rounds = p.rounds ?? 1;
-  if (p.dryRun === true && rounds > 1) {
-    throw new HarnessError(
-      'control.invalid',
-      'dryRun 与多轮不能同时用：dry-run 不落盘，资产没变，后面几轮只会重复第一轮',
-    );
-  }
-  const judge = judgeFrom(p.judge, base.config, base.assets, base.agent);
-  const result = await runRounds({
-    config: base.config,
-    assets: base.assets,
-    ...(base.agent !== undefined ? { agent: base.agent } : {}),
-    ...(base.client !== undefined ? { client: base.client } : {}),
-    ...(base.signal !== undefined ? { signal: base.signal } : {}),
-    rounds,
-    makeProposer: () =>
-      new LlmProposer(base.config, {
-        ...(p.maxModes !== undefined ? { maxModes: p.maxModes } : {}),
-        onSkip: (_id, reason) => base.onProgress?.(`跳过提案：${reason}`),
-      }),
-    ...(p.maxVerify !== undefined ? { maxVerify: p.maxVerify } : {}),
-    ...(p.maxCostUsd !== undefined ? { maxCostUsd: p.maxCostUsd } : {}),
-    ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
-    ...(p.dryRun === true ? { dryRun: true } : {}),
-    ...(p.noPromote === true ? { noPromoteHoldout: true } : {}),
-    ...(p.knobs !== undefined && p.knobs > 0 ? { knobLevel: p.knobs } : {}),
-    ...(p.requireApproval !== undefined ? { requireApprovalLevel: p.requireApproval } : {}),
-    ...guardTuning(base, judge),
-    onRound: (report, i) => {
-      base.onProgress?.(`完成第 ${i + 1}/${rounds} 轮`);
-      void report;
-    },
-  });
-  return {
-    ok: result.acceptedRounds > 0 || result.stopReason === 'no_failures',
-    summary: {
-      rounds: result.rounds.length,
-      acceptedRounds: result.acceptedRounds,
-      stopReason: result.stopReason,
-      costUsd: result.costUsd,
-      costKnown: result.costKnown,
-      tokens: result.tokens,
-      cycles: result.rounds.map((r) => r.cycleId),
     },
   };
 }

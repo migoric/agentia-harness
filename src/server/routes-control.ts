@@ -92,6 +92,19 @@ export const CONTROL_ROUTES: readonly RouteDef[] = [
   }),
   control({
     method: 'GET',
+    path: '/api/releases',
+    summary: '发布账本（发布 / 金丝雀 / 回滚记录，带正文 digest）与远端配置摘要',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/releases',
+    summary: '提交发布任务（action=publish 推到远端槽；rollback 回滚最近一次采纳）',
+    needsAuth: true,
+    capability: 'job',
+  }),
+  control({
+    method: 'GET',
     path: '/api/benchmark',
     summary: '基准跑分：历史记录与无效文件清单（?limit=20）',
     needsAuth: true,

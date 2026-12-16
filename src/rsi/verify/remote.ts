@@ -255,12 +255,14 @@ export class RemoteStager {
    * 文件回滚成原内容，并重载一次让服务与盘一致。留下「一半新、一半旧」比整体失败更糟：
    * 服务跑着一份谁也没验证过、也不会被任何账本记录的组合。
    */
-  async push(assets: AssetSet): Promise<void> {
+  async push(assets: AssetSet, opts: { readonly force?: boolean } = {}): Promise<void> {
     const plans: { target: string; file: string; next: string; prev: string }[] = [];
     for (const [target, file] of Object.entries(this.#remote.prompts)) {
       const next = renderFile(file, bodyOf(assets, target));
       const prev = readFileSync(file, 'utf8');
-      if (next !== prev) plans.push({ target, file, next, prev });
+      // force：连「本地映射文件已经等于资产」的也 PUT。发布到另一个槽时映射文件
+      // 往往早就被上一槽的推送对齐了，只比本地差异会一个请求都不发（静默不发布）
+      if (next !== prev || opts.force === true) plans.push({ target, file, next, prev });
     }
     if (plans.length === 0) return;
 
@@ -269,7 +271,7 @@ export class RemoteStager {
     const written: typeof plans = [];
     try {
       for (const plan of plans) {
-        atomicWrite(plan.file, plan.next);
+        if (plan.next !== plan.prev) atomicWrite(plan.file, plan.next);
         written.push(plan);
         await this.#putPrompt(plan.target, plan.next);
       }
