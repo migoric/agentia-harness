@@ -18,6 +18,7 @@ import { recordAudit } from './audit.js';
 import { hasCapability, sessionCookie } from './auth.js';
 import { handleEditRoute } from './handlers-edits.js';
 import { handleOpsRoute } from './handlers-ops.js';
+import { handleTraceRoute } from './handlers-traces.js';
 import { type ControlRuntime, ok, sendReply } from './runtime.js';
 
 const SESSION_MAX_AGE = 12 * 3600;
@@ -98,7 +99,12 @@ export async function handleControlRoute(
     rt,
   };
   const isEdit = route.path.startsWith('/api/cases') || route.path.startsWith('/api/assets');
-  const reply = isEdit ? await handleEditRoute(route, call) : await handleOpsRoute(route, call);
+  const isTrace = route.path === '/v1/traces' || route.path.startsWith('/api/traces');
+  const reply = isEdit
+    ? await handleEditRoute(route, call)
+    : isTrace
+      ? handleTraceRoute(route, call)
+      : await handleOpsRoute(route, call);
   sendReply(res, reply);
   return true;
 }

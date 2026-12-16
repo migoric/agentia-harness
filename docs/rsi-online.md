@@ -102,7 +102,7 @@ harness 里叫路由塌陷（探针 `route-collapse` 就是这条），线上表
 | --- | --- | --- | --- |
 | 0 | 线上身份可问、漂移可查 | 已有：三方 digest 对账 | — |
 | 1 | **影子租户**：`variant → snapshot`，候选只挂 `eval-*` | 判据 1 + 2（线上 digest 不变 / 影子 digest = 候选） | service 小改 + harness `RemoteStager` 加租户维度 |
-| 2 | **标签回流**：四类信号 → `harvest` → `rsi case draft` 红绿把关 | 每条新用例都有红跑失败、绿跑通过两行记录 | harness（`harvest` 吃服务 trace）+ service 留 trace |
+| 2 | **标签回流**：四类信号 → `harvest` → `rsi case draft` 红绿把关 | 每条新用例都有红跑失败、绿跑通过两行记录 | harness（**已落地 OTLP 摄入**，见下）+ service 留 trace |
 | 3 | **录放工具**：影子执行只读/回放 | 判据 3（影子期外部写 = 0） | service 工具层 + 录放夹具 |
 | 4 | **发布闸**：版本记录 + 金丝雀（按租户比例）+ 指标回归 | 判据 4 + 「线上成功率不降」 | harness 账本 + service 版本槽 |
 | 5 | **多 agent 分域**：一轮一个作用域 + 跨 agent 回归集 | 派单分布不塌陷（复用探针判据） | harness |
@@ -155,6 +155,41 @@ harness 里叫路由塌陷（探针 `route-collapse` 就是这条），线上表
 阶段 1 是分水岭：在那之前，`rsi --remote` 只能当「有人在旁边盯着的在线实验」；之后才谈得上
 「持续改进」。阶段 2 决定闭环有没有原料 —— **没有标签回流，线上 RSI 就是拿九条手写用例
 反复过拟合**。
+
+### 阶段 2 的第一截已落地（2026-12-16）：OTLP trace 摄入
+
+线上 trace 缺的从来不是导出（agentia 的 `createOtlpExporter` 早就能发），而是 harness
+**收不到**。现在 harness 的 `serve` 提供：
+
+- `POST /v1/traces`（OTLP/JSON，控制面鉴权）：`otlp-invert.ts` 把 `resourceSpans` 反投成
+  内部 `Trace`，`otlp-store.ts` 追加进 `traces.jsonl`（与本地 `--keep-traces` 同一个文件，
+  于是 `harness trace` / `harvest` / `evidence` 无需改动即可读）。幂等：内容指纹索引在
+  `.workspace/otlp/seen.json`，OTLP 导出器重发整批不会重复落盘。
+- `GET /api/traces?limit=&status=ok|error`：trace 摘要（状态、span 数、工具调用数、
+  token/成本、root 上的 `promptVersion`），线上失败与本地评测失败同处可查。
+- `POST /api/traces/:id/harvest`（需 `task`）：与 `harness harvest` 同一个 `harvestCase`
+  口径，生成 `evals/<name>.md`（`expect_ok: true`，撞名 409）。
+- service 侧补了 `OTEL_EXPORTER_OTLP_HEADERS`（`k=v,k2=v2`，值 percent-decode）：
+  harness 的控制面要 Bearer，没有它导出器只能吃 401。
+
+```
+# service 侧
+OTEL_EXPORTER_OTLP_ENDPOINT=http://harness:8787 \
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20<token>" \
+  agentia-service ...
+
+# harness 侧
+harness trace <traceId>        # 看这条线上 trace
+harness harvest <traceId> --task "……"   # 或 POST /api/traces/:id/harvest
+```
+
+如实记下的边界：**OTLP 导出是有损的** —— `span.kind` 一律 INTERNAL（按「根 → run；
+带 chat/usage → llm.turn；其余 → capability」反推）、id 保持线缆形态（trace 32-hex /
+span 16-hex，不还原内部 UUID）、事件 body 的嵌套对象保持字符串。对 `harvest` /
+`evidence` 够用，但不假装与本地 trace 逐字段相同。
+
+大数据集的「线上失败样本 → dataset 人工标注」仍然复用既有路径：`harvest` / 数据集
+`PUT .../labels` → `POST .../harvest`，本轮不加新的数据导入形状。
 
 ## 六、现在**不**做的事
 

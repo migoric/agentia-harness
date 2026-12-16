@@ -26,6 +26,27 @@ export const CONTROL_ROUTES: readonly RouteDef[] = [
   }),
   control({
     method: 'POST',
+    path: '/v1/traces',
+    summary: 'OTLP/JSON trace 摄入（幂等；追加到 traces.jsonl，供 harvest/evidence 读取）',
+    needsAuth: true,
+    capability: 'job',
+  }),
+  control({
+    method: 'GET',
+    path: '/api/traces',
+    summary: 'trace 摘要列表（本地 eval 与 OTLP 摄入同处；?limit=&status=ok|error）',
+    needsAuth: true,
+  }),
+  control({
+    method: 'POST',
+    path: '/api/traces/:id/harvest',
+    summary: '把一条 trace 回流成用例草稿（需 task；与 harness harvest 同一口径）',
+    needsAuth: true,
+    capability: 'case-edit',
+    params: [{ name: 'id', description: 'traceId（或唯一前缀）' }],
+  }),
+  control({
+    method: 'POST',
     path: '/api/auth/logout',
     summary: '登出（清当前会话与 cookie）',
     needsAuth: true,
