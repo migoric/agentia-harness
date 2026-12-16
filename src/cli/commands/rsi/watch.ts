@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { HarnessError } from '../../../errors.js';
+import { ALPHA, alphaForLooks } from '../../../evals/gate/significance.js';
 import { assertBudgetEnforceable } from '../../../rsi/budget/budget-guard.js';
 import { type RoundStopReason, runRounds } from '../../../rsi/cycle/rounds.js';
 import {
@@ -160,6 +161,9 @@ export async function watchCommand(
             }),
           signal,
           onRound: (r: CycleReport) => render(r, round),
+          // 常驻 worker 连看的次数越多，固定 α 的族错误率越高：第 k 次看按 α/k 收紧
+          // （重启后 round 从 1 重新计 —— 跨进程的次序校正还没落盘，见 docs/rsi.md）
+          gateOptions: { alpha: alphaForLooks(ALPHA, round) },
           ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
           ...(maxVerify !== undefined ? { maxVerify } : {}),
           ...(maxCost !== undefined ? { maxCostUsd: maxCost } : {}),

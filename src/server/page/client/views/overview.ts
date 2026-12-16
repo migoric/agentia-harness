@@ -213,6 +213,16 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
       cta: '启动在线闭环',
     });
   }
+  const audit = o.caseAudit;
+  if (audit !== undefined && audit !== null && audit.total > 0 && audit.hardRate < 0.6) {
+    steps.push({
+      kind: audit.hardRate === 0 ? 'bad' : 'warn',
+      label: '判据偏弱',
+      text: `硬判据 ${audit.hard}/${audit.total}（${pct(audit.hardRate)}），低于 60%：软判据的假绿会把通过率抬高`,
+      link: '#/ops/cases',
+      cta: '看用例',
+    });
+  }
   if (o.lastRun !== null) {
     const failed = o.lastRun.total - o.lastRun.passed;
     steps.push({

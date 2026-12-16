@@ -38,6 +38,17 @@
  * 想比还是能比（`allowCaseSetChange`），只是结论里必须带着这个前提。
  */
 export interface GateOptions {
+  /** 显著性水平（单侧，缺省 0.05）；调用方做多重比较时自行折算后传入 */
+  readonly alpha?: number;
+  /**
+   * 业务域切片（`tags`）退步是否参与否决（缺省参与）。
+   *
+   * 只有「切片 ≥ sliceMinCases 条、配对检验显著、且过了 Bonferroni 校正」才否决；
+   * 不想启用时显式传 `false`（详见 `slices.ts`）。
+   */
+  readonly sliceGate?: boolean;
+  /** 切片参与判据的最少用例数（缺省 5，硬下限 2） */
+  readonly sliceMinCases?: number;
   /** 通过率不变时，允许的 token 增幅（0.1 = 10%） */
   readonly maxTokenGrowth?: number;
   /** 通过率不变时，允许的成本增幅（缺省与 token 同值） */
@@ -92,12 +103,19 @@ export interface GateResult {
      * 数就是这一步的依据（见 `power.ts`）。
      */
     | 'pass_rate_dropped_not_significant'
+    /**
+     * 全局没退步，但某个业务域切片（`tags`）在配对检验下显著下降，且过了
+     * 多重比较校正（Bonferroni）。切片的病会被全局平均掉，所以单列一个否决。
+     */
+    | 'slice_regression'
     | 'cost_regression'
     | 'token_regression'
     | 'not_comparable';
   readonly reason: string;
   /** 由过变挂的用例名 */
   readonly regressedCases: readonly string[];
+  /** 触发 `slice_regression` 的业务域标签；其它结论里缺席 */
+  readonly sliceRegressions?: readonly string[] | undefined;
   /** 由挂变过的用例名（提案的真实价值在此） */
   readonly fixedCases: readonly string[];
   readonly passRateDelta: number;

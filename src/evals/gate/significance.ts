@@ -1,4 +1,5 @@
 import type { EvalReport } from '../types.js';
+import { pairedTest } from './paired.js';
 import { minDetectable, sampleTotals } from './power.js';
 
 /**
@@ -37,7 +38,10 @@ export interface SignificanceResult {
   readonly underpowered: boolean;
   readonly minSamples: number;
   /**
-   * 观察方向上的**单侧精确 p 值**（Fisher 精确检验）。
+   * 观察方向上的**边际单侧精确 p 值**（Fisher 精确检验，两边的总通过数）。
+   *
+   * 这是 2026-12-03 版引入的那把尺子，保留原值供对账；**判定不再只看它** ——
+   * `basis === 'paired'` 时 `decisionP` 来自配对符号翻转检验（见 `paired.ts`）。
    *
    * 为什么不用 z：两比例 z 检验用**合并比例**估标准误，而合并比例在 p→0 或 p→1 时
    * 方差估计会失效，方向还是错的那一边。一个可复现的例子（2026-12-03 的
@@ -76,10 +80,55 @@ export interface SignificanceResult {
   readonly mdd: number;
   readonly baseRate: string;
   readonly candRate: string;
+  /**
+   * 配对检验（以用例为配对单元）：`p` 为单侧符号翻转检验 p 值。
+   *
+   * 缺席 = 可用配对数不足 2（单条用例无法配对）或逐样本结构不完整 —— 此时判定
+   * 退回边际检验（`basis: 'marginal'`）。
+   */
+  readonly paired:
+    | {
+        readonly p: number;
+        readonly cases: number;
+        readonly down: number;
+        readonly up: number;
+        readonly method: 'exact' | 'monte-carlo';
+      }
+    | undefined;
+  /** 判定实际采用哪个检验：配对优先，不足 2 对时退回边际 */
+  readonly basis: 'paired' | 'marginal';
+  /** 判定实际用的 p 值（`paired.p` 或 `p`）—— `significant`/`improved` 只看它 */
+  readonly decisionP: number;
 }
 
 /**
- * 通过率变了**是否显著** —— 两比例的单侧 Fisher 精确检验（α=0.05）。
+ * 多重比较校正：同一道门连看 `looks` 次时每次的门槛（Bonferroni：族水平 α / 次数）。
+ *
+ * `rsi --rounds N` 的每一轮都是对同一套资产的一次独立门判定。固定 α=0.05 连看 5 轮，
+ * 「至少出现一次假显著」的概率约 23% —— 校正后每轮门槛 0.05/5=0.01，族水平才回到 5% 内。
+ */
+export function alphaForLooks(alpha: number, looks: number): number {
+  return alpha / Math.max(1, looks);
+}
+
+/**
+ * 结论里给检验起名的那几个字（gate 与 worth 两处共用一份措辞）。
+ *
+ * 配对检验精确枚举时说「配对精确检验」，Monte Carlo 时说「配对置换检验」；
+ * 退回边际时说「单侧精确检验」—— 读结论的人要能分清这个 p 是谁算的。
+ */
+export function significanceLabel(sig: SignificanceResult): string {
+  if (sig.basis === 'marginal') return '单侧精确检验';
+  return sig.paired?.method === 'exact' ? '配对精确检验' : '配对置换检验';
+}
+
+/**
+ * 通过率变了**是否显著** —— 配对符号翻转检验优先，单条用例时退回两比例单侧
+ * Fisher 精确检验（α=0.05）。
+ *
+ * 判定口径（2026-12-16 升级）：`decisionP` 是 `paired.p`（至少 2 对可用时）或
+ * 边际 Fisher `p`；`significant`/`improved` 只看 `decisionP`。`p` 仍保留 Fisher
+ * 的原值供对账，但不再单独决定结论。
  *
  * 为什么需要这一步：没有它，`--repeat` 白跑。一次 3 采样的 3/3 → 2/3 会被读成
  * 「下降 33pt」而硬否决，而它完全可能是同一分布的两次抽样。
@@ -109,6 +158,7 @@ export function significance(
   baseline: EvalReport,
   candidate: EvalReport,
   shared: readonly string[] | null = null,
+  alpha: number = ALPHA,
 ): SignificanceResult | undefined {
   const bs = baseline.samples;
   const cs = candidate.samples;
@@ -127,17 +177,26 @@ export function significance(
     diff === 0
       ? 1
       : fisherTail(c.passed, c.total, b.passed, b.total, diff > 0 ? 'greater' : 'less');
+  // 配对优先：把「同一条用例」作为配对单元，能多看出「每条都掉一点」的退步，
+  // 也不把「一条硬用例抖了」错算成整体变化。至少 2 对才算得动（1 对 p 恒 0.5）。
+  const sharedNames = shared ?? baseline.cases.map((x) => x.name);
+  const paired = pairedTest(baseline, candidate, sharedNames);
+  const basis: 'paired' | 'marginal' = paired !== undefined ? 'paired' : 'marginal';
+  const decisionP = paired !== undefined ? paired.p : p;
   const underpowered = bs < MIN_SIGNIFICANCE_SAMPLES;
 
   return {
     // 判据是 `p ≤ α` 而不是 `p < α`：精确检验是**离散**的，n=3 时最极端的表
     // （3/3 vs 0/3）p 恰好等于 0.05。用严格小于，这个样本量上就永远没有任何表
     // 能被判显著 —— `MIN_SIGNIFICANCE_SAMPLES = 3` 会变成一句自我否定的注释。
-    significant: !underpowered && diff < 0 && p <= ALPHA,
-    improved: !underpowered && diff > 0 && p <= ALPHA,
+    significant: !underpowered && diff < 0 && decisionP <= alpha,
+    improved: !underpowered && diff > 0 && decisionP <= alpha,
     underpowered,
     minSamples: MIN_SIGNIFICANCE_SAMPLES,
     p,
+    paired,
+    basis,
+    decisionP,
     z,
     samples: bs,
     cases: b.cases,

@@ -8,6 +8,18 @@
 
 ### 新增
 
+- **统计可信度升级（RSI 判定链）：配对检验 + 业务域切片判据 + 多重比较校正。**
+  1. `evals/gate/paired.ts`：以用例为配对单元的单侧符号翻转置换检验（≤14 对精确
+     枚举、否则固定种子 Monte Carlo），`significance()` 判定改读 `decisionP`
+     （配对优先，单条用例退回 Fisher 边际检验）；`gate` 与 `whyNotWorthAccepting`
+     的理由用「配对精确检验 / 配对置换检验 / 单侧精确检验」标明口径。
+  2. `evals/gate/slices.ts`：业务域切片退步判据 `slice_regression` —— 切片 ≥5 条
+     （`sliceMinCases` 可调）、切片内配对检验显著、且过 Bonferroni 校正
+     （`alpha / 可测切片数`）；`sliceGate: false` 可关。
+  3. 多重比较：`runRounds({ rounds: N })` 每轮门槛 `alpha / N`；`rsi --watch` 第 k
+     轮按 `alpha / k` 收紧（跨进程次序校正留作下一步）。
+  4. `/api/overview` 带 `caseAudit`（与 `rsi case audit` 同源），总览在硬判据 <60%
+     时给出「判据偏弱」提示并链接到用例页。
 - **数据集（dataset）：行式样本资产 + 按行采集输出 + 人工标注 + 失败行回流成用例。**
   此前 benchmark 回答「谁更强」，但「一批行式样本逐条跑 agent 看输出、人工判对错、把失败样本
   沉淀成回归用例」这条闭环只能手工做。现在：

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AssetSet } from '../assets/types.js';
 import type { HarnessConfig } from '../config/index.js';
+import { auditCases } from '../rsi/case/audit.js';
 import { buildOverview, type ReadStore } from '../store/index.js';
 import { isSafeReportName } from '../store/read/reports.js';
 import { workspaceOverview } from '../store/read/workspace.js';
@@ -243,11 +244,36 @@ async function overviewOf(rt: ReadRuntime): Promise<Record<string, unknown>> {
   } catch {
     onDisk = null;
   }
-  return buildOverview(rt.store, rt.config, {
-    running: rt.assets.fingerprint,
-    onDisk,
-    drift: onDisk === null ? null : onDisk !== rt.assets.fingerprint,
-  });
+  return {
+    ...(await buildOverview(rt.store, rt.config, {
+      running: rt.assets.fingerprint,
+      onDisk,
+      drift: onDisk === null ? null : onDisk !== rt.assets.fingerprint,
+    })),
+    // 判据强度盘点（`rsi case audit` 的同一份纯函数）：只读、零成本，挂在概览上
+    // 是为了让「这份用例集的通过率撑不撑得起结论」在总览第一屏就能看见
+    caseAudit: caseAuditOf(rt.config),
+  };
+}
+
+/** 概览里的判据强度摘要；工作区读不动时返回 null（不拖垮整页） */
+function caseAuditOf(config: HarnessConfig): Record<string, unknown> | null {
+  try {
+    const a = auditCases(config.evalsDir);
+    return {
+      total: a.total,
+      hard: a.hard,
+      hardRate: a.hardRate,
+      verdict: a.verdict,
+      counts: a.counts,
+      weak: a.cases
+        .filter((c) => c.strength === '软判据' || c.strength === '只判没崩')
+        .map((c) => ({ name: c.name, strength: c.strength }))
+        .slice(0, 20),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function queueState(rt: ReadRuntime): Record<string, unknown> {

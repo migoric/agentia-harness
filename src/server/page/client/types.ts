@@ -137,7 +137,18 @@ export interface TrendPoint {
   readonly costUsd: number | null;
 }
 
+export interface CaseAuditInfo {
+  readonly total: number;
+  readonly hard: number;
+  readonly hardRate: number;
+  readonly verdict: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly weak: readonly { readonly name: string; readonly strength: string }[];
+}
+
 export interface Overview {
+  /** 判据强度盘点（`rsi case audit`）；后端读不动时缺席或为 null */
+  readonly caseAudit?: CaseAuditInfo | null;
   readonly workspace: WorkspaceInfo;
   readonly assets: AssetInfo;
   readonly counts: {

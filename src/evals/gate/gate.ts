@@ -4,7 +4,8 @@ import type { EvalReport } from '../types.js';
 import { compareFacts } from './compare.js';
 import type { GateOptions, GateResult } from './gate-types.js';
 import { casesFor, designOf, detectionOf, pt, REPORTABLE_MDD } from './power.js';
-import { MIN_SIGNIFICANCE_SAMPLES, significance } from './significance.js';
+import { MIN_SIGNIFICANCE_SAMPLES, significance, significanceLabel } from './significance.js';
+import { sliceGateOf } from './slices.js';
 import { regressionVerdict } from './verdict.js';
 
 /**
@@ -149,6 +150,39 @@ interface Filtered {
   readonly cases: readonly string[];
 }
 
+/**
+ * 业务域切片退步 → 否决结论的 reason 与标签（不做判定则返回 `undefined`）。
+ *
+ * 从 `gateCore` 拆出（函数 200 行守卫）：它与通过率判定无关，是独立的一条硬判据。
+ */
+function sliceVerdictOf(
+  baseline: EvalReport,
+  candidate: EvalReport,
+  shared: readonly string[] | null,
+  opts: GateOptions,
+): { readonly reason: string; readonly sliceRegressions: readonly string[] } | undefined {
+  if (opts.sliceGate === false) return undefined;
+  const slices = sliceGateOf(baseline, candidate, shared, {
+    ...(opts.sliceMinCases !== undefined ? { minCases: opts.sliceMinCases } : {}),
+    ...(opts.alpha !== undefined ? { alpha: opts.alpha } : {}),
+  });
+  if (slices === undefined || slices.regressed.length === 0) return undefined;
+  const detail = slices.regressed
+    .map(
+      (r) =>
+        `${r.tag} ${(r.baseRate * 100).toFixed(0)}% → ${(r.candRate * 100).toFixed(0)}%` +
+        `（${r.cases} 条用例，${r.method === 'exact' ? '配对精确检验' : '配对置换检验'} p=${r.p.toFixed(3)}）`,
+    )
+    .join('；');
+  const threshold = slices.regressed[0]?.threshold ?? 0;
+  return {
+    sliceRegressions: slices.regressed.map((r) => r.tag),
+    reason:
+      `业务域切片退步（${slices.tested} 个切片做了 Bonferroni 校正，阈值 ${threshold.toFixed(4)}）：` +
+      `${detail} —— 全局通过率没变差时，退步也可能只长在一个域里`,
+  };
+}
+
 function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions = {}): GateResult {
   const maxTokenGrowth = opts.maxTokenGrowth ?? 0.1;
   // 摊平两份报告（分母、交集、采样视图、成本口径）在 `compare.ts` —— 那 110 行
@@ -258,8 +292,14 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
     );
     return regressionVerdict(common, regressedCases, opts.flaky, collapsed);
   }
+  // 业务域切片退步（Bonferroni 校正后的配对检验，见 slices.ts）—— 查在按通过率
+  // 分支之前：全局可能持平甚至微涨，但病只长在一个域里
+  const slice = sliceVerdictOf(baseline, candidate, shared, opts);
+  if (slice !== undefined) {
+    return { ...common, ok: false, code: 'slice_regression', ...slice };
+  }
   if (passRateDelta < 0) {
-    const sig = significance(baseline, candidate, shared);
+    const sig = significance(baseline, candidate, shared, opts.alpha ?? 0.05);
     if (sig !== undefined && !sig.significant) {
       // 有重复采样、但下降没达到显著 ⇒ 不否决。
       //
@@ -275,7 +315,7 @@ function gateCore(baseline: EvalReport, candidate: EvalReport, opts: GateOptions
       const why = sig.underpowered
         ? `但各采样只有 ${sig.samples} 次，低于判显著的下限 ${sig.minSamples} —— ` +
           '这次下降既不能判退步、也证明不了没问题，按点估计放行并记录'
-        : `但单侧精确检验 p=${sig.p.toFixed(3)}（需 ≤0.05），这次下降在噪声水平之内`;
+        : `但${significanceLabel(sig)} p=${sig.decisionP.toFixed(3)}（需 ≤${(opts.alpha ?? 0.05).toFixed(2)}），这次下降在噪声水平之内`;
       const need = casesFor(Math.abs(passRateDelta), sig);
       return {
         ...common,

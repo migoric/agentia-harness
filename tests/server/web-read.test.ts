@@ -44,6 +44,7 @@ describe('只读接口 · 概览', () => {
         lastCycle: { cycleId: string } | null;
         queue: { running: boolean; queued: number; maxQueue: number };
         assets: { running: string; drift: boolean | null };
+        caseAudit: { total: number; hard: number; hardRate: number; verdict: string } | null;
       };
       assert.equal(o.workspace.backend, 'file');
       assert.equal(o.counts.reports, 2);
@@ -55,6 +56,13 @@ describe('只读接口 · 概览', () => {
       assert.equal(o.queue.maxQueue, 8);
       // 概览是"此刻"，所以漂移必须现算，不能只回启动时那一份
       assert.equal(typeof o.assets.drift, 'boolean');
+      // 判据强度盘点挂在概览上：夹具里的 evals 不是可加载的用例文件时是 null，
+      // 可加载时必须有可用的形状（total/hard/hardRate/verdict）
+      assert.ok(o.caseAudit === null || typeof o.caseAudit.total === 'number');
+      if (o.caseAudit !== null) {
+        assert.equal(typeof o.caseAudit.hardRate, 'number');
+        assert.equal(typeof o.caseAudit.verdict, 'string');
+      }
     });
   });
 

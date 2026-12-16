@@ -3,6 +3,7 @@ import type { AssetSet } from '../../assets/types.js';
 import type { HarnessConfig } from '../../config/index.js';
 import { HarnessError } from '../../errors.js';
 import type { GateOptions } from '../../evals/gate/gate.js';
+import { ALPHA, alphaForLooks } from '../../evals/gate/significance.js';
 import type { JudgeSettings } from '../../evals/judge/judge-gate.js';
 import { pickTuning } from '../../evals/run/run.js';
 import type { CaseRunner } from '../../run/case-runner.js';
@@ -176,6 +177,16 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
   // 乐观锁必然抛 asset.invalid。采纳之后的新快照由 `runCycle` 回调交回，
   // 不再需要每轮重新扫磁盘（扫描本身没问题，但那是让调用方替实现兜底）。
   let current = opts.assets;
+  // 多轮 = 同一道门被连看 N 次：固定 α 会让「至少一次假显著」的族错误率随轮数上涨
+  // （5 轮 ≈ 23%）。按**计划轮数**做 Bonferroni：每轮门槛 α/N；调用方显式给了
+  // gateOptions.alpha 时把它当族水平继续折算，不再叠乘。
+  const looks = Math.max(1, opts.rounds);
+  const gateOptions: GateOptions | undefined =
+    opts.gateOptions === undefined
+      ? looks > 1
+        ? { alpha: alphaForLooks(ALPHA, looks) }
+        : undefined
+      : { ...opts.gateOptions, alpha: alphaForLooks(opts.gateOptions.alpha ?? ALPHA, looks) };
   for (let i = 0; i < opts.rounds; i++) {
     const report = await runCycle({
       config: opts.config,
@@ -196,7 +207,7 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       ...(priorSpent > 0 ? { priorSpentUsd: priorSpent } : {}),
       ...(priorTokens > 0 ? { priorTokens } : {}),
       ...(opts.dryRun !== undefined ? { dryRun: opts.dryRun } : {}),
-      ...(opts.gateOptions !== undefined ? { gateOptions: opts.gateOptions } : {}),
+      ...(gateOptions !== undefined ? { gateOptions } : {}),
       // 调优（含判官）只在这一处展开：漏传一项就等于基线与候选跑在两个世界里
       ...pickTuning(opts),
       ...(opts.shrinkPolicy !== undefined ? { shrinkPolicy: opts.shrinkPolicy } : {}),

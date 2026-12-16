@@ -10,7 +10,7 @@
  */
 
 import { casesFor, pt } from '../../evals/gate/power.js';
-import { significance } from '../../evals/gate/significance.js';
+import { significance, significanceLabel } from '../../evals/gate/significance.js';
 import { noisyRouteNote, routeDropNote } from '../../evals/report/route-slices.js';
 import type { EvalReport } from '../../evals/types.js';
 import { knobUnconfirmed } from '../propose/knobs.js';
@@ -160,7 +160,7 @@ export function whyNotWorthAccepting(
       const detail =
         sig === undefined
           ? '两边采样数不一致或缺失'
-          : `${sig.baseRate} → ${sig.candRate}，单侧精确检验 p=${sig.p.toFixed(3)}（需 ≤0.05）；` +
+          : `${sig.baseRate} → ${sig.candRate}，${significanceLabel(sig)} p=${sig.decisionP.toFixed(3)}（需 ≤0.05）；` +
             `这份设计（${sig.cases} 条 × ${sig.perCase} 次）的可检出下限是 ${pt(sig.mdd)}`;
       const advice = sig === undefined ? '' : `要确认它，约需 ${casesFor(delta, sig)} 条用例；`;
       return withNoise(
