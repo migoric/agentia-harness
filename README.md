@@ -25,6 +25,8 @@ agentia 刻意不做的三件事，是这里全部的野心：
 - **可断言的评测** —— 断言只来自 trace 与最终文本，不用 LLM 当裁判（裁判自己不确定，RSI 就会把随机波动当进步）。
 - **能自我改进的闭环** —— 归因（规则）→ 提案（模型）→ 验证（零副作用）→ 采纳（唯一写盘）。
 
+长在这三件之上的是两块运营面：**多臂跑分**（同一套冻结用例上，多模型 × 多 agent 同台比谁更强）与**数据集**（行式样本资产：逐行采集输出 → 人工 pass/fail 标注 → 失败行回流成用例）。`harness serve` 把它们与在线闭环、操作台、证据页串成一个看板。
+
 一条前提决定了上面全部的形状：**改动必须是文本级的**。只有文本改动才能被机器生成、被 diff 审阅、被逐字回滚。要改 TS 才生效的东西因此走了另一条路 —— 验证、审批、留痕、回滚都齐全，但提案不由模型做。
 
 ### 与 agentia 的分工
@@ -74,6 +76,15 @@ harness rsi                                   # 真改（过回归门才落盘�
 ```bash
 harness eval --save .workspace/after.json
 harness report .workspace/base.json .workspace/after.json    # 门不过退出码 1
+```
+
+想横向比、想从一批样本里补用例、或者直接在页面上操作：
+
+```bash
+harness benchmark --models a,b          # 多模型 × 多 agent 同台跑分，榜单落 .workspace/benchmarks/
+harness dataset list                    # 列 evals/datasets/<name>/ 下的数据集与最近采集
+harness dataset run support-faq         # 按行采集输出；答案对不对由人在看板上标注 pass/fail
+harness serve                           # 打开看板：总览 / 在线闭环 / 基准跑分 / 数据集 / 证据 / 操作台
 ```
 
 ## 三件核心
@@ -175,6 +186,20 @@ expect_max_tokens: 20000 # 挡住「靠堆循环混过去」
 
 默认它只能改正文与 4 个数值策略。结构要 `--knobs l1|l2|l3` 逐级放开 —— `description` / `tools`、`businessTools`（都只许减）/ `model`，每一级都带**前置条件**（没有可观测证据就不许提），且判在跑评测之前：跑完再看门的代价是那一轮的钱已经花了。**判据本身也能自己长出来**：`rsi case draft` 从一条被修好的失败起草断言，修前必红、修后必绿的**红绿双跑**决定去留，`rsi case promote` 才进留出集。可比性判据、三层可观测、跨轮记忆、坏记录怎么处理 → [RSI 闭环][doc-rsi]
 
+## 多臂跑分与数据集
+
+### 基准跑分：谁更强，同一套用例说了算
+
+`harness benchmark --models a,b [--agents x,y]` 把 `models × agents` 展开成若干臂（arm），每臂串行跑同一套冻结用例（`runSuite` 的判据一字不改），各产一份标准报告，整份跑分落 `.workspace/benchmarks/<id>.json`（每跑完一臂原子重写一次，页面能看到中间态）。榜单按通过率降序 → 成本升序 → p95 升序；成本未知显「未知」不当 0，Wilson 区间只在 `repeat ≥ 2` 时给。`--judge` 必须是显式模型名且所有臂共用同一个判官，避免各臂自评。它只产读数，不碰 gate 的否决权，也不写资产。
+
+### 数据集：批量样本的采集 → 标注 → 回流
+
+有些能力不是一条用例钉死的，而是一批行式样本：一份问题清单、一批订单、一组输入变体。源数据是人写的 `evals/datasets/<name>/`（`DATASET.md` 定义 `task` 与 `{{列}}` 占位符，`rows.csv` 第一列是行主键、批内唯一），运行时产物在 `.workspace/datasets/<name>/`。
+
+用例模板 frontmatter 写 `dataset: <name>`，加载期就按「模板 × 行」展开（与 `variants` 互斥，展开名带主键），**数据行变化因此进入 `caseSetFingerprint`** —— 改一行数据等于换了一份评测集。`harness dataset run <name>`（或看板上的发起按钮）按行逐条跑 agent 收集输出，行级状态只分 `ok`（正常收尾）/ `failed`（抛错、超时、收尾异常）/ `cancelled`，**不做断言**：`ok` 不等于答对，回答对不对由人在看板上标 `pass` / `fail` 与备注（标注文件指纹乐观锁，两人同时改后保存的那个被 409 拦下）。失败行再一键回流成 `evals/<name>-<key>.md` 用例（只给 `expect_ok: true` 与来源注释，撞名带 run 后缀、绝不覆盖已有用例），结果类断言留给人补。
+
+数据集、采集、标注、回流的字段与 HTTP 契约 → [评测][doc-evals]、[运维面][doc-ops]。
+
 ## 换模型 / 换端点
 
 `harness.config.json` 写三段就够，完整可跑的工程见 [`examples/starter/`][repo-starter]：
@@ -247,12 +272,12 @@ src/
     stub/       外部世界的替身（桩执行 + 世界状态）
     probe/      读上游能力面（菜单、模型、端点、余额）
     remote/     远程模式（直连 / A2A / 世界快照）
-  evals/      判据层：case / run / report / gate / judge / bench
+  evals/      判据层：case / run / report / gate / judge / bench / dataset
   rsi/        进化层：detect → propose → verify → accept（+ record / budget / case / code / cycle）
   store/      盘/库两个后端 + read/ 里的读数适配器
   config/     配置入口 + balance / pricing / remote 三个切面
   cli/        命令面：commands / render / diagnose / remote
-  server/     HTTP 看板（只读）+ 操作台（写路径：鉴权/审计/锁）+ 在线闭环编排
+  server/     HTTP 看板（只读）+ 操作台（写路径：鉴权/审计/锁）+ 在线闭环 / 采集 / 跑分任务编排
   util/       横切（只依赖自己）
 tests/        与 src 同构；architecture.test.ts 是分层的执行者，不是文档
 examples/     陌生工程夹具：每个都写清「考什么、真机读数、怎么复现」
@@ -260,13 +285,13 @@ docs/         现行规范；历史复盘在 docs/reviews/
 ```
 
 **谁依赖谁**写在 `AGENTS.md` 第一节，由 `tests/architecture.test.ts` 逐条断言 ——
-包括 `rsi/` 九个、`evals/` 六个、`run/` 五个子域的阶段序，以及「根目录只许放什么」。
+包括 `rsi/` 九个、`evals/` 七个、`run/` 五个子域的阶段序，以及「根目录只许放什么」。
 分层的失败方式是**静默**的：越界不在运行时报错，只在半年后表现为「改一处、崩一片」。
 
 ## 往下读
 
 - [资产格式][doc-assets] —— frontmatter 字段、能力清单、子 agent 委派、版本锁
-- [评测][doc-evals] —— 断言全集、三个旋钮、多轮口径、harvest
+- [评测][doc-evals] —— 断言全集、三个旋钮、多轮口径、harvest、数据集（dataset）与多臂跑分
 - [RSI 闭环][doc-rsi] —— 回归门、可比性判据、三层可观测、跨轮自进化
 - [命令与退出码][doc-cli] —— 全量参数、退出码、未知字段纪律
 - [运维面][doc-ops] —— 端点、HTTP 服务、L2 代码补丁、已知边界、测试
