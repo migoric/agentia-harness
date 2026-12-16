@@ -173,6 +173,10 @@ export function normalizeJobParams(
       const rounds = posInt(r.rounds, 'rounds');
       const maxModes = posInt(r.maxModes, 'maxModes');
       const maxVerify = posInt(r.maxVerify, 'maxVerify');
+      const search = posInt(r.search, 'search');
+      if (search !== undefined && search > 6) {
+        throw new HarnessError('control.invalid', 'search 只能是 1–6 的整数（候选数上限）');
+      }
       const maxCostUsd = posNum(r.maxCostUsd, 'maxCostUsd');
       const maxTokens = posInt(r.maxTokens, 'maxTokens');
       const dryRun = boolOf(r.dryRun, 'dryRun');
@@ -183,6 +187,7 @@ export function normalizeJobParams(
           ...(rounds !== undefined ? { rounds } : {}),
           ...(maxModes !== undefined ? { maxModes } : {}),
           ...(maxVerify !== undefined ? { maxVerify } : {}),
+          ...(search !== undefined ? { search } : {}),
           ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
           ...(maxTokens !== undefined ? { maxTokens } : {}),
           ...(dryRun !== undefined ? { dryRun } : {}),
@@ -195,6 +200,7 @@ export function normalizeJobParams(
           'rounds',
           'maxModes',
           'maxVerify',
+          'search',
           'maxCostUsd',
           'maxTokens',
           'dryRun',

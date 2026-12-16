@@ -44,6 +44,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
     'dry-run',
     'max-modes',
     'max-verify',
+    'search',
     'max-cost',
     'max-tokens',
     'rounds',

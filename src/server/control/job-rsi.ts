@@ -19,6 +19,8 @@ export interface RsiJobParams {
   readonly rounds?: number | undefined;
   readonly maxModes?: number | undefined;
   readonly maxVerify?: number | undefined;
+  /** 候选搜索上限（1–6），见 CycleOptions.search */
+  readonly search?: number | undefined;
   readonly maxCostUsd?: number | undefined;
   readonly maxTokens?: number | undefined;
   readonly dryRun?: boolean | undefined;
@@ -66,6 +68,7 @@ export async function runRsiJob(base: RunBase, p: RsiJobParams): Promise<JobResu
         onSkip: (_id, reason) => base.onProgress?.(`跳过提案：${reason}`),
       }),
     ...(p.maxVerify !== undefined ? { maxVerify: p.maxVerify } : {}),
+    ...(p.search !== undefined ? { search: p.search } : {}),
     ...(p.maxCostUsd !== undefined ? { maxCostUsd: p.maxCostUsd } : {}),
     ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
     ...(p.dryRun === true ? { dryRun: true } : {}),

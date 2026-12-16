@@ -143,6 +143,14 @@ describe('操作面 / release 参数', () => {
       rounds: 1,
       remote: { url: 'http://svc' },
     });
+    assert.deepEqual(normalizeJobParams('rsi', { search: 2 }), { search: 2 });
+    for (const search of [0, 7, 1.5]) {
+      assert.throws(
+        () => normalizeJobParams('rsi', { search }),
+        (e: unknown) => e instanceof HarnessError && e.code === 'control.invalid',
+        `search=${search}`,
+      );
+    }
     assert.equal(normalizeJobParams('eval', { remote: false }).remote, undefined);
     for (const raw of [
       { remote: { bogus: 1 } },

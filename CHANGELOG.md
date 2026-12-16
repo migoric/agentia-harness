@@ -8,6 +8,19 @@
 
 ### 新增
 
+- **候选搜索（`--search <n>`，1–6）：多候选反思扩池 + 同目标互补合并 + Pareto 选赢家。**
+  缺省仍是 first-acceptable（第一条过门即赢家，其余不验）；开了搜索：
+  1. `cycle/candidate-search.ts` `expandSearchPool` 避开已提目标逐条再要候选，直到 n 条
+     或无新目标（简化轮不扩），每条照常记账；
+  2. `verifyCandidates` 不再第一条通过就停，够格候选全收 `viable`；
+  3. 同目标 ≥2 条够格候选按 `cycle/merge-proposal.ts` 保守三路合并（LCS diff，改动行不重叠
+     才合并，重叠 / 同点插入 / frontmatter 同键异值 / 正文为空 / 超大正文都拒绝），合并候选作为
+     普通 L1 提案验证与记账，被拒记 `合并候选被拒：…`，失败原因留在 `search.merge`；
+  4. `cycle/pareto.ts` 按（通过率↑ / 成本↓）算非支配前沿并选赢家（通过率优先 → 同率成本低 →
+     输入顺序；美元与 token 不可比则互不支配）；一轮仍只采纳一条。
+  5. `CycleReport.search`（`CYCLE_SCHEMA` 8，只增字段读侧不迁移；缺席 = 没开搜索）记
+     limit / verified / viable / front / winner / merge；CLI `--search`、`rsi` job 参数 `search`
+     （白名单 + 1–6 校验）与 `--watch` 透传；`docs/cli.md`、`docs/rsi.md` 与 CLI 帮助同步。
 - **线上发布闭环：发布账本 + 金丝雀 + 自动回滚。** 把「采纳 = 发布，且可回滚」做成可核对的动作：
   1. **发布账本** `.workspace/rsi/releases.json`（`rsi/accept/releases.ts`）：每次 `publish` / `canary` /
      `rollback` 记一条 —— 槽名、远端地址、资产目标 → 正文 digest（`bodyDigest`，与服务 trace

@@ -10,6 +10,50 @@
 import type { EvalReport } from '../../evals/types.js';
 import type { CycleBudget, FailureMode, Proposal, VerifyOutcome } from '../types.js';
 
+export type SearchCostUnit = 'usd' | 'token';
+
+/**
+ * 候选搜索里的一个坐标（通过率 × 成本代理）。由 `cycle/pareto.ts` 算：
+ * `onFront` 表示没有任何候选同时在通过率与成本上都不差且至少一项更好。
+ * 成本单位不同（美元 vs token）的候选互不支配 —— 见 `pareto.ts` 的口径说明。
+ */
+export interface ParetoPoint {
+  readonly proposalId: string;
+  readonly passRate: number;
+  readonly cost: number;
+  readonly costUnit: SearchCostUnit;
+  readonly onFront: boolean;
+  readonly dominatedBy?: string | undefined;
+}
+
+/** 本轮「合并候选」的那一次尝试（只在本轮出现 ≥2 条同目标可用候选时才有） */
+export interface SearchMergeFacts {
+  readonly from: readonly [string, string];
+  readonly proposalId?: string | undefined;
+  readonly ok: boolean;
+  /** 没并成（冲突 / 合并候选被门拒 / 预算不够）时的原因 */
+  readonly reason?: string | undefined;
+}
+
+/**
+ * 候选搜索（`--search <n>`）的读数。
+ *
+ * 缺席 = 没开搜索（first-acceptable：第一条通过即赢家，其余不验证）。开了就落：
+ * 验了哪些候选、哪些够格、Pareto 前沿是哪几条、赢家是谁、合并试得怎么样 ——
+ * 「为什么采纳了 B 而不是先验的 A」在记录里必须能直接读出来，而不是靠重放。
+ */
+export interface SearchFacts {
+  readonly limit: number;
+  /** 进入验证的候选提案 id（含合并候选，按验证顺序） */
+  readonly verified: readonly string[];
+  /** 过门且过「值得采纳」判据的候选 id */
+  readonly viable: readonly string[];
+  /** Pareto 前沿的候选 id（按验证顺序） */
+  readonly front: readonly string[];
+  readonly winner?: string | undefined;
+  readonly merge?: SearchMergeFacts | undefined;
+}
+
 export interface CycleReport {
   /**
    * 记录格式版本（写入侧打标，读取侧据此迁移）。
@@ -214,4 +258,6 @@ export interface CycleReport {
         readonly minGain: number;
       }
     | undefined;
+  /** 候选搜索读数（`--search`）；缺席 = 没开（first-acceptable 老行为） */
+  readonly search?: SearchFacts | undefined;
 }

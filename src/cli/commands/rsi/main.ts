@@ -134,6 +134,11 @@ async function runCycleCommand(
   const rounds = roundsFlag(ctx);
   const maxModes = numFlag(ctx.flags, 'max-modes');
   const maxVerify = numFlag(ctx.flags, 'max-verify');
+  // 候选搜索（`--search <n>`，1–6）：多候选反思扩池 + 合并 + Pareto 选择
+  const search = numFlag(ctx.flags, 'search');
+  if (search !== undefined && (!Number.isInteger(search) || search < 1 || search > 6)) {
+    throw new HarnessError('config.invalid', `--search 需要 1–6 的整数（收到 ${String(search)}）`);
+  }
   // 配额的触发间隔可临时收窄（例如 CI 里想每 2 条改动就强制简化一次）。
   // 只开放 every：`maxGrowth` 与 `minReduction` 改的是判据的语义，不该由命令行随手调
   const shrinkEvery = numFlag(ctx.flags, 'shrink-every');
@@ -192,6 +197,7 @@ async function runCycleCommand(
       }),
     ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
     ...(maxVerify !== undefined ? { maxVerify } : {}),
+    ...(search !== undefined ? { search } : {}),
     ...(maxCost !== undefined ? { maxCostUsd: maxCost } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(shrinkEvery !== undefined ? { shrinkPolicy: { every: shrinkEvery } } : {}),

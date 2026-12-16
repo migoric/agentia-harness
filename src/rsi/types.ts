@@ -6,7 +6,7 @@ import type { ChangeManifest } from './record/change-manifest.js';
 import type { AttributionGain } from './verify/attribution.js';
 
 // CycleReport 在 cycle-report.ts（同一先例：400 行守卫 + 它是全仓注释密度最高的类型）
-export type { CycleReport } from './cycle/cycle-report.js';
+export type { CycleReport, ParetoPoint, SearchFacts } from './cycle/cycle-report.js';
 // 定义搬到 change-manifest.ts（断类型级环 + 给本文件腾行数）；这里 re-export 保持导入面不变
 export type { ChangeManifest };
 

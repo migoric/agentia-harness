@@ -1,15 +1,21 @@
+import type { EvalReport } from '../evals/types.js';
 import type { CycleOptions } from './options.js';
 
 export type { CycleOptions } from './options.js';
 
+import type { Spender } from './budget/spender.js';
+import { expandSearchPool, runCandidateSearch } from './cycle/candidate-search.js';
 import { proposeFrom } from './cycle/cycle-calls.js';
-import { decideWinner } from './cycle/decide-winner.js';
+import { type DecideWinnerResult, decideWinner } from './cycle/decide-winner.js';
 import { openCycle } from './cycle/open-cycle.js';
+import type { Rejection } from './cycle/plan-gates.js';
 import { planGates } from './cycle/plan-gates.js';
 import { cycleBody } from './cycle/report-build.js';
-import { verifyCandidates } from './cycle/verify-candidates.js';
+import { type VerifyCandidatesResult, verifyCandidates } from './cycle/verify-candidates.js';
 import { attribute, collectFailures } from './detect/attribute.js';
 import { audienceFrom } from './propose/audience.js';
+import type { ShrinkState } from './propose/shrink.js';
+import type { ManifestFacts } from './record/manifest.js';
 import type { CycleReport, FailureMode, Proposal, VerifyOutcome } from './types.js';
 import { DEFAULT_ABLATE_GAIN } from './verify/ablate.js';
 import { attributionNoteOf, whyNotWorthAccepting } from './verify/verify.js';
@@ -108,22 +114,8 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   // 失败全是工程故障 ⇒ 这一轮没有可提案的东西。仍然落记录（带 `engineering`），
   // 而不是返回一份 `modes: []` —— 那会把「一条都修不了」写成「一条都没挂」。
   if (modes.length === 0 && !ablateOn) return bail(false, engineering);
-  // 「这次绿灯证明不了什么」的事实只有编排层知道（它手里有 split 与成本读数），提案器不猜
-  const manifestFacts = {
-    holdout: holdoutBaseline !== undefined,
-    repeat: opts.repeat ?? 1,
-    costKnown: fullBaseline.costKnown,
-  };
-  /** 带理由的采纳判据：门放行只是「没变坏」，还得有一项可机械核对的收益 */
-  const whyReject = (o: VerifyOutcome, p: Proposal): string | undefined => {
-    const mode = modes.find((m) => m.id === p.modeId);
-    return whyNotWorthAccepting(o, {
-      shrink: shrink.required,
-      minReduction,
-      ...(mode !== undefined ? { mode } : {}),
-      ablateMinGain,
-    });
-  };
+  const manifestFacts = manifestFactsOf(opts, holdoutBaseline, fullBaseline);
+  const whyReject = whyRejectOf({ modes, shrink, minReduction, ablateMinGain });
   // 「这个资产还被哪些用例用着」—— 让提案者提前知道回归门会拿哪一批用例比。
   // 不给它，模型只会盯着失败的那一条改，然后弄坏另一条（真机上连续两轮都是这样）
   const audience = audienceFrom(baseline);
@@ -145,6 +137,23 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
   // 是系统性偏低的（真模型上一轮提案器可能比一条用例还贵）。成本与产出同一次返回，
   // 不再有「必须先 propose 再读属性」的时序契约。
   await spending.charge(proposed.cost.usd, proposed.cost.known);
+
+  // 候选搜索（`--search <n>`）：多候选反思扩池 —— 避开已提目标逐条再要，直到 n 条
+  // 或没有新目标可试。简化轮不做（那一轮只许删与合并，换目标等于换个地方变胖）。
+  const searchLimit = opts.search;
+  if (searchLimit !== undefined && !shrink.required) {
+    await expandSearchPool({
+      opts,
+      proposals,
+      limit: searchLimit,
+      spending,
+      modes,
+      lessons,
+      successes,
+      audience,
+      manifestFacts,
+    });
+  }
 
   const plan = planGates({
     opts,
@@ -174,29 +183,23 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
     ablating: plan.ablating,
     maxVerify: opts.maxVerify ?? 3,
     prior,
+    ...(searchLimit !== undefined ? { search: searchLimit } : {}),
   });
 
-  // 副本交给留出集那一关：它要在原地把同一个提案换成带 `holdout` 读数的那份，
-  // 而报告里要用的正是换过之后的这一份（`verifyCandidates` 的返回值是只读快照）
-  const verified = [...run.verified];
-  const decided = await decideWinner({
+  const settled = await settleRound({
     opts,
     cycleId,
-    winner: run.winner,
-    holdoutBaseline,
-    verified,
+    baseline,
+    trainCases,
     spending,
     whyReject,
     dryRun,
-    // 两条「不是靠变好换来的」收益各自带一句话进 journal：简化轮换的是「更小」，
-    // 可诊断性换的是「下一轮能定位」。合起来写是因为 `acceptProposal` 只有一个后缀位
-    shrinkNote: suffixOf([
-      shrink.required
-        ? `简化轮（${shrink.reason ?? '配额到期'}）—— 采纳标准是"更小"，不是"变好"`
-        : undefined,
-      run.winner === undefined ? undefined : attributionNoteOf(run.winner),
-    ]),
+    shrink,
+    holdoutBaseline,
+    run,
+    searchLimit,
   });
+  const { verified, rejected: runRejected, decided, searched } = settled;
 
   return sink.finish(() =>
     cycleBody({
@@ -206,19 +209,25 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
       verified,
       accepted: decided.accepted,
       // 三处拒绝按发生顺序拼：先筛掉的、再验掉的、最后落盘/留出集拒掉的
-      rejected: [...plan.rejected, ...run.rejected, ...decided.rejected],
+      rejected: [...plan.rejected, ...runRejected, ...decided.rejected],
       baseline: fullBaseline,
       dryRun,
       costUsd: spending.spentUsd,
       costKnown: spending.costKnown,
       // 跑完才发现超限也算「预算用完」：`--rounds` 若不据此收工，下一轮会先跑一遍
       // 基线才意识到已经没钱了 —— 那一遍基线是纯粹的浪费
-      budget: spending.snapshot(run.budgetStopped || decided.budgetStopped || spending.exceeded()),
+      budget: spending.snapshot(
+        run.budgetStopped ||
+          searched?.budgetStopped === true ||
+          decided.budgetStopped ||
+          spending.exceeded(),
+      ),
       historyConsulted: lessons.length,
       successesConsulted: successes.length,
       shrink: shrinkFacts,
       ...(decided.holdoutBatch === undefined ? {} : { holdoutBatch: decided.holdoutBatch }),
       ...(run.alternate === undefined ? {} : { alternate: run.alternate }),
+      ...(searched === undefined ? {} : { search: searched.facts }),
       ...(decided.pendings.length === 0 ? {} : { pending: decided.pendings }),
       // 三态：缺席 = 没开消融；开了就落盘（哪怕零条），分清「没试」与「试了、技能确实有用」
       ablate: ablateOn
@@ -235,6 +244,107 @@ export async function runCycle(opts: CycleOptions): Promise<CycleReport> {
 // 轮次记录的读写都在 `cycles.ts`（那一侧是「记录长什么样」的唯一定义处，
 // 读写分家时 schema 与版本迁移迟早会对不上）。这里 re-export 保持既有导入面不变。
 export { makeCycleId, writeCycle } from './record/cycles.js';
+
+/** 「这次绿灯证明不了什么」的事实只有编排层知道（它手里有 split 与成本读数），提案器不猜 */
+function manifestFactsOf(
+  opts: CycleOptions,
+  holdoutBaseline: EvalReport | undefined,
+  fullBaseline: EvalReport,
+): ManifestFacts {
+  return {
+    holdout: holdoutBaseline !== undefined,
+    repeat: opts.repeat ?? 1,
+    costKnown: fullBaseline.costKnown,
+  };
+}
+
+/** 带理由的采纳判据：门放行只是「没变坏」，还得有一项可机械核对的收益 */
+function whyRejectOf(ctx: {
+  readonly modes: readonly FailureMode[];
+  readonly shrink: ShrinkState;
+  readonly minReduction: number;
+  readonly ablateMinGain: number;
+}): (o: VerifyOutcome, p: Proposal) => string | undefined {
+  return (o, p) => {
+    const mode = ctx.modes.find((m) => m.id === p.modeId);
+    return whyNotWorthAccepting(o, {
+      shrink: ctx.shrink.required,
+      minReduction: ctx.minReduction,
+      ...(mode !== undefined ? { mode } : {}),
+      ablateMinGain: ctx.ablateMinGain,
+    });
+  };
+}
+
+interface SettleArgs {
+  readonly opts: CycleOptions;
+  readonly cycleId: string;
+  readonly baseline: EvalReport;
+  readonly trainCases: readonly string[];
+  readonly spending: Spender;
+  readonly whyReject: (o: VerifyOutcome, p: Proposal) => string | undefined;
+  readonly dryRun: boolean;
+  readonly shrink: ShrinkState;
+  readonly holdoutBaseline: EvalReport | undefined;
+  readonly run: VerifyCandidatesResult;
+  readonly searchLimit: number | undefined;
+}
+
+interface SettledRound {
+  readonly verified: readonly VerifyOutcome[];
+  readonly rejected: readonly Rejection[];
+  readonly winner: VerifyOutcome | undefined;
+  readonly decided: DecideWinnerResult;
+  readonly searched: Awaited<ReturnType<typeof runCandidateSearch>> | undefined;
+}
+
+/**
+ * 验候选之后的收尾：候选搜索（合并 + Pareto 选赢家）→ 留出集与落盘决定。
+ *
+ * 抽成独立函数（行数守卫）而不是留在 `runCycle`：这一段本身就是一个可单测的
+ * 「赢了是谁、落不落盘」决策，和前面的早退/归因/提案不共享中间状态。
+ */
+async function settleRound(args: SettleArgs): Promise<SettledRound> {
+  const { opts, run, spending, searchLimit } = args;
+  // 副本交给留出集那一关：它要在原地把同一个提案换成带 `holdout` 读数的那份，
+  // 而报告里要用的正是换过之后的这一份（`verifyCandidates` 的返回值是只读快照）
+  const verified = [...run.verified];
+  // 开了搜索：够格候选先试合并（同目标互补改动）、再按 Pareto 前沿选赢家。
+  // 合并候选的结果也追加进 `verified` / `rejected` 与 `spending` —— 与其它候选同一本账。
+  const rejected = [...run.rejected];
+  const searched =
+    searchLimit === undefined
+      ? undefined
+      : await runCandidateSearch({
+          opts,
+          baseline: args.baseline,
+          trainCases: args.trainCases,
+          spending,
+          whyReject: args.whyReject,
+          viable: run.viable,
+          verified,
+          rejected,
+          limit: searchLimit,
+        });
+  const winner = searchLimit === undefined ? run.winner : searched?.winner;
+  const decided = await decideWinner({
+    opts,
+    cycleId: args.cycleId,
+    winner,
+    holdoutBaseline: args.holdoutBaseline,
+    verified,
+    spending,
+    whyReject: args.whyReject,
+    dryRun: args.dryRun,
+    shrinkNote: suffixOf([
+      args.shrink.required
+        ? `简化轮（${args.shrink.reason ?? '配额到期'}）—— 采纳标准是"更小"，不是"变好"`
+        : undefined,
+      winner === undefined ? undefined : attributionNoteOf(winner),
+    ]),
+  });
+  return { verified, rejected, winner, decided, searched };
+}
 
 /** 把几条可能缺席的理由拼成一句；全缺席就是 `undefined`（不是空串） */
 function suffixOf(parts: readonly (string | undefined)[]): string | undefined {

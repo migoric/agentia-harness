@@ -22,6 +22,7 @@ export interface WatchRoundEnv {
   readonly remote: RemoteStage | undefined;
   readonly maxModes: number | undefined;
   readonly maxVerify: number | undefined;
+  readonly search: number | undefined;
   readonly maxCost: number | undefined;
   readonly maxTokens: number | undefined;
   readonly knobLevel: KnobLevel;
@@ -47,7 +48,17 @@ export async function runWatchRound(
   signal: AbortSignal,
   round: number,
 ): Promise<RoundTick> {
-  const { ctx, remote, maxModes, maxVerify, maxCost, maxTokens, knobLevel, requireApproval } = env;
+  const {
+    ctx,
+    remote,
+    maxModes,
+    maxVerify,
+    search,
+    maxCost,
+    maxTokens,
+    knobLevel,
+    requireApproval,
+  } = env;
   const { prior } = env;
   // 先记账、后跑轮：崩溃循环不能无限复用同一个 look；写失败则退回进程内计数
   let look = round;
@@ -91,6 +102,7 @@ export async function runWatchRound(
     gateOptions: { alpha },
     ...(ctx.agent !== undefined ? { agent: ctx.agent } : {}),
     ...(maxVerify !== undefined ? { maxVerify } : {}),
+    ...(search !== undefined ? { search } : {}),
     ...(maxCost !== undefined ? { maxCostUsd: maxCost } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(prior.cost > 0 ? { priorSpentUsd: prior.cost } : {}),

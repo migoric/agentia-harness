@@ -67,7 +67,15 @@ import {
  * 可归因的），而不是「没算」。bump 的意义仍是**写入侧自证** —— 凭版本号能判断
  * 「这份记录知道『可诊断性也是一种收益』这件事」。
  */
-export const CYCLE_SCHEMA = 7;
+/**
+ * 8 = 2026-12-16：新增可选 `search`（候选搜索读数：`--search <n>` 的 limit / verified /
+ * viable / front / winner / merge）。
+ *
+ * 只增字段，读侧不必迁移：`search` 缺席 = 那一轮没开搜索（first-acceptable 老行为），
+ * 不是「开了但没候选」。bump 仍是写入侧自证 —— 凭版本号能判断这份记录知道
+ * 「多候选反思 + 合并 + Pareto 选择」这件事。
+ */
+export const CYCLE_SCHEMA = 8;
 
 /**
  * 简化轮记录 —— 这一轮只接受净简化提案时的排期状态。

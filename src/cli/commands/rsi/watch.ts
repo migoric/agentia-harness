@@ -50,6 +50,10 @@ export async function watchCommand(
   const maxCost = numFlag(ctx.flags, 'max-cost') ?? ctx.config.maxCostUsd;
   const maxTokens = numFlag(ctx.flags, 'max-tokens');
   const maxVerify = numFlag(ctx.flags, 'max-verify');
+  const search = numFlag(ctx.flags, 'search');
+  if (search !== undefined && (!Number.isInteger(search) || search < 1 || search > 6)) {
+    throw new HarnessError('config.invalid', `--search 需要 1–6 的整数（收到 ${String(search)}）`);
+  }
   const maxModes = numFlag(ctx.flags, 'max-modes');
   // 与一次性轮次同一个数：常驻形态不该有「换了个入口就能多改一种东西」
   const knobLevel = parseKnobLevel(strFlag(ctx.flags, 'knobs'));
@@ -135,6 +139,7 @@ export async function watchCommand(
       remote,
       maxModes,
       maxVerify,
+      search,
       maxCost,
       maxTokens,
       knobLevel,

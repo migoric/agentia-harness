@@ -52,6 +52,8 @@ export interface RunRoundsOptions {
    */
   readonly makeProposer: (round: number) => Proposer;
   readonly maxVerify?: number | undefined;
+  /** 候选搜索上限（`--search <n>`），见 `CycleOptions.search` */
+  readonly search?: number | undefined;
   readonly maxCostUsd?: number | undefined;
   /** token 上限（美元闸读不出成本时的兜底），见 `CycleOptions.maxTokens` */
   readonly maxTokens?: number | undefined;
@@ -202,6 +204,7 @@ export async function runRounds(opts: RunRoundsOptions): Promise<RoundsReport> {
       ...(opts.client !== undefined ? { client: opts.client } : {}),
       ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       ...(opts.maxVerify !== undefined ? { maxVerify: opts.maxVerify } : {}),
+      ...(opts.search !== undefined ? { search: opts.search } : {}),
       ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}),
       ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
       ...(priorSpent > 0 ? { priorSpentUsd: priorSpent } : {}),

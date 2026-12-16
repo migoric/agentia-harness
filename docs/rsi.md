@@ -2207,3 +2207,56 @@ token 抬高 15%，而资产一个字没改。现在 `evals/gate/bootstrap.ts` �
 但单列 `cost_regression_not_significant` / `token_regression_not_significant`，理由里
 带点估计、bootstrap p 与 95% 区间。少于 3 条不做推断，退回点估计（与
 `MIN_SIGNIFICANCE_SAMPLES` 同一条口径：2 个观测撑不起「不显著」）。
+
+## 候选搜索（`--search <n>`）：多候选反思 + 互补合并 + Pareto 选赢家
+
+first-acceptable 是「第一条过门又够格的提案就采纳，其余候选连验证都不跑」。它省的是
+验证的钱，代价是**最好的那条可能就在后面**：同一轮里被拒的提案有时换个说法就能过，
+同目标的两条互补改动合起来也可能比单独任何一条都强。
+
+`--search <n>`（1–6，CLI / `rsi` job 参数 `search` / `--watch` 都支持）改变的是
+「怎么花钱、怎么选」，不改变单变量原则：
+
+1. **扩池**（`cycle/candidate-search.ts: expandSearchPool`）：原有提案之后，避开已提
+   目标逐条再要候选，直到候选数达到 `n` 或没有新目标可试；每条提案花费照常经
+   `spending.charge` 记账。**简化轮不扩池**（那一轮只许删与合并，换目标再提等于换个
+   地方变胖）。
+2. **全验**（`cycle/verify-candidates.ts`）：开了搜索就不再因第一条通过而停；过门
+   且过「值得采纳」判据的候选全部收进 `viable`，`winner` 留空等最后选。
+3. **同目标互补合并**（`cycle/merge-proposal.ts`、`candidate-search.ts`）：`viable`
+   里出现 ≥2 条同目标候选时，按验证顺序取前两条试合并。3 行以上文本按行做 LCS diff，
+   两块改动在基线坐标里**不重叠**才合并（同点插入也算冲突）；frontmatter settings
+   同键不同值拒绝；合并后正文为空拒绝；超过 LCS 表上限直接放弃。合并候选是一条
+   **普通单目标 L1 提案**（id `<a>-m`），照常过预算闸、验证与记账，被拒的理由写进
+   `rejected`（`合并候选被拒：…`）。合并失败是读数不是异常 —— 原因留在 `search.merge`。
+4. **Pareto 前沿与选赢家**（`cycle/pareto.ts`）：坐标是（通过率↑，成本↓）。
+   成本口径：候选报告 `costKnown` 且 `costUsd` 有数时用美元（四舍五入 6 位），否则
+   退回 token；**美元与 token 不可比**，不同单位的候选互不支配。赢家从非支配前沿里按
+   固定顺序取：通过率最高 → 同通过率成本更低（同单位才比）→ 输入顺序 —— 规则写死，
+   同一份读数永远选出同一条。被支配的点带 `dominatedBy` 便于读报告解释「为什么不是它」。
+   一轮仍然**只采纳一条**（选中的那条，或合并候选）。
+
+轮次记录新增可选 `CycleReport.search`（`CYCLE_SCHEMA` 8；只增字段，读侧不迁移）：
+
+```ts
+interface SearchFacts {
+  limit: number;
+  verified: string[]; // 进入验证的候选 id（含合并候选，按验证顺序）
+  viable: string[]; // 过门且过「值得采纳」判据的候选 id
+  front: string[]; // Pareto 前沿候选 id（按验证顺序）
+  winner?: string; // 选中的候选 id；零够格候选时缺席
+  merge?: { from: [string, string]; proposalId?: string; ok: boolean; reason?: string };
+}
+```
+
+**三态口径**：`search` 缺席 = 没开搜索（老行为），不是「开了但零候选」；开了就一定落
+盘（哪怕 `verified: []`）。没开搜索时 `CycleReport.search` 恒缺席，`verifyCandidates`
+仍走 first-acceptable，`accepted` / `verified` 形状不变。
+
+**为什么合并只做同目标**：L1 补丁是「整份正文替换」，跨目标合并会产出多靶补丁，而
+验证、采纳、回滚、账本的整条链路都按「一条补丁一个目标」写的。同目标合并不改变任何
+落盘形状，却能把「一个修措辞、一个补规则」的两条互补改法合成一条可验证的候选。
+
+**预算与边界**：扩池每条提案先 `exceeded()` 再问提案器；合并候选验证前若预算已用完，
+不验、记 `search.merge.ok=false` 与原因 `预算已用完（…）`，并把 `budgetStopped` 汇入
+`report.budget.stopped`（`--rounds` 下一轮才会据此收工，不会先白跑一遍基线）。

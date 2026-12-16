@@ -100,6 +100,7 @@ const HELP = `harness —— 基于 agentia 的 Agent harness 工程基座
     --dry-run             只验证不落盘（人审模式；不能与 --rounds 同用）
     --max-modes <n>       最多给几个失败模式提方案（缺省 3）
     --max-verify <n>      最多验证几个提案（缺省 3；不含上面那次换目标的备用尝试）
+    --search <n>          候选搜索（1–6）：扩池到 n 条候选、全验、同目标互补合并、按 Pareto 选赢家
     --max-cost <usd>      整次运行的成本上限（--rounds 下跨轮共享；覆盖配置 maxCostUsd）
                           口径是「开下一个花钱阶段之前」的闸：单次验证最多超一条用例，
                           被截断的报告会标 skipped 并判 incomplete（见 docs/rsi.md）

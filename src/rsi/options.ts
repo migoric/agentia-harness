@@ -53,6 +53,14 @@ export interface CycleOptions extends SuiteTuning {
   /** 最多验证几个提案（超过的不跑评测，省成本） */
   readonly maxVerify?: number | undefined;
   /**
+   * 候选搜索上限（`--search <n>`，1–6）：开启「多候选反思 + Pareto 前沿 + 合并」。
+   *
+   * 缺省不设 = 老行为（first-acceptable：第一条通过即赢家，其余候选不验证）。
+   * 给了 n：候选池最多扩到 n 条、够格的候选都验完，同目标互补候选试合并，最后按
+   * Pareto（通过率↑ / 成本↓）选赢家；仍然一轮只采纳一条（见 `cycle/candidate-search.ts`）。
+   */
+  readonly search?: number | undefined;
+  /**
    * 成本上限（美元）。超了就提前收工并如实记进记录。
    *
    * 口径是**整次运行**，不是本轮：`--rounds` 连跑时上限只在整段运行上生效

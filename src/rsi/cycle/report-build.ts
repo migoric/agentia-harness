@@ -40,6 +40,8 @@ export interface CycleParts {
   readonly pending?: readonly PendingEntry[] | undefined;
   /** 缺席 = 没开消融；`{ proposed: 0 }` = 开了但没有可消融的技能 */
   readonly ablate?: NonNullable<CycleBody['ablate']> | undefined;
+  /** 候选搜索读数（`--search`）；缺席 = 没开（first-acceptable 老行为） */
+  readonly search?: CycleBody['search'];
 }
 
 export function cycleBody(parts: CycleParts): CycleBody {
@@ -68,5 +70,6 @@ export function cycleBody(parts: CycleParts): CycleBody {
       ? {}
       : { pending: parts.pending }),
     ...(parts.ablate === undefined ? {} : { ablate: parts.ablate }),
+    ...(parts.search === undefined ? {} : { search: parts.search }),
   };
 }

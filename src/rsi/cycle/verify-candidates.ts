@@ -65,14 +65,25 @@ export interface VerifyCandidatesInput {
    * 一个提案，把那个额度花在已知答案上，等于这一轮什么都没试。
    */
   readonly prior?: PriorAttempts | undefined;
+  /**
+   * 候选搜索（`--search <n>`）：给了就**不因第一条通过而停**，通过的候选都收进
+   * `viable`，由调用方（`candidate-search.ts`）按 Pareto 选赢家；不给 = 老行为
+   * （first-acceptable，`winner` 在第一条通过时定下，其余候选连验证都不跑）。
+   */
+  readonly search?: number | undefined;
 }
 
 export interface VerifyCandidatesResult {
   readonly proposals: readonly Proposal[];
   readonly verified: readonly VerifyOutcome[];
   readonly rejected: readonly Rejection[];
-  /** 本轮赢家；`undefined` = 一条都没通过（或都被拒） */
+  /**
+   * 本轮赢家；`undefined` = 一条都没通过（或都被拒）。开了搜索时这里恒为
+   * `undefined` —— 赢家由 `runCandidateSearch` 在合并与 Pareto 之后选。
+   */
   readonly winner: VerifyOutcome | undefined;
+  /** 过门且过「值得采纳」的候选（搜索模式才有内容；老行为下为空数组） */
+  readonly viable: readonly VerifyOutcome[];
   /** 走到半路预算用完 —— 记录里要能看见「不是没提案，是没钱了」 */
   readonly budgetStopped: boolean;
   /** 备用目标那次换人的事实（换谁、避开了谁、换上了谁） */
@@ -113,6 +124,7 @@ export async function verifyCandidates(
   const { opts, baseline, trainCases, spending, shrink, whyReject, proposals } = input;
   const verified: VerifyOutcome[] = [];
   const rejected: Rejection[] = [];
+  const viable: VerifyOutcome[] = [];
   let winner: VerifyOutcome | undefined;
   let budgetStopped = false;
   /** 本轮已经排上队的补丁 —— 两个失败模式可能落到同一份正文上（同一句话治两种病） */
@@ -206,8 +218,10 @@ export async function verifyCandidates(
       });
       return;
     }
-    // 只记住赢家，不在这里落盘：留出集验证还没做，落了就没法拒了
-    winner = outcome;
+    // 只记住赢家（或搜索模式下的够格候选），不在这里落盘：留出集验证还没做，
+    // 落了就没法拒了。老行为第一条通过即定赢家；搜索模式全收进 viable 再选。
+    if (input.search === undefined) winner = outcome;
+    else viable.push(outcome);
   };
 
   // 历史去重必须**先于额度分配**：`maxVerify` 是「这一轮最多验几个」，而「已知答案」
@@ -237,7 +251,13 @@ export async function verifyCandidates(
    * 一条提案都没有说明模型自己说了「改不出来」，再问一遍只会买到同一个已知答案。
    */
   let alternate: CycleBody['alternate'];
-  if (winner === undefined && !shrink.required && !spending.exceeded() && proposals.length > 0) {
+  if (
+    winner === undefined &&
+    viable.length === 0 &&
+    !shrink.required &&
+    !spending.exceeded() &&
+    proposals.length > 0
+  ) {
     const attempt = await alternateFrom(opts, {
       modes: input.modes,
       lessons: input.lessons,
@@ -261,5 +281,5 @@ export async function verifyCandidates(
     }
   }
 
-  return { proposals, verified, rejected, winner, budgetStopped, alternate };
+  return { proposals, verified, rejected, winner, viable, budgetStopped, alternate };
 }
