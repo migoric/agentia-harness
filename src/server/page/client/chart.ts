@@ -38,13 +38,14 @@ function cssVar(cs: CSSStyleDeclaration, name: string, fallback: string): string
 
 function chartOption(points: readonly SparkPoint[]): unknown {
   const cs = getComputedStyle(document.body);
-  const accent = cssVar(cs, '--accent', '#7c9cff');
-  const line = cssVar(cs, '--line', '#222a36');
-  const line2 = cssVar(cs, '--line2', '#2f3948');
-  const muted = cssVar(cs, '--muted', '#8490a1');
-  const dim = cssVar(cs, '--dim', '#5d6878');
-  const panel = cssVar(cs, '--surface-2', '#181d27');
-  const text = cssVar(cs, '--text', '#eef1f6');
+  // 走势线用独立的 --chart（纸墨色系里的钢蓝），不跟强调色/状态色抢语义
+  const accent = cssVar(cs, '--chart', '#8aa9c4');
+  const line = cssVar(cs, '--line', '#2a2b26');
+  const line2 = cssVar(cs, '--line2', '#3d3e37');
+  const muted = cssVar(cs, '--muted', '#9a978c');
+  const dim = cssVar(cs, '--dim', '#6f6d64');
+  const panel = cssVar(cs, '--surface-2', '#1c1d1a');
+  const text = cssVar(cs, '--text', '#efede6');
   const mono = cssVar(cs, '--mono', 'monospace');
   const last = points.length - 1;
   const first = points[0];

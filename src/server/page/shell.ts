@@ -28,7 +28,7 @@ export const BOARD_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <meta name="harness-boot" content="${BOOT_AT}">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%230a0c11%22/><path d=%22M8 11h16M8 16h16M8 21h10%22 stroke=%22%237c9cff%22 stroke-width=%222.4%22 stroke-linecap=%22round%22/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%224%22 fill=%22%23161715%22/><rect x=%226.5%22 y=%226.5%22 width=%2219%22 height=%2219%22 fill=%22none%22 stroke=%22%23efede6%22 stroke-width=%221.6%22/><path d=%22M10 12.5h12M10 16h9M10 19.5h6%22 stroke=%22%23e28a5f%22 stroke-width=%221.6%22 stroke-linecap=%22round%22/></svg>">
 <title>harness · 控制台</title>
 <style>
 ${BOARD_STYLE}
