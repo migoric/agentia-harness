@@ -70,9 +70,10 @@ code,.mono{font-family:var(--mono);font-size:11.5px}
 .nav a[aria-current]::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;background:var(--accent)}
 .nav a[aria-current] .icon{color:var(--accent);opacity:1}
 .side .spacer{flex:1}
-.side .foot{display:flex;flex-direction:column;gap:6px;padding:12px 4px 0;border-top:1px solid var(--line)}
-.badge{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--dim);font-family:var(--mono);
+.side .foot{display:flex;flex-direction:column;gap:5px;padding:12px 4px 0;border-top:1px solid var(--line)}
+.badge{display:flex;align-items:center;gap:6px;font-size:11px;line-height:1.45;color:var(--muted);font-family:var(--mono);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge.dim{color:var(--dim);font-size:10.5px}
 .badge .dot{width:5px;height:5px;border-radius:1px;background:var(--ok);flex:none}
 
 .main{min-width:0;display:flex;flex-direction:column}
@@ -149,6 +150,15 @@ code,.mono{font-family:var(--mono);font-size:11.5px}
 .panel-body.flush{padding:0}
 .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px}
 .stack{display:flex;flex-direction:column;gap:14px}
+/* 下一步：标签列固定 + 说明占满 + 按钮右对齐（一行一项，不折行抢基线） */
+.steps{display:flex;flex-direction:column}
+.step{display:grid;grid-template-columns:76px minmax(0,1fr) auto;align-items:center;gap:12px;
+  padding:9px 0;border-top:1px solid var(--line)}
+.step:first-child{border-top:0;padding-top:0}
+.step:last-child{padding-bottom:0}
+.step-k{display:flex;justify-content:flex-start;min-width:0}
+.step-t{font-size:12.5px;color:var(--text-2);line-height:1.55;min-width:0}
+.step-a{justify-self:end;white-space:nowrap}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .toolbar .grow{flex:1}
 .detail-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;padding-top:2px}
@@ -357,6 +367,10 @@ a.chip{text-decoration:none}
 /* 数据集：逐行结果卡里的任务/输出块复用 taskbox/block；标注按钮沿用 chip 的按下态 */
 .ops-approval .taskbox{margin-top:10px}
 .ops-approval .block{margin-top:10px}
+@media (max-width:640px){
+  .step{grid-template-columns:1fr;gap:6px;padding:10px 0}
+  .step-a{justify-self:start}
+}
 .ops-approval .ops-form{margin-top:10px}
 .ops-approval .ops-form .chips{margin-top:2px}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}

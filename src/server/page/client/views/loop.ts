@@ -242,19 +242,19 @@ function StartPanel({
   >
     <div class="ops-form">
       <label>
-        <span>最多轮数（留空 = 持续跑，受预算 / 无进展 / 停止约束）</span>
+        <span title="留空 = 持续跑，受预算 / 无进展 / 停止约束">最多轮数（留空 = 持续跑）</span>
         <input type="text" value=${maxRounds} onInput=${(e: Event) => setMaxRounds((e.target as HTMLInputElement).value)} />
       </label>
       <label>
-        <span>轮间隔秒（有限轮数缺省 0；持续跑缺省 60）</span>
+        <span title="有限轮数缺省 0；持续跑缺省 60">轮间隔秒（默认 0 / 持续跑 60）</span>
         <input type="text" value=${everySec} onInput=${(e: Event) => setEverySec((e.target as HTMLInputElement).value)} />
       </label>
       <label>
-        <span>总预算 USD（留空 = 不设）</span>
+        <span>总预算 USD（留空不设）</span>
         <input type="text" value=${budgetUsd} onInput=${(e: Event) => setBudgetUsd((e.target as HTMLInputElement).value)} />
       </label>
       <label>
-        <span>审批门槛（requireApproval）</span>
+        <span title="requireApproval：0 / l1 / l2 / l3">审批门槛</span>
         <select class="select" value=${requireApproval} onChange=${(e: Event) => setRequireApproval((e.target as HTMLSelectElement).value)}>
           <option value="">不要求（自动采纳）</option>
           <option value="l1">l1：改措辞也要人批</option>
@@ -263,7 +263,7 @@ function StartPanel({
         </select>
       </label>
       <label>
-        <span>旋钮级别（knobs）</span>
+        <span title="knobs：允许自动改动的级别">旋钮级别</span>
         <select class="select" value=${knobs} onChange=${(e: Event) => setKnobs((e.target as HTMLSelectElement).value)}>
           <option value="">不放开</option>
           <option value="l1">l1</option>
@@ -272,30 +272,30 @@ function StartPanel({
         </select>
       </label>
       <label>
-        <span>agent（留空 = 默认主 agent）</span>
+        <span>agent（留空 = 主 agent）</span>
         <input type="text" value=${agent} onInput=${(e: Event) => setAgent((e.target as HTMLInputElement).value)} />
       </label>
       <label class="wide">
         <span>远端（可选）</span>
         <span class="chips">
-          <label class="chip"><input type="checkbox" checked=${remoteOn} disabled=${remote === null} onChange=${(e: Event) => setRemoteOn((e.target as HTMLInputElement).checked)} /> 连远端服务（rsi 候选写进服务，verify 也打远端）</label>
+          <label class="chip" title="rsi 候选写进远端服务，verify 也打远端"><input type="checkbox" checked=${remoteOn} disabled=${remote === null} onChange=${(e: Event) => setRemoteOn((e.target as HTMLInputElement).checked)} /> 连远端服务（候选 / 验证都走远端）</label>
           <label class="chip"><input type="checkbox" checked=${remoteWorld} disabled=${!remoteOn} onChange=${(e: Event) => setRemoteWorld((e.target as HTMLInputElement).checked)} /> 远端带回世界快照</label>
         </span>
       </label>
       ${
         remote === null
-          ? html`<div class="hint">配置里没有 remote 段（见 docs/rsi.md「配置 remote」），只能本地跑</div>`
+          ? html`<div class="hint" title="见 docs/rsi.md「配置 remote」">未配置 remote 段，只能本地跑</div>`
           : null
       }
       ${
         remoteOn && remote !== null
           ? html`<label>
-              <span>覆盖远端地址（留空 = ${remote.url}）</span>
+              <span>远端地址（留空 = ${remote.url}）</span>
               <input type="text" value=${remoteUrl} placeholder=${remote.url} onInput=${(e: Event) => setRemoteUrl((e.target as HTMLInputElement).value)} />
             </label>
             <label>
-              <span>变体槽（影子 / 金丝雀；留空 = 已发布${remote.variant !== null ? ` / 配置默认 ${remote.variant}` : ''}）</span>
-              <input type="text" value=${remoteVariant} placeholder=${remote.variant ?? '（已发布那份）'} onInput=${(e: Event) => setRemoteVariant((e.target as HTMLInputElement).value)} />
+              <span>变体槽（影子 / 金丝雀）</span>
+              <input type="text" value=${remoteVariant} placeholder=${remote.variant ?? '已发布那份'} onInput=${(e: Event) => setRemoteVariant((e.target as HTMLInputElement).value)} />
             </label>`
           : null
       }
@@ -304,7 +304,7 @@ function StartPanel({
         <span class="chips">
           <label class="chip"><input type="checkbox" checked=${baseline} onChange=${(e: Event) => setBaseline((e.target as HTMLInputElement).checked)} /> 先跑基线评测</label>
           <label class="chip"><input type="checkbox" checked=${verifyAfterAccept} onChange=${(e: Event) => setVerifyAfterAccept((e.target as HTMLInputElement).checked)} /> 采纳后跑验证评测</label>
-          <label class="chip"><input type="checkbox" checked=${autoRollback} onChange=${(e: Event) => setAutoRollback((e.target as HTMLInputElement).checked)} /> 验证通过率下降时自动回滚最近一次采纳并停</label>
+          <label class="chip" title="验证通过率下降时自动回滚最近一次采纳并停"><input type="checkbox" checked=${autoRollback} onChange=${(e: Event) => setAutoRollback((e.target as HTMLInputElement).checked)} /> 验证掉分自动回滚并停</label>
         </span>
       </label>
       <button class="ghost primary" disabled=${busy || active || !canOperate} onClick=${() => void start()}>

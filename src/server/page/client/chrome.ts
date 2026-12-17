@@ -68,14 +68,14 @@ export function Sidebar({ route, updatedAt }: { route: RouteState; updatedAt: nu
     <div class="spacer"></div>
     <div class="foot">
       <div class="badge"><span class="dot"></span><span>更新于 ${ago(updatedAt)}</span></div>
-      <div class="badge">${backend}</div>
       <div
         class="badge"
         title="看板只读；写工作区（标注 / 用例 / 资产 / 审批 / 任务）走操作台（鉴权 + 审计 + 工作区锁），RSI 写权限仍只在 CLI 与 rsi --watch"
       >
-        只读看板 · 操作台
+        只读看板 · 写操作走操作台
       </div>
-      <div class="badge" title="服务进程启动时刻（UTC）。看不到这一枚 = 你拿到的是旧页面">
+      <div class="badge dim" title="数据存储后端">${backend}</div>
+      <div class="badge dim" title="服务进程启动时刻（UTC）。看不到这一枚 = 你拿到的是旧页面">
         <span id="boot">启动 ${bootAt()}</span>
       </div>
     </div>

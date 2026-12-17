@@ -224,7 +224,7 @@ function LabelInner({ view }: { view: GoldView }) {
         </label>
         <label class="wide">
           <span>输出文本</span>
-          <textarea rows=${4} value=${output} onInput=${(e: Event) => setOutput((e.target as HTMLTextAreaElement).value)} />
+          <textarea rows=${3} value=${output} onInput=${(e: Event) => setOutput((e.target as HTMLTextAreaElement).value)} />
         </label>
         <button class="ghost primary" onClick=${add}>加入列表</button>
         <button class="ghost" onClick=${() => void save([...entries, { rubric, task: task.trim(), output, passes }])}>

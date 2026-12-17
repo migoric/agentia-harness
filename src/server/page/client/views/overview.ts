@@ -208,7 +208,7 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
     steps.push({
       kind: 'accent',
       label: '起步',
-      text: '还没有跑过在线闭环：一条线跑完 基线 → RSI → 审批 → 验证',
+      text: '还没跑过：基线 → RSI → 审批 → 验证 一条线跑完',
       link: '#/loop',
       cta: '启动在线闭环',
     });
@@ -218,7 +218,7 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
     steps.push({
       kind: audit.hardRate === 0 ? 'bad' : 'warn',
       label: '判据偏弱',
-      text: `硬判据 ${audit.hard}/${audit.total}（${pct(audit.hardRate)}），低于 60%：软判据的假绿会把通过率抬高`,
+      text: `硬判据 ${audit.hard}/${audit.total}（${pct(audit.hardRate)}）低于 60%：软判据容易假绿`,
       link: '#/ops/cases',
       cta: '看用例',
     });
@@ -247,14 +247,14 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
   steps.push({
     kind: '',
     label: '比一比',
-    text: '同一套冻结用例上，多个模型 / agent 同台跑分（benchmark）',
+    text: '同一套冻结用例，多模型 / agent 同台跑分',
     link: '#/benchmark',
     cta: '看跑分榜',
   });
   steps.push({
     kind: '',
     label: '样本集',
-    text: '行式样本资产（dataset）：按行采集输出 → 人工标注 pass/fail → 失败行回流成用例',
+    text: '行式样本（dataset）：采集输出 → 标注 pass/fail → 失败行回流成用例',
     link: '#/datasets',
     cta: '看数据集',
   });
@@ -263,16 +263,13 @@ function buildSteps(o: Overview, loop: LoopResponse | null): NextStep[] {
 
 function NextStepsPanel({ o, loop }: { o: Overview; loop: LoopResponse | null }) {
   const steps = buildSteps(o, loop);
-  return html`<${Panel}
-    title="下一步"
-    hint="把标注 → 基线评测 → RSI → 审批 → 验证串成一条线：这里只列此刻能点的动作"
-  >
-    <div class="stack">
+  return html`<${Panel} title="下一步" hint="只列此刻能点的动作：标注 → 基线评测 → RSI → 审批 → 验证">
+    <div class="steps">
       ${steps.map(
-        (s) => html`<div class="chips">
-          <${Pill} text=${s.label} kind=${s.kind} />
-          <span class="ops-cell">${s.text}</span>
-          ${s.link !== undefined ? html`<a class="chip" href=${s.link}>${s.cta ?? '打开'} →</a>` : null}
+        (s) => html`<div class="step">
+          <span class="step-k"><${Pill} text=${s.label} kind=${s.kind} /></span>
+          <span class="step-t">${s.text}</span>
+          ${s.link !== undefined ? html`<a class="chip step-a" href=${s.link}>${s.cta ?? '打开'} →</a>` : null}
         </div>`,
       )}
     </div>
